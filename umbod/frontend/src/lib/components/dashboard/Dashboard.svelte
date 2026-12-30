@@ -51,6 +51,14 @@
 
 <DashboardFrame activeId="activity">
   {#snippet actions()}
+    {#if dashboard.canSelectScope}
+      <div class="activity-period">
+        <div class="switch" role="group" aria-label="Activity scope">
+          <Button variant="unstyled" aria-pressed={dashboard.scope === 'me'} onclick={() => dashboard.selectScope('me')}>My activity</Button>
+          <Button variant="unstyled" aria-pressed={dashboard.scope === 'admin'} onclick={() => dashboard.selectScope('admin')}>All users</Button>
+        </div>
+      </div>
+    {/if}
     {#if activity}<PeriodActions state={activity} />{/if}
   {/snippet}
   {#if access === 'sign-in'}

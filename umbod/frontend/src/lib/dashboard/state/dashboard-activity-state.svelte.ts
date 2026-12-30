@@ -4,17 +4,23 @@ import { ActivityState } from '#lib/dashboard/activity/activity-state.svelte.js'
 import type { ActivityApi, ActivityScope } from '#lib/dashboard/activity/domain/activity-api.js';
 
 export class DashboardActivityState {
-  private owned = $state.raw<{ key: string; activity: ActivityState }>();
+  private owned = $state.raw<{ key: string; version: number; scope: ActivityScope; activity: ActivityState }>();
   private started = $state(false);
   checking = $state(false);
   private validationRevision = 0;
-  private sourceVersion?: number;
 
   constructor(private readonly createApi: (scope: ActivityScope) => ActivityApi, private readonly workspace: WorkspaceScope) {}
 
   get activity(): ActivityState | undefined {
-    const { key, activity } = this.owned ?? {};
-    return this.started && key === this.currentIdentity() ? activity : undefined;
+    return this.owned?.key === this.currentIdentity() ? this.owned.activity : undefined;
+  }
+
+  get scope(): ActivityScope {
+    return this.owned?.scope ?? 'me';
+  }
+
+  get canSelectScope(): boolean {
+    return this.workspace.access.adminAccess === 'allowed' && this.activity?.access === 'allowed';
   }
 
   start = (visible: boolean): void => {
@@ -25,26 +31,44 @@ export class DashboardActivityState {
 
   observeAccount = (): void => {
     if (!this.started) return;
-    const key = this.currentIdentity();
+    const identity = this.workspace.verifiedPersonalIdentityKey;
     const version = this.workspace.access.identitySourceVersion;
+    const administrator = this.workspace.access.adminAccess === 'allowed';
+    const suspended = this.workspace.isPersonalSuspended;
+    const checking = this.checking;
     untrack((): void => {
-      if (this.sourceVersion !== version || (key && key !== this.owned?.key)) {
-        this.owned?.activity.dispose();
-        this.owned = key ? { key, activity: new ActivityState(this.createApi(this.scope), key, this.currentIdentity) } : undefined;
+      if (this.owned && (this.owned.version !== version || (this.scope === 'admin' && !administrator)
+        || (!suspended && this.owned.key !== `${this.scope}:${identity}`))) {
+        this.clearSession();
       }
-      this.sourceVersion = version;
-      const activity = this.owned?.activity;
-      if (key) void activity?.refresh();
-      else activity?.suspend();
+      if (checking || suspended) this.owned?.activity.suspend();
+      else if (identity) this.loadScope(this.scope);
     });
   };
 
-  private get scope(): ActivityScope {
-    return this.workspace.access.adminAccess === 'allowed' ? 'admin' : 'me';
+  selectScope = (scope: ActivityScope): void => {
+    if (this.canSelectScope && scope !== this.scope) this.loadScope(scope);
+  };
+
+  private loadScope(scope: ActivityScope): void {
+    if (!this.owned || this.scope !== scope) {
+      this.clearSession();
+      const key = `${scope}:${this.workspace.verifiedPersonalIdentityKey}`;
+      const version = this.workspace.access.identitySourceVersion;
+      this.owned = { key, version, scope, activity: new ActivityState(this.createApi(scope), key, this.currentIdentity) };
+    }
+    void this.owned.activity.refresh();
+  }
+
+  private clearSession(): void {
+    this.owned?.activity.dispose();
+    this.owned = undefined;
   }
 
   private currentIdentity = (): string => {
-    const identity = this.started && !this.checking ? this.workspace.verifiedPersonalIdentityKey : '';
+    if (!this.started || this.checking || this.owned?.version !== this.workspace.access.identitySourceVersion) return '';
+    if (this.scope === 'admin' && this.workspace.access.adminAccess !== 'allowed') return '';
+    const identity = this.workspace.verifiedPersonalIdentityKey;
     return identity ? `${this.scope}:${identity}` : '';
   };
 
@@ -71,7 +95,6 @@ export class DashboardActivityState {
   dispose = (): void => {
     this.validationRevision++;
     this.started = false;
-    this.owned?.activity.dispose();
-    this.owned = undefined;
+    this.clearSession();
   };
 }

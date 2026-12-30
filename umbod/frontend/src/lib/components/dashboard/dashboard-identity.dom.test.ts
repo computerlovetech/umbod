@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi, type Mock } from 'vitest';
 import { mountWorkspace } from '#lib/components/workspace/mount-workspace.test-support.js';
 import { tick, unmount } from 'svelte';
 import { AuthenticationRequiredError, HttpError } from '#lib/admin/infrastructure/transport.js';
@@ -41,7 +41,25 @@ function button(label: string): HTMLButtonElement {
   return match;
 }
 
+function expectScope(active: ActivityScope): void {
+  const group = document.querySelector('header [role="group"][aria-label="Activity scope"]');
+  expect(group?.querySelectorAll('button')).toHaveLength(2);
+  for (const [label, scope] of [['My activity', 'me'], ['All users', 'admin']]) {
+    const option = button(label);
+    expect(group?.contains(option)).toBe(true);
+    expect(option.disabled).toBe(false);
+    expect(option.getAttribute('aria-pressed')).toBe(String(scope === active));
+  }
+}
+
+function expectNoScope(): void {
+  expect(document.querySelector('[aria-label="Activity scope"]')).toBeNull();
+  expect([...document.querySelectorAll('button')].map((item): string => item.textContent.trim()))
+    .not.toContain('All users');
+}
+
 function expectInactiveDashboard(): void {
+  expectNoScope();
   expect(document.querySelector('[aria-label="Dashboard views"] [aria-current="page"]')?.textContent).toBe('Activity');
   expect(document.querySelector('[aria-label="Time period"]')).toBeNull();
   expect(document.body.textContent).not.toContain('Refresh activity');
@@ -53,17 +71,61 @@ async function openOverview(): Promise<void> {
   overview.click();
 }
 
+function mountDashboard(inputs = new DashboardIdentityProps(identity('A'))): {
+  personal: ReturnType<typeof dashboardActivityApi>;
+  admin: ReturnType<typeof dashboardActivityApi>;
+  get: Mock<() => Promise<WorkspaceProfile>>;
+} {
+  const personal = dashboardActivityApi(1);
+  const admin = dashboardActivityApi(9);
+  const get = vi.fn<() => Promise<WorkspaceProfile>>().mockResolvedValue(profile('A'));
+  component = mountWorkspace(Dashboard, { target: document.body, props: {
+    get accountIdentity(): HeaderAccountIdentityState { return inputs.identity; },
+    createApi: (scope: ActivityScope): ActivityApi => scope === 'admin' ? admin : personal,
+    createWorkspaceApi: () => ({ profile: { get } })
+  } }, '/dashboard');
+  return { personal, admin, get };
+}
+
+async function selectAllUsers(): Promise<void> {
+  const allUsers = await vi.waitFor(() => button('All users'));
+  allUsers.click();
+  await tick();
+  expectScope('admin');
+}
+
 describe('Dashboard account isolation', () => {
   test('leaving Dashboard while hidden does not suspend account details for other pages', async (): Promise<void> => {
     const access = new WorkspaceAccessState({ profile: { get: async (): Promise<WorkspaceProfile> => profile('A') } });
     await access.load();
     const workspace = new WorkspaceScope(access);
-    const dashboard = new DashboardActivityState(() => dashboardActivityApi(1), workspace);
+    const admin = dashboardActivityApi(9);
+    const dashboard = new DashboardActivityState((scope): ActivityApi => scope === 'admin' ? admin : dashboardActivityApi(1), workspace);
     dashboard.start(true);
+    dashboard.observeAccount();
+    dashboard.selectScope('admin');
+    const signal = admin.mcp.mock.lastCall?.[1];
     dashboard.observeVisibility(false);
     dashboard.dispose();
 
+    expect(signal?.aborted).toBe(true);
+    expect(dashboard.scope).toBe('me');
     expect(workspace.personalIdentity).toMatchObject({ kind: 'visible', hiddenValues: { id: 'verified-A' } });
+    workspace.dispose();
+  });
+
+  test('a member cannot request admin activity even through direct scope selection', async (): Promise<void> => {
+    const member = { ...profile('A'), capabilities: { administration: false } };
+    const access = new WorkspaceAccessState({ profile: { get: async (): Promise<WorkspaceProfile> => member } });
+    await access.load();
+    const workspace = new WorkspaceScope(access);
+    const createApi = vi.fn<(scope: ActivityScope) => ActivityApi>().mockReturnValue(dashboardActivityApi(1));
+    const dashboard = new DashboardActivityState(createApi, workspace);
+    dashboard.start(true);
+    dashboard.observeAccount();
+    dashboard.selectScope('admin');
+    expect(createApi.mock.calls).toEqual([['me']]);
+    dashboard.dispose();
     workspace.dispose();
   });
 
@@ -72,13 +134,9 @@ describe('Dashboard account isolation', () => {
     const profileB = Promise.withResolvers<WorkspaceProfile>();
     const pendingOverview = Promise.withResolvers<Report<'summary'>>();
     const pendingDiscovery = Promise.withResolvers<Report<'harnesses'>>();
-    const api = dashboardActivityApi(9);
-    const getProfile = vi.fn<() => Promise<WorkspaceProfile>>().mockResolvedValueOnce(profile('A')).mockReturnValue(profileB.promise);
-    component = mountWorkspace(Dashboard, { target: document.body, props: {
-      get accountIdentity(): HeaderAccountIdentityState { return inputs.identity; },
-      createApi: () => api,
-      createWorkspaceApi: () => ({ profile: { get: getProfile } })
-    } }, '/dashboard');
+    const { personal, admin: api, get: getProfile } = mountDashboard(inputs);
+    await selectAllUsers();
+    getProfile.mockReturnValue(profileB.promise);
     await openOverview();
     await vi.waitFor(() => expect(totalsPanel()?.textContent).toContain('9'));
     api.summary.mockReturnValueOnce(pendingOverview.promise);
@@ -103,22 +161,18 @@ describe('Dashboard account isolation', () => {
       return;
     }
     expect(getProfile).toHaveBeenCalledTimes(2);
-    api.summary.mockResolvedValue({ ...page, totals: activityTotals(1), items: [] });
     profileB.resolve(profile('B'));
+    await vi.waitFor(() => expect(personal.mcp).toHaveBeenCalledTimes(2));
+    expectScope('me');
     await openOverview();
     await vi.waitFor(() => expect(totalsPanel()?.textContent).toContain('1'));
     expect(document.querySelector('[aria-label="Workspace sidebar"]')?.textContent).toContain('Account B');
   });
 
   test('replaces all-user reads with personal reads when the same account loses administration', async (): Promise<void> => {
-    const admin = dashboardActivityApi(9);
-    const personal = dashboardActivityApi(1);
-    const member = { ...profile('A'), capabilities: { administration: false } };
-    const get = vi.fn<() => Promise<WorkspaceProfile>>().mockResolvedValueOnce(profile('A')).mockResolvedValue(member);
-    component = mountWorkspace(Dashboard, { target: document.body, props: {
-      createApi: (scope: ActivityScope): ActivityApi => scope === 'admin' ? admin : personal,
-      createWorkspaceApi: () => ({ profile: { get } })
-    } }, '/dashboard');
+    const { admin, personal, get } = mountDashboard();
+    await selectAllUsers();
+    get.mockResolvedValueOnce({ ...profile('A'), capabilities: { administration: false } });
     await openOverview();
     await vi.waitFor(() => expect(totalsPanel()?.textContent).toContain('9'));
     const pending = Promise.withResolvers<Report<'summary'>>();
@@ -126,7 +180,8 @@ describe('Dashboard account isolation', () => {
     button('Refresh activity').click();
     const signal = admin.summary.mock.lastCall?.[1];
     window.dispatchEvent(new Event('focus'));
-    await vi.waitFor(() => expect(personal.mcp).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(personal.mcp).toHaveBeenCalledTimes(2));
+    expectNoScope();
     await openOverview();
     await vi.waitFor(() => expect(totalsPanel()?.querySelector('dd')?.textContent).toBe('1'));
     expect(signal?.aborted).toBe(true);
@@ -134,9 +189,12 @@ describe('Dashboard account isolation', () => {
     await tick();
     expect(totalsPanel()?.querySelector('dd')?.textContent).toBe('1');
     expect(personal.harnesses).toHaveBeenCalledOnce();
+    window.dispatchEvent(new Event('focus'));
+    await vi.waitFor(() => expectScope('me'));
+    expect(admin.mcp).toHaveBeenCalledOnce();
   });
 
-  test.each(['admin', 'me'] as const)('starts only seven days of MCP requests after %s verification', async (scope): Promise<void> => {
+  test.each(['admin', 'member'])('starts only seven days of personal MCP requests after %s verification', async (role): Promise<void> => {
     const verified = Promise.withResolvers<WorkspaceProfile>();
     const api = dashboardActivityApi(1);
     const createApi = vi.fn<(scope: ActivityScope) => ActivityApi>().mockReturnValue(api);
@@ -148,9 +206,11 @@ describe('Dashboard account isolation', () => {
     await vi.waitFor(() => expect(getProfile).toHaveBeenCalledTimes(1));
     expect(createApi).not.toHaveBeenCalled();
     expectInactiveDashboard();
-    verified.resolve({ ...profile('B'), capabilities: { administration: scope === 'admin' } });
+    verified.resolve({ ...profile('B'), capabilities: { administration: role === 'admin' } });
     await vi.waitFor(() => expect(document.querySelector('[aria-label="MCP request outcomes"]')).not.toBeNull());
-    expect(createApi).toHaveBeenCalledWith(scope);
+    expect(createApi.mock.calls).toEqual([['me']]);
+    if (role === 'admin') expectScope('me');
+    else expectNoScope();
     const header = document.querySelector('h1')?.closest('header');
     expect(header?.querySelector('[aria-label="Dashboard views"]')).toBeTruthy();
     expect(header?.contains(button('7 days'))).toBe(true);
@@ -167,6 +227,73 @@ describe('Dashboard account isolation', () => {
     const [{ from, to }] = mcp.mock.calls[0];
     expect(Date.parse(to) - Date.parse(from)).toBe(7 * 86400000);
     for (const read of Object.values(otherReads)) expect(read).not.toHaveBeenCalled();
+  });
+
+  test('switching scope resets the report and period, but pressing the selected scope does not reload', async (): Promise<void> => {
+    const { personal, admin } = mountDashboard();
+    await openOverview();
+    await vi.waitFor(() => expect(totalsPanel()?.querySelector('dd')?.textContent).toBe('1'));
+    await selectAllUsers();
+    expect(totalsPanel()).toBeNull();
+    expect(admin.mcp).toHaveBeenCalledOnce();
+    button('All users').click();
+    await tick();
+    expect(admin.mcp).toHaveBeenCalledOnce();
+    button('30 days').click();
+    await openOverview();
+    await vi.waitFor(() => expect(totalsPanel()?.querySelector('dd')?.textContent).toBe('9'));
+    expect(admin.harnesses).toHaveBeenCalledOnce();
+    expect(admin.operations).toHaveBeenCalledOnce();
+    button('Collection health').click();
+    await tick();
+    expect(admin.collection).toHaveBeenCalledOnce();
+    expect(personal.collection).not.toHaveBeenCalled();
+    button('My activity').click();
+    await tick();
+    expectScope('me');
+    expect(button('MCP requests').getAttribute('aria-pressed')).toBe('true');
+    expect(button('7 days').getAttribute('aria-pressed')).toBe('true');
+    expect(personal.mcp).toHaveBeenCalledTimes(2);
+  });
+
+  test('returning to personal activity ignores late overview and discovery results from the previous session', async (): Promise<void> => {
+    const { personal } = mountDashboard();
+    const overview = Promise.withResolvers<Report<'summary'>>();
+    const discovery = Promise.withResolvers<Report<'harnesses'>>();
+    personal.summary.mockReturnValueOnce(overview.promise);
+    personal.harnesses.mockReturnValueOnce(discovery.promise);
+    await openOverview();
+    const reportSignal = personal.summary.mock.lastCall?.[1];
+    const discoverySignal = personal.harnesses.mock.lastCall?.[1];
+    await selectAllUsers();
+    expect(reportSignal?.aborted).toBe(true);
+    expect(discoverySignal?.aborted).toBe(true);
+    button('My activity').click();
+    await tick();
+    await openOverview();
+    await vi.waitFor(() => expect(totalsPanel()?.querySelector('dd')?.textContent).toBe('1'));
+    overview.resolve({ ...page, totals: activityTotals(7), items: [] });
+    discovery.reject(new HttpError(403, 'Forbidden', null));
+    await tick();
+    expectScope('me');
+    expect(totalsPanel()?.querySelector('dd')?.textContent).toBe('1');
+  });
+
+  test.each(['changed account', 'failed verification'])('drops All users after %s with unchanged header identity', async (reason): Promise<void> => {
+    const { personal, admin, get } = mountDashboard();
+    await selectAllUsers();
+    if (reason === 'changed account') get.mockResolvedValueOnce(profile('B'));
+    else get.mockRejectedValueOnce(new Error('Unavailable'));
+    window.dispatchEvent(new Event('focus'));
+    if (reason === 'failed verification') {
+      const retry = await vi.waitFor(() => button('Try again'));
+      expectInactiveDashboard();
+      expect(personal.mcp).toHaveBeenCalledOnce();
+      retry.click();
+    }
+    await vi.waitFor(() => expect(personal.mcp).toHaveBeenCalledTimes(2));
+    expectScope('me');
+    expect(admin.mcp).toHaveBeenCalledOnce();
   });
 
   test('keeps the applied window until valid custom dates are submitted from the dashboard', async (): Promise<void> => {
@@ -205,13 +332,10 @@ describe('Dashboard account isolation', () => {
     { status: 'sign-in', error: new AuthenticationRequiredError(), message: 'Sign in to view your activity.' },
     { status: 'forbidden', error: new HttpError(403, 'Forbidden', null), message: 'Access to activity is unavailable.' }
   ])('clears visible activity on $status from discovery', async ({ error, message }): Promise<void> => {
-    const api = dashboardActivityApi(1);
-    component = mountWorkspace(Dashboard, { target: document.body, props: {
-      accountIdentity: identity('A'), createApi: () => api,
-      createWorkspaceApi: () => ({ profile: { get: async (): Promise<WorkspaceProfile> => profile('A') } })
-    } }, '/dashboard');
+    const { admin: api, personal } = mountDashboard();
+    await selectAllUsers();
     await openOverview();
-    await vi.waitFor(() => expect(totalsPanel()?.textContent).toContain('1'));
+    await vi.waitFor(() => expect(totalsPanel()?.textContent).toContain('9'));
     api.harnesses.mockRejectedValueOnce(error);
     button('Refresh activity').click();
     const read = api.summary.mock.lastCall?.[1];
@@ -219,19 +343,38 @@ describe('Dashboard account isolation', () => {
     expect(read?.aborted).toBe(true);
     expect(totalsPanel()).toBeNull();
     expectInactiveDashboard();
+    expect(personal.mcp).toHaveBeenCalledOnce();
+    expect(personal.summary).not.toHaveBeenCalled();
+    expect(button(error instanceof AuthenticationRequiredError ? 'Sign in' : 'Try again').disabled).toBe(false);
+  });
+
+  test('an earlier verification cannot resume All users while a newer check is pending', async (): Promise<void> => {
+    const { get, admin, personal } = mountDashboard();
+    await selectAllUsers();
+    const first = Promise.withResolvers<WorkspaceProfile>();
+    const latest = Promise.withResolvers<WorkspaceProfile>();
+    get.mockReturnValueOnce(first.promise).mockReturnValueOnce(latest.promise);
+    window.dispatchEvent(new Event('focus'));
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(get).toHaveBeenCalledTimes(3);
+    first.resolve(profile('A'));
+    await tick();
+    expectInactiveDashboard();
+    expect(admin.mcp).toHaveBeenCalledOnce();
+    latest.resolve(profile('B'));
+    await vi.waitFor(() => expect(personal.mcp).toHaveBeenCalledTimes(2));
+    expectScope('me');
+    expect(admin.mcp).toHaveBeenCalledOnce();
   });
 
   test.each(['focus', 'visibility'] as const)('reverifies on %s and retains view and period for the same account', async (event): Promise<void> => {
     const verified = Promise.withResolvers<WorkspaceProfile>();
     const pending = Promise.withResolvers<Report<'summary'>>();
-    const api = dashboardActivityApi(1);
-    const getProfile = vi.fn<() => Promise<WorkspaceProfile>>().mockResolvedValueOnce(profile('A')).mockReturnValue(verified.promise);
-    component = mountWorkspace(Dashboard, { target: document.body, props: {
-      accountIdentity: identity('A'), createApi: () => api,
-      createWorkspaceApi: () => ({ profile: { get: getProfile } })
-    } }, '/dashboard');
+    const { admin: api, personal, get: getProfile } = mountDashboard();
+    await selectAllUsers();
+    getProfile.mockReturnValue(verified.promise);
     await openOverview();
-    await vi.waitFor(() => expect(totalsPanel()?.textContent).toContain('1'));
+    await vi.waitFor(() => expect(totalsPanel()?.textContent).toContain('9'));
     api.summary.mockReturnValueOnce(pending.promise);
     button('30 days').click();
     const pendingSignal = api.summary.mock.lastCall?.[1];
@@ -247,14 +390,14 @@ describe('Dashboard account isolation', () => {
     }
     await vi.waitFor(() => expect(getProfile).toHaveBeenCalledTimes(2));
     expect(pendingSignal?.aborted).toBe(true);
-    expect(document.querySelector('[aria-label="Activity views"]')).toBeNull();
+    expectInactiveDashboard();
     expect(api.summary).toHaveBeenCalledTimes(3);
-    pending.resolve({ ...page, totals: activityTotals(9), items: [] });
+    pending.resolve({ ...page, totals: activityTotals(1), items: [] });
     verified.resolve(profile('A'));
-    await vi.waitFor(() => expect(totalsPanel()?.textContent).toContain('1'));
+    await vi.waitFor(() => expect(totalsPanel()?.querySelector('dd')?.textContent).toBe('9'));
+    expectScope('admin');
+    expect(personal.mcp).toHaveBeenCalledOnce();
     expect(api.summary).toHaveBeenCalledTimes(5);
     expect(button('30 days').getAttribute('aria-pressed')).toBe('true');
-    expect(totalsPanel()?.textContent).not.toContain('Operations9');
-
   });
 });

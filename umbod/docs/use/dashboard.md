@@ -8,7 +8,9 @@ description: Explore activity and read diagnostic reports from agents in Umbod.
 
 ## Activity
 
-You see your own activity. Administrators see activity from all users, including themselves. Neither view includes exports without a verified owner.
+You see your own activity by default. Administrators can select **All users** to see everyone's activity, including their own, or **My activity** to return to personal reports. Neither view includes exports without a verified owner.
+
+Changing views or refreshing a report keeps your selection. Switching between **My activity** and **All users** clears filters and opens **MCP requests** for the last 7 days. Reopening the dashboard starts with your own activity.
 
 Choose 7 days, 30 days or a custom UTC range of up to 90 days. **Overview** compares harnesses and shows daily counts and recent operations. Select a harness or narrow the period to investigate a change. **Conversations** shows only operations with a reliable conversation identity. Operations without one still appear in the overview.
 
