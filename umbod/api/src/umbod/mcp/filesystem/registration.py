@@ -25,7 +25,7 @@ from .nodes.links import file_link_result
 from .nodes.models import FilesystemChildren, FilesystemCreatedDirectory, FilesystemDownload, FilesystemGetNode, FilesystemNodeMetadata, FilesystemNodeSummary
 from .ports import FilesystemCallerCapture, FilesystemServiceFactory
 from .deletion.ports import FilesystemDeletionApproval
-from .nodes.enrichment import enrich_nodes
+from .nodes.enrichment import enrich_children, enrich_nodes
 from .sharing.tools import FilesystemSearchSharingRecipientsTool, FilesystemShareTool
 from .replace_content import FilesystemReplaceContentTool
 from .update import FilesystemUpdateNodeTool
@@ -47,7 +47,7 @@ def register_filesystem_tools(
 ) -> None:
     registrar = registrar.for_provider(BuiltinProvider.FILESYSTEM)
     for tool, operation_names in (
-        (FilesystemBrowseTool(callers, services), frozenset({"ls", "tree", "stat", "home", "namespaces"})),
+        (FilesystemBrowseTool(callers, services), frozenset({"ls", "tree", "stat", "home", "namespaces", "shared_with_me"})),
         (FilesystemUploadTool(callers, services), frozenset()),
         (FilesystemBeginUploadTool(callers, services), frozenset()),
         (FilesystemCompleteUploadTool(callers, services), frozenset()),
@@ -58,17 +58,18 @@ def register_filesystem_tools(
         (FilesystemShareTool(callers, services), frozenset()),
     ):
         tool.auth = visibility.authorize
-        registrar.register_tool(
+        registered = registrar.register_tool(
             FilesystemArgumentErrorsTool(tool), result_is_error=tool_result_is_error,
             operation_names=operation_names, builtin_response=True,
         )
+        visibility.register_tool(registered)
 
     async def get_filesystem_node(node_id: UUID) -> ToolResult:
         with filesystem_operation():
             snapshot = callers.capture()
             node = await services.browsing().get_node(snapshot, node_id)
             operation_completed()
-            result = (await enrich_nodes(services.sharing(), snapshot, [node], services.access(), services.view_url))[0]
+            result = (await enrich_nodes(services, snapshot, [node]))[0]
             if result.kind == NodeKind.FILE and result.permissions.can_discover and result.permissions.can_read:
                 origin = validated_api_origin(services.transfer_api_origin())
                 grant = services.download_issuer().issue(snapshot, result.id, result.revision)
@@ -86,7 +87,7 @@ def register_filesystem_tools(
             snapshot = callers.capture()
             nodes = await services.browsing().list_children(snapshot, parent_id)
             operation_completed()
-            result = FilesystemChildren(nodes=await enrich_nodes(services.sharing(), snapshot, nodes, services.access(), services.view_url))
+            result = FilesystemChildren(nodes=await enrich_children(services, snapshot, parent_id, nodes))
             return file_link_result(result, result.nodes, result.model_dump_json(), services.read_max_bytes())
 
     async def create_filesystem_file(
@@ -96,7 +97,7 @@ def register_filesystem_tools(
             snapshot = callers.capture()
             node = await services.creation().create_file(snapshot, parent_id, name, metadata)
             operation_completed()
-            result = (await enrich_nodes(services.sharing(), snapshot, [node], services.access(), services.view_url))[0]
+            result = (await enrich_nodes(services, snapshot, [node]))[0]
             return file_link_result(result, [result], result.model_dump_json(), services.read_max_bytes())
 
     async def create_filesystem_directory(
@@ -112,7 +113,7 @@ def register_filesystem_tools(
                 snapshot, parent_id, name, metadata, inheritance,
             )
             operation_completed()
-            summary = (await enrich_nodes(services.sharing(), snapshot, [node], services.access(), services.view_url))[0]
+            summary = (await enrich_nodes(services, snapshot, [node]))[0]
             return FilesystemCreatedDirectory(**summary.model_dump(), inheritance=inheritance)
 
     for function, description, readonly, output_model in (
@@ -120,7 +121,7 @@ def register_filesystem_tools(
             get_filesystem_node,
             "Get a filesystem node by UUID with an MCP resource link for files. Readable files include a sensitive "
             "download.url for raw bytes, including files above the resource read limit. Anyone with the URL can "
-            "GET it repeatedly without credentials until download.expires_at (five minutes). Never send cookies or "
+            "GET it repeatedly without credentials until download.expires_at (five minutes) while access and revision remain current. Never send cookies or "
             "Authorization headers or follow redirects. Call get_filesystem_node again to renew.",
             True, FilesystemGetNode,
         ),
@@ -145,7 +146,8 @@ def register_filesystem_tools(
             idempotentHint=readonly,
             openWorldHint=False,
         )
-        registrar.register_tool(
+        registered = registrar.register_tool(
             FilesystemArgumentErrorsTool(tool), result_is_error=tool_result_is_error,
             operation_names=frozenset(), builtin_response=True,
         )
+        visibility.register_tool(registered)

@@ -4,6 +4,11 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
+from umbod.core.group_grants.contracts import DirectoryEntry
+from umbod.core.group_grants.models import GrantTarget
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
+from umbod.core.filesystem.ports import NodeReader
+from umbod.core.filesystem.sharing.errors import InvalidSharingPolicy
 from umbod.core.groups.models import Group
 from umbod.core.filesystem.models import DirectoryInheritance, NoOwnership
 from umbod.core.filesystem.namespace import ROOT_ID, initial_root
@@ -11,11 +16,11 @@ from umbod.core.filesystem.namespaces import NamespacePolicy
 from umbod.core.identity_directory.ports import ObservedUserDirectory
 from tests.support.identity_directory import InMemoryIdentityDirectory
 from umbod.core.filesystem import (
-    AccessControlDriver, AccessGrant, ContentRef, MissingNode, NamespaceDriver,
+    AccessControlDriver, AccessGrant, ContentRef, MissingNode,
     Node, NodeId, NodeKind, NodeMetadata, Ownership, OwnershipNotFound, Principal,
 )
 from umbod.core.filesystem.sharing.ports import (
-    RegisteredGroupReader, SharingGrantWriter, SharingSession,
+    ManagedDirectory, RegisteredGroupReader, SharingGrantWriter, SharingSession, SummarySession,
 )
 
 
@@ -93,6 +98,9 @@ class SharingPolicies:
     async def list_grants(self, node_id: NodeId) -> list[AccessGrant]:
         return [grant for grant in self.grants.values() if grant.node_id == node_id]
 
+    async def list_granted_node_ids(self, principals: frozenset[Principal]) -> frozenset[NodeId]:
+        return frozenset(node_id for node_id, principal in self.grants if principal in principals)
+
     async def add_grant(self, grant: AccessGrant) -> None:
         await self.upsert(grant)
 
@@ -125,16 +133,38 @@ class SharingGroups:
         return self.identifiers
 
 
+class EmptyManagedDirectory:
+    kinds: tuple[str, ...] = ()
+
+    async def search(self, query: str, limit: int) -> tuple[DirectoryEntry, ...]:
+        return ()
+
+    async def lookup(self, targets: frozenset[GrantTarget]) -> tuple[DirectoryEntry, ...]:
+        return ()
+
+    async def require(self, target: GrantTarget) -> None:
+        raise InvalidSharingPolicy
+
+
 @dataclass(frozen=True)
 class InMemorySharingSession:
+    managed: ManagedDirectory
     users: ObservedUserDirectory
-    namespace: NamespaceDriver
+    namespace: NodeReader
     access_control: AccessControlDriver
     groups: RegisteredGroupReader
     grants: SharingGrantWriter
 
+    async def owned_grants(self, node_ids: tuple[NodeId, ...]) -> dict[NodeId, tuple[AccessGrant, ...]]:
+        return {
+            node_id: tuple(await self.access_control.list_grants(node_id))
+            for node_id in node_ids if isinstance(await self.access_control.find_owner(node_id), Ownership)
+        }
+
 
 class InMemorySharingTransactions:
+    registry = DEFAULT_TARGET_REGISTRY
+
     def __init__(
         self, namespace: SharingNamespace, policies: SharingPolicies, groups: SharingGroups,
     ) -> None:
@@ -144,16 +174,25 @@ class InMemorySharingTransactions:
         self.groups = groups
         self._lock = Lock()
 
+    def _session(self) -> InMemorySharingSession:
+        return InMemorySharingSession(
+            managed=EmptyManagedDirectory(),
+            namespace=self.namespace, access_control=self.policies,
+            groups=self.groups, grants=self.policies, users=self.users,
+        )
+
+    @asynccontextmanager
+    async def read(self) -> AsyncIterator[SummarySession]:
+        async with self._lock:
+            yield self._session()
+
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[SharingSession]:
         async with self._lock:
             previous = self.policies.grants.copy()
             inheritance = self.policies.inheritance.copy()
             try:
-                yield InMemorySharingSession(
-                    namespace=self.namespace, access_control=self.policies,
-                    groups=self.groups, grants=self.policies, users=self.users,
-                )
+                yield self._session()
             except BaseException:
                 self.policies.grants = previous
                 self.policies.inheritance = inheritance

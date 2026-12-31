@@ -39,15 +39,18 @@ description: Dashboard charts, agent reports, file previews, and feature composi
 
 ## Scope and composition
 
+- [NamespacePermissions](../src/lib/components/admin/filesystem/NamespacePermissions.svelte) — Share namespace rows within Access; supply a group patch or recipient replacement editor for saves, reloads and optional activation controls.
+- [Permissions editor](../src/lib/components/admin/group-permissions/README.md) — Share domain controls within Access. Keep selection, group patches and recipient replacements in the workspace.
+
 - [SkillSourceIdentity](../src/lib/components/admin/skill-sources/SkillSourceIdentity.svelte) — GitHub icon, name, and repository reference for skill source rows.
 - [SkillSourceRevision](../src/lib/components/admin/skill-sources/SkillSourceRevision.svelte) — GitHub provider and configuration revision for skill source rows.
 - [Skill source administration](../src/lib/admin/skill-sources/README.md) — Owns source setup, configuration editing, deletion selection and standalone snapshot review; reuse the indexed dialog and controls.
-- [Namespace administration composition](../src/lib/components/admin/filesystem/README.md) — Feature-owned namespace inventory, metadata dialogs, and a separate group access editor; reuse the indexed controls, not the workflows.
+- [Namespace administration composition](../src/lib/components/admin/filesystem/README.md) — Feature-owned namespace inventory and metadata dialogs; edit access separately in Permissions.
 - [Agent behaviour composition](../src/lib/components/admin/agent-behaviour/README.md) — Feature-owned pattern editing, global reporting switch, and report inspection; reuse the indexed controls, not the administrator workflows.
 - [Activity composition](../src/lib/components/dashboard/activity/README.md) — Scoped operation drill-downs, receipt diagnostics and separate MCP charts; reuse dashboard panels and neutral visualizations.
 - [Dashboard composition](../src/lib/components/dashboard/README.md) — Feature-owned activity and connector pages plus a design preview; reuse the indexed presenters, not the page workflows.
 - [Getting started composition](../src/lib/components/getting-started/README.md) — Desktop and browser installer flows, including their shared step navigation frame.
 - [Account settings composition](../src/lib/components/settings/README.md) — Feature-owned profile and personal access navigation, token management, and telemetry setup.
-- [Files compositions](../src/lib/components/files/README.md) — Feature-owned Locations navigation, details, sharing and mutation workflows; reuse neutral layouts and controls, not these compositions.
+- [Files compositions](../src/lib/components/files/README.md) — Feature-owned navigation, mutations and one five-permission sharing dialog for groups, users and managed recipients. Reuse controls, not workflows.
 - [Component modules](../src/lib/components/README.md) — Browse all presentation modules; this index selects reusable building blocks rather than feature screens or actor-owned workflows.
 - [Shared UI boundaries](../../project/architecture-records/ADR-007-actor-specific-ui-composition.md) — Use shared presentation for common mechanics; keep actor-specific policy and data loading in feature compositions.

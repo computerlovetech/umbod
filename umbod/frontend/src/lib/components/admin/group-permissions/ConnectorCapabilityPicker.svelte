@@ -2,18 +2,18 @@
   import { type ConnectorPermissionTarget } from '#lib/admin/group-permissions.js';
   import ConnectorCapabilities from '#lib/components/admin/connectors/ConnectorCapabilities.svelte';
   import Checkbox from '#lib/components/shared/Checkbox.svelte';
-  import type { GroupPermissionsState } from './group-permissions-state.svelte';
+  import type { ConnectorEditor } from './connector-editor.svelte';
   import { CapabilityPicker } from './connector-capability-picker.svelte';
   import CapabilityInventory from './CapabilityInventory.svelte';
 
-  let { state, connector }: { state: GroupPermissionsState; connector: ConnectorPermissionTarget } = $props();
+  let { state, connector }: { state: ConnectorEditor; connector: ConnectorPermissionTarget } = $props();
   const id = $props.id();
   const picker = new CapabilityPicker(() => state, () => connector);
 </script>
 
-<fieldset disabled={state.saving} aria-labelledby={id}>
+<fieldset disabled={state.saving || state.conflict} aria-labelledby={id}>
   <div class="heading">
-    <h4 {id}>Capabilities <span>{picker.ratio(picker.all)}</span></h4>
+    <h4 {id}>{picker.managed ? 'Direct capabilities' : 'Capabilities'} <span>{picker.ratio(picker.all)}</span></h4>
       <Checkbox inline id={`${id}-all`} label={`All ${picker.all.length} capabilities`}
         {...picker.selection(picker.all)} disabled={state.saving}
         onchange={(event: Event) => picker.set(picker.all, (event.currentTarget as HTMLInputElement).checked)} />

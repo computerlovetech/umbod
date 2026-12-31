@@ -1,16 +1,16 @@
-
 import httpx2
 import pytest
 
+from live_runtime_tests.support.group_target import GroupTarget
 from live_runtime_tests.support.policy import CLIENT_SECRET, ROTATED_CLIENT_SECRET, confidential_settings
 
 pytestmark = pytest.mark.live_signed_identity
 
 
 def test_personal_oauth_policy_rotation_is_revision_bound_and_secret_free(
-    personal_policy_client: tuple[httpx2.Client, str],
+    personal_policy_client: tuple[httpx2.Client, str, GroupTarget],
 ) -> None:
-    client, connector_id = personal_policy_client
+    client, connector_id, _ = personal_policy_client
     policy_url = f"/api/admin/connectors/mcp/{connector_id}/personal-oauth"
     personal_url = f"/api/me/connectors/mcp/{connector_id}"
     initial = client.get(policy_url)
@@ -49,9 +49,9 @@ def test_personal_oauth_policy_rotation_is_revision_bound_and_secret_free(
 
 
 def test_personal_oauth_policy_validation_and_cookie_checks_do_not_reflect_secrets(
-    personal_policy_client: tuple[httpx2.Client, str],
+    personal_policy_client: tuple[httpx2.Client, str, GroupTarget],
 ) -> None:
-    client, connector_id = personal_policy_client
+    client, connector_id, _ = personal_policy_client
     policy_url = f"/api/admin/connectors/mcp/{connector_id}/personal-oauth"
     initial = client.get(policy_url)
     assert initial.status_code == 200
@@ -80,9 +80,9 @@ def test_personal_oauth_policy_validation_and_cookie_checks_do_not_reflect_secre
 
 
 def test_scoped_configured_client_validation_does_not_authorize_an_account_or_accept_user_overrides(
-    personal_policy_client: tuple[httpx2.Client, str],
+    personal_policy_client: tuple[httpx2.Client, str, GroupTarget],
 ) -> None:
-    client, connector_id = personal_policy_client
+    client, connector_id, _ = personal_policy_client
     personal_url = f"/api/me/connectors/mcp/{connector_id}"
     assert client.put(personal_url + "/enablement", json={"enabled": True}).status_code == 200
     overrides = client.post(personal_url + "/oauth/attempts", json={

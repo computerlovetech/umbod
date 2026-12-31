@@ -59,7 +59,7 @@ def test_canonical_api_requires_admin_authentication(
         }),
     }
     for route in (
-        "/groups", "/permissions/assignable-targets", "/permissions/group-grants?group_id=team",
+        "/groups", "/permissions/assignable-targets", f"/permissions/targets/group/{'a' * 32}/connector-grants",
         "/overview", "/docs", "/openapi.json",
     ):
         with subtests.test(route=route):
@@ -73,20 +73,32 @@ def test_canonical_api_persists_authenticated_mutations(
     assert response.status_code == 204
     response = client.get("/api/admin/groups", headers=bearer_headers)
     assert response.status_code == 200
-    assert response.json() == {
-        "groups": [{"group_id": "test-group", "label": "test-group", "description": "", "revision": 1}],
+    [group] = response.json()["groups"]
+    assert group == {
+        "group_id": "test-group", "label": "test-group", "description": "", "revision": 1,
+        "instance_id": group["instance_id"],
     }
 
 
+@pytest.fixture
+def team_instance(client: TestClient, bearer_headers: dict[str, str]) -> str:
+    client.post("/api/admin/groups", json={"group_id": "team"}, headers=bearer_headers).raise_for_status()
+    [team] = client.get("/api/admin/groups", headers=bearer_headers).json()["groups"]
+    return team["instance_id"]
+
+
 def test_authenticated_admin_can_read_group_grants(
-    client: TestClient, bearer_headers: dict[str, str],
+    client: TestClient, bearer_headers: dict[str, str], team_instance: str,
 ) -> None:
     response = client.get(
-        "/api/admin/permissions/group-grants", params={"group_id": "team"}, headers=bearer_headers,
+        f"/api/admin/permissions/targets/group/{team_instance}/connector-grants", headers=bearer_headers,
     )
 
     assert response.status_code == 200
-    assert response.json() == {"group_id": "team", "resource_kind": "all", "grants": []}
+    assert response.json() == {
+        "target": {"kind": "group", "target_id": team_instance},
+        "group_id": "team", "connectors": [], "direct": [],
+    }
 
 
 def test_openapi_and_docs_use_canonical_mount_prefix(
@@ -127,12 +139,11 @@ def test_openapi_respects_upstream_asgi_root_prefix(client: TestClient, bearer_h
 
 
 def test_group_grant_read_is_not_cacheable_under_an_upstream_prefix(
-    client: TestClient, bearer_headers: dict[str, str],
+    client: TestClient, bearer_headers: dict[str, str], team_instance: str,
 ) -> None:
     with closing(TestClient(client.app, root_path="/gateway")) as prefixed:
         response = prefixed.get(
-            "/gateway/api/admin/permissions/group-grants",
-            params={"group_id": "team"},
+            f"/gateway/api/admin/permissions/targets/group/{team_instance}/connector-grants",
             headers=bearer_headers,
         )
 
@@ -170,7 +181,7 @@ def test_cookie_mutations_reject_untrusted_requests_before_execution(
         "PUT": ("/api/admin/groups", {
             "group_id": "blocked", "label": "Blocked", "description": "", "expected_revision": 1,
         }),
-        "PATCH": ("/api/admin/permissions/group-grants?group_id=blocked", {
+        "PATCH": (f"/api/admin/permissions/targets/group/{'a' * 32}/connector-grants", {
             "operation": "patch_connectors",
             "connectors": [{"connector_id": "unused", "permission_status": "disabled"}],
         }),

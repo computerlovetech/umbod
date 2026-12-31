@@ -3,6 +3,7 @@ from typing import Annotated, Literal, TypedDict
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
+from pydantic import ConfigDict, Field
 
 from umbod.config import AppConfig
 from umbod.core.administrator.connector_configuration.capabilities import (
@@ -18,7 +19,7 @@ from umbod.core.administrator.connector_configuration.capability_catalog import 
 from umbod.core.administrator.connector_configuration.capability_mutation import (
     CapabilityMutation,
 )
-from umbod.core.administrator.connector_configuration.models import CapabilityPatch
+from umbod.core.administrator.connector_configuration.models import CapabilityOperation, CapabilityPatch
 from umbod.core.administrator.connector_configuration.results import (
     ConfigurationRejected,
 )
@@ -36,7 +37,8 @@ from umbod.core.connectors.sdk.managed.ports import ManagedConnectorNotFound
 from umbod.core.invocation import ConnectorInvocationPolicyRevisionConflict
 from umbod.core.publishing import ConnectorPublishingStore
 from umbod.core.system_settings.provider_exposure import ExposureStore
-from umbod.core.tool_exposure import ExposureDefaults, ExposureState
+from umbod.core.tool_exposure import ExposureDefaults
+from umbod.proxies import Model
 from umbod.rest.authentication.deps import get_verified_access_claims
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
@@ -60,9 +62,10 @@ class DescriptionConflict(TypedDict):
     current: Description
 
 
-class ExposureConflict(TypedDict):
-    code: Literal["tool_exposure_revision_conflict"]
-    current: ExposureState
+class CapabilityPatchRequest(Model):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    operations: tuple[CapabilityOperation, ...] = Field(min_length=1)
 
 
 class RuntimeConflict(TypedDict):
@@ -71,7 +74,7 @@ class RuntimeConflict(TypedDict):
 
 
 class CapabilityConflictDetail(TypedDict):
-    detail: DescriptionConflict | RuntimeConflict | ExposureConflict
+    detail: DescriptionConflict | RuntimeConflict
 
 
 class CapabilityRoute(SdkCatalogRoute):
@@ -142,23 +145,20 @@ async def read_capabilities(selection: Selection, management: Management) -> Cap
     }},
 )
 async def patch_capabilities(
-    selection: Selection, patch: CapabilityPatch, management: Management, request: Request,
+    selection: Selection, patch: CapabilityPatchRequest, management: Management, request: Request,
 ) -> Capabilities | JSONResponse:
     try:
         decode_json_object(await request.body())
     except ValueError:
         raise HTTPException(422, detail={"code": "invalid_capability_request"}) from None
     try:
-        result = await management.patch(selection, patch)
+        result = await management.patch(selection, CapabilityPatch(operations=patch.operations))
     except _NOT_FOUND:
         raise HTTPException(404, detail="Connector not found") from None
     if isinstance(result, ConnectorInvocationPolicyRevisionConflict):
         return invocation_policy_conflict_response(result)
     if isinstance(result, ConfigurationRejected):
         code = result.error.code
-        if code == "tool_exposure_revision_conflict":
-            current = await read_capabilities(replace(selection, include=frozenset({"exposure"})), management)
-            raise HTTPException(409, detail={"code": code, "current": current.model_dump()["exposure"]})
         if code == "revision_conflict":
             current = await read_capabilities(replace(selection, include=frozenset({"description"})), management)
             raise HTTPException(409, detail={

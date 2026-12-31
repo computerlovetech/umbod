@@ -2,7 +2,7 @@ from collections.abc import Sequence
 from typing import Protocol, runtime_checkable
 from uuid import UUID
 
-from umbod.core.callers import CallerSnapshot
+from umbod.core.filesystem.authorization.managed import FilesystemCaller
 from umbod.core.filesystem.browsing import FilesystemBrowsing
 from umbod.core.filesystem.content.grants import IssuedDownload
 from umbod.core.filesystem.creation import FilesystemCreation
@@ -25,11 +25,11 @@ class FilesystemGroupClaimFields(Protocol):
 
 
 class FilesystemCallerCapture(Protocol):
-    def capture(self) -> CallerSnapshot: ...
+    def capture(self) -> FilesystemCaller: ...
 
 
 class DownloadIssuer(Protocol):
-    def issue(self, snapshot: CallerSnapshot, node_id: UUID, revision: int) -> IssuedDownload: ...
+    def issue(self, snapshot: FilesystemCaller, node_id: UUID, revision: int) -> IssuedDownload: ...
 
 
 class FilesystemServiceFactory(Protocol):

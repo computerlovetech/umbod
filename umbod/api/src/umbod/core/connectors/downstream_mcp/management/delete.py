@@ -8,7 +8,7 @@ from umbod.core.connectors.downstream_mcp.models import ConnectorDefinition
 from umbod.core.connectors.downstream_mcp.stores.definitions import read_definition_in_session
 from umbod.core.connectors.downstream_mcp.stores.ports import ConnectorDefinitionFound, ConnectorDefinitionMissing
 from umbod.core.connectors.downstream_mcp.stores.schema import CONNECTOR_DEFINITION_TABLE
-from umbod.core.permissions.stores.connector_grants import connector_grant_groups
+from umbod.core.permissions.stores.connector_grants import connector_grant_usage
 from umbod.core.persistence import AllFields, Database, DatabaseSession, Equals, Query, TransactionMode, Unordered
 
 from .aggregate_unit_of_work import delete_downstream_in_session
@@ -38,9 +38,9 @@ class DownstreamConnectorDeleter:
             )
             if override is not None:
                 return "changed"
-            groups = await connector_grant_groups(session, created.connector_id, capabilities="tools")
-            if groups:
-                return DownstreamConnectorDeleteBlocked(created.connector_id, groups)
+            usage = await connector_grant_usage(session, created.connector_id, group_capabilities="tools")
+            if usage is not None:
+                return DownstreamConnectorDeleteBlocked(created.connector_id, usage.affected_group_ids)
             await _remove_aggregate(session, created.connector_id)
             return "removed"
 
@@ -50,9 +50,9 @@ class DownstreamConnectorDeleter:
     ) -> ConnectorDefinition | DownstreamConnectorDeleteBlocked | ConnectorDefinitionMissing:
         current = await read_definition_in_session(session, CONNECTOR_DEFINITION_TABLE, connector_id)
         if isinstance(current, ConnectorDefinitionFound):
-            groups = await connector_grant_groups(session, connector_id, capabilities="all")
-            if groups:
-                return DownstreamConnectorDeleteBlocked(connector_id, groups)
+            usage = await connector_grant_usage(session, connector_id, group_capabilities="all")
+            if usage is not None:
+                return DownstreamConnectorDeleteBlocked(connector_id, usage.affected_group_ids)
             await _remove_aggregate(session, connector_id)
         await ConnectorCapabilityDescriptionOverrideStoreService.delete_in_session(
             session, CAPABILITY_DESCRIPTION_OVERRIDE_TABLE,

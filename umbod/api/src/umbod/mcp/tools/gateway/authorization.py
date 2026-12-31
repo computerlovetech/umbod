@@ -18,4 +18,8 @@ class RestrictedConnectorTools:
         return tool_ref in self.allowed_tool_refs
 
 
+class ManagedConnectorTools(RestrictedConnectorTools):
+    pass
+
+
 ConnectorToolAuthorizationScope = UnrestrictedConnectorTools | RestrictedConnectorTools

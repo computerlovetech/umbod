@@ -1,7 +1,31 @@
 import pytest
 from pydantic import TypeAdapter, ValidationError
 
-from umbod.core.tool_exposure import Exposure, ExposureMode, InternalProvider, ProviderDefinition, ProviderExposure, ProviderKey
+from umbod.core.tool_exposure import (
+    ActiveExposure, Exposure, ExposureDecision, ExposureMode, InternalProvider,
+    ProviderDefinition, ProviderExposure, ProviderKey, resolve_exposure,
+)
+
+
+@pytest.mark.parametrize(("groups", "forced", "override", "expected"), [
+    ((), False, None, ExposureDecision("deferred", "default")),
+    (("staff",), False, None, ExposureDecision("deferred", "default")),
+    (("dev",), False, None, ExposureDecision("code_mode", "groups")),
+    (("dev", "staff"), False, None, ExposureDecision("deferred", "groups")),
+    (("dev", "admin"), False, None, ExposureDecision("direct", "groups")),
+    (("admin",), False, "deferred", ExposureDecision("deferred", "target")),
+    (("admin",), True, "code_mode", ExposureDecision("direct", "enforced_direct")),
+])
+def test_exposure_provenance_uses_exact_granting_groups(
+    groups: tuple[str, ...], forced: bool, override: ActiveExposure, expected: ExposureDecision,
+) -> None:
+    policy = ProviderExposure(mode="deferred", groups={
+        "dev": Exposure(mode="code_mode"),
+        "admin": Exposure(mode="direct"),
+    })
+    assert resolve_exposure(
+        policy, frozenset(groups), direct_only=forced, override=override,
+    ) == expected
 
 
 @pytest.mark.parametrize("name", ["unknown", "*", "internal:administrator", "sdk_authoring"])

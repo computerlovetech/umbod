@@ -2,22 +2,26 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Response
 
+from umbod.core.identity import UuidHex
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
 from umbod.core.agent_tokens import (
     AgentCredentialService,
     AgentNotFound,
-    CreateAgent,
     DeleteAgentCredential,
     RotateAgentCredential,
 )
-from umbod.core.agent_tokens.models import UuidHex
+from umbod.core.agent_tokens.models import UpdateAgent
+from umbod.core.groups.ports import GroupCatalogueReader
 from umbod.rest.authentication.deps import get_verified_administrator
+from umbod.rest.groups.deps import get_group_catalogue
 
 from .dependencies import get_agent_token_service
 from .models import (
     AgentTokenMetadataResponse,
+    CreateAgentTokenRequest,
     IssuedAgentTokenResponse,
     RotateAgentTokenRequest,
+    UpdateAgentRequest,
 )
 from .route_policy import AgentTokenRoute
 
@@ -35,7 +39,7 @@ AgentTokenAdministratorDependency = Annotated[
 
 @router.post("", status_code=201)
 async def create_agent(
-    request: CreateAgent,
+    request: CreateAgentTokenRequest,
     administrator: AgentTokenAdministratorDependency,
     service: AgentTokenServiceDependency,
 ) -> IssuedAgentTokenResponse:
@@ -47,9 +51,34 @@ async def create_agent(
 async def list_agents(
     administrator: AgentTokenAdministratorDependency,
     service: AgentTokenServiceDependency,
+    catalogue: Annotated[GroupCatalogueReader, Depends(get_group_catalogue)],
 ) -> tuple[AgentTokenMetadataResponse, ...]:
     agents = await service.list_agents(administrator)
-    return tuple(AgentTokenMetadataResponse.model_validate(agent) for agent in agents)
+    groups = await catalogue.list_catalogue() if any(agent.memberships for agent in agents) else ()
+    current = {(group.group_id, group.instance_id) for group in groups}
+    return tuple(
+        AgentTokenMetadataResponse.from_metadata(
+            agent,
+            tuple(
+                group for group in agent.memberships
+                if (group.group_id, group.instance_id) not in current
+            ),
+        )
+        for agent in agents
+    )
+
+
+@router.put("/{agent_id}")
+async def update_agent(
+    agent_id: UuidHex,
+    request: UpdateAgentRequest,
+    administrator: AgentTokenAdministratorDependency,
+    service: AgentTokenServiceDependency,
+) -> AgentTokenMetadataResponse:
+    metadata = await service.update(
+        administrator, UpdateAgent(agent_id=agent_id, **dict(request))
+    )
+    return AgentTokenMetadataResponse.from_metadata(metadata, ())
 
 
 @router.post("/{agent_id}/rotate")

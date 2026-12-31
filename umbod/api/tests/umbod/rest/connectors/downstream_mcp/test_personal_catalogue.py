@@ -1,5 +1,5 @@
 from tests.umbod.rest.connectors.deletion_review_http import DeletionReviewHttp
-from tests.support.connector_grant_http import patch_connector_grants
+from tests.support.connector_grant_http import connector_grants_path, group_instance_id, patch_connector_grants
 from tests.support.personal_oauth_setup import enable_api_setup
 from typing import cast
 
@@ -69,21 +69,20 @@ def test_publication_allows_group_connector_assignment_without_capabilities(clie
     assert client.get(target_url).json() == {"connectors": [], "capabilities": []}
     assert client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish").status_code == 200
     assert client.get(target_url).json() == {
-        "connectors": [{"connector_id": connector_id, "display_name": "Personal", "icon_url": ""}],
+        "connectors": [{
+            "connector_id": connector_id, "display_name": "Personal", "icon_url": "",
+            "direct_only": False, "exposure": {"revision": 0, "default_mode": "direct"},
+        }],
         "capabilities": [],
     }
     assert client.post("/api/admin/groups", json={"group_id": "team"}).status_code == 204
     patch_connector_grants(client, "team", {
         "connectors": [{"connector_id": connector_id, "permission_status": "enabled"}],
     })
-    grants = client.get(
-        "/api/admin/permissions/group-grants",
-        params={"group_id": "team", "resource_kind": "connector"},
-    )
+    grants = client.get(connector_grants_path(group_instance_id(client, "team")))
     assert grants.status_code == 200
-    assert grants.json()["grants"] == [{
-        "resource": {"kind": "connector", "connector_id": connector_id}, "action": "access",
-    }]
+    assert grants.json()["connectors"] == [connector_id]
+    assert grants.json()["direct"] == []
     assert client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/unpublish").status_code == 200
     assert client.get(target_url).json() == {"connectors": [], "capabilities": []}
 

@@ -185,6 +185,7 @@ type DeletionRequest = DeleteConnector | DeleteGroup | DeleteNamespace | DeleteS
 
 
 class NamespaceDeletionBinding(OperationInput):
+    managed_grant_digest: str
     namespace_id: UUID
     root_node_id: UUID
     expected_revision: int = Field(strict=True, ge=1)
@@ -219,6 +220,7 @@ def binding(
     if isinstance(target, PreparedNamespaceDeletion):
         policy = target.details.policy
         return NamespaceDeletionBinding(
+            managed_grant_digest=target.managed_grant_digest,
             namespace_id=policy.id, root_node_id=policy.root_node_id,
             expected_revision=policy.revision, expected_root_revision=target.details.root_revision,
         )

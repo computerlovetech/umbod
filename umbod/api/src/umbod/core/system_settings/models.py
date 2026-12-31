@@ -1,9 +1,13 @@
 from enum import StrEnum
-from typing import Final
+from operator import not_
+from typing import Annotated, Final
 
-from pydantic import ConfigDict, Field, StrictBool
+from pydantic import AfterValidator, ConfigDict, Field, StrictBool, StringConstraints, field_validator
 
-from umbod.core.tool_exposure import ExposureState, ProviderKey
+from umbod.core.group_grants.models import GrantName
+from umbod.core.identity import UuidHex
+from umbod.core.identity.sdk import managed_id_from_permission_id
+from umbod.core.tool_exposure import ExposureMode, ExposureState, ProviderKey
 from umbod.proxies import Model
 
 DEFAULT_REQUIRE_MCP_FILE_DELETION_APPROVAL: Final[bool] = True
@@ -17,10 +21,37 @@ class FilesystemSettings(Model):
     )
 
 
+def _validate_connector_key(key: str) -> str:
+    connector_id = key.removeprefix("connector:")
+    if ":" in connector_id:
+        managed_id_from_permission_id(connector_id)
+    return key
+
+
+ConnectorProviderKey = Annotated[
+    str,
+    StringConstraints(strict=True, pattern=r"^connector:[^\s*\p{Cc}]+$"),
+    AfterValidator(_validate_connector_key),
+]
+type TargetExposureMap = dict[GrantName, dict[UuidHex, dict[ConnectorProviderKey, ExposureMode]]]
+
+
 class SystemSettings(FilesystemSettings):
     sdk_connectors_enabled: StrictBool = False
     mcp_filesystem_enabled: StrictBool = True
     provider_exposure: dict[ProviderKey, ExposureState] = Field(default_factory=dict)
+    target_exposure: TargetExposureMap = Field(default_factory=dict, exclude_if=not_)
+
+    @field_validator("target_exposure")
+    @classmethod
+    def validate_targets(cls, values: TargetExposureMap) -> TargetExposureMap:
+        if "group" in values:
+            raise ValueError("Group policies belong to provider exposure")
+        return {
+            kind: {key: choices for key, choices in targets.items() if choices}
+            for kind, targets in values.items()
+            if any(targets.values())
+        }
 
 
 class SettingsSource(StrEnum):

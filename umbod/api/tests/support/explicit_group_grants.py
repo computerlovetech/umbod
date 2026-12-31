@@ -3,13 +3,19 @@ from typing import Literal
 
 from pydantic import JsonValue
 
-from umbod.core.group_grants import GrantAddition, GrantResource, GroupGrant
+from umbod.core.group_grants import GrantAddition, GrantResource, Grant
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.group_grants.store import (
-    DatabaseGroupGrantReader,
-    DatabaseGroupGrantStore,
+    DatabaseGrantReader,
+    DatabaseGrantStore,
 )
 from tests.support.groups import delete_group
-from umbod.core.groups import GroupDeleted, GroupDeletionRejection, GroupInstance, RegisterGroup
+from umbod.core.groups import (
+    GroupDeleted,
+    GroupDeletionRejection,
+    GroupInstance,
+    RegisterGroup,
+)
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.groups.stores.reads import DatabaseGroupInstanceLookup
 from umbod.core.persistence import (
@@ -30,19 +36,19 @@ class ArtifactResource(GrantResource):
 
 
 ArtifactAction = Literal["read", "write"]
-ArtifactGrant = GroupGrant[ArtifactResource, ArtifactAction]
+ArtifactGrant = Grant[ArtifactResource, ArtifactAction]
 
 
 def artifact_store(
     session: DatabaseSession,
-) -> DatabaseGroupGrantStore[ArtifactResource, ArtifactAction]:
-    return DatabaseGroupGrantStore(session, "artifact", ArtifactGrant)
+) -> DatabaseGrantStore[ArtifactResource, ArtifactAction]:
+    return DatabaseGrantStore(session, "artifact", ArtifactGrant, registry=DEFAULT_TARGET_REGISTRY)
 
 
 def artifact_reader(
     session: ReadSession,
-) -> DatabaseGroupGrantReader[ArtifactResource, ArtifactAction]:
-    return DatabaseGroupGrantReader(session, "artifact", ArtifactGrant)
+) -> DatabaseGrantReader[ArtifactResource, ArtifactAction]:
+    return DatabaseGrantReader(session, "artifact", ArtifactGrant, registry=DEFAULT_TARGET_REGISTRY)
 
 
 async def add_artifact_grant(database: Database, grant: ArtifactGrant) -> GrantAddition:

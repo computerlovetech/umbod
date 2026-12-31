@@ -1,12 +1,14 @@
 <script lang="ts">
+  import { categoryLinks, type TargetPicker } from './target-pickers.js';
   import type { Snippet } from 'svelte';
   import type { GroupPermissionsTab } from '#lib/workspace/access-navigation.js';
   import SubpageContainer from '#lib/components/shared/workspace/SubpageContainer.svelte';
-  import GroupPermissionsTabs from './GroupPermissionsTabs.svelte';
+  import SubpageNavigation from '#lib/components/shared/workspace/SubpageNavigation.svelte';
 
-  let { activeTab, selectedGroupId = null, description, actions, children }: {
+  let { activeTab, picker, targetId = null, description, actions, children }: {
     activeTab: GroupPermissionsTab;
-    selectedGroupId?: string | null;
+    picker: TargetPicker;
+    targetId?: string | null;
     description: string;
     actions?: Snippet;
     children: Snippet;
@@ -16,7 +18,7 @@
 <section class="permission-page" aria-labelledby="group-permissions-title">
   <SubpageContainer title="Permissions" headingId="group-permissions-title" headingLevel={2} lede={description} {actions}>
     {#snippet navigation()}
-      <GroupPermissionsTabs {activeTab} {selectedGroupId} />
+      <SubpageNavigation links={categoryLinks(picker, targetId)} activeId={activeTab} label={picker.label + ' permission type'} />
     {/snippet}
     {@render children()}
   </SubpageContainer>

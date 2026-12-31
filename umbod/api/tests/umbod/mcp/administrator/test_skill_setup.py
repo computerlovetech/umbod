@@ -143,7 +143,7 @@ async def test_recovery_is_shared_between_verified_administrators_but_rejects_ag
             authentication=AuthenticationProvenance.UPSTREAM_VERIFIED,
             subject=SubjectIdentity(issuer=DeclaredIssuer(value="https://other.example.test"), subject="caller"),
         )
-        agent = CallerContext(authentication=AuthenticationProvenance.AGENT_CREDENTIAL, subject=UnavailableSubject(kind="unavailable"))
+        agent = CallerContext(authentication=AuthenticationProvenance.MANAGED_CREDENTIAL, subject=UnavailableSubject(kind="unavailable"))
         for field in ({"setup_id": setup_id}, {"idempotency_key": request["idempotency_key"]}):
             monkeypatch.setattr("umbod.mcp.administrator.principal.get_caller_context", Mock(return_value=other))
             result = await client.call_tool("admin_inspect", {"request": {**READ, **field}})

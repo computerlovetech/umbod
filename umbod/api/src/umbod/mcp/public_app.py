@@ -5,7 +5,6 @@ import logging
 import random
 import secrets
 import time
-from typing import TypedDict, Unpack
 
 from umbod.core.access_logging.adapters.routing import DispatchRoute, select_access_route
 from umbod.core.diagnostics import ApplicationFailure, PublishingSignalFailureHandler
@@ -54,6 +53,7 @@ from starlette.routing import Mount, Route
 from starlette.types import ASGIApp, Receive, Scope, Send
 from umbod.config.group_membership import ConfiguredGroupMembershipSource
 from umbod.core.invocation import StoredConnectorInvocationPolicy
+from umbod.core.invocation.policy_store import read_ask_policy_keys
 from umbod.mcp.connectors.downstream_mcp.runtime import DownstreamDiscoveryRuntime, DownstreamDiscoveryStores as DownstreamRuntimeStores, DownstreamDiscoveryUnavailable, create_downstream_discovery_runtime
 from umbod.mcp.agent_instructions import register_agent_instructions
 from umbod.mcp.administrator.gateway import mount_administrator_gateways
@@ -85,10 +85,11 @@ from umbod.mcp.logging.disconnect import create_disconnect_signal
 from umbod.mcp.logging.protocol import create_protocol_signal
 from umbod.hosting.servers.administrator import ADMINISTRATOR_SENSITIVE_TOOL_NAMES, register_configured_administrator_tools
 from umbod.mcp.auth.transport import AuthenticatedMcpTransport, McpTransportAuthentication, UnauthenticatedMcpTransport, configured_mcp_transport_authentication, fastmcp_authentication_provider
-from umbod.core.agent_tokens import create_agent_credential_verifier
-from umbod.core.permissions.factories import create_group_instance_permission_reader, create_group_permission_store
-from umbod.mcp.auth.agent_tokens import PublicAgentMultiAuth, create_public_agent_auth
-from umbod.mcp.auth.membership import McpCallerSnapshotMiddleware
+from umbod.config.identity_policy import IdentitySource, application_identities
+from umbod.core.group_grants.registry import GrantTargetRegistry
+from umbod.core.permissions.factories import create_group_permission_store
+from umbod.mcp.auth.agent_tokens import PublicManagedMultiAuth, create_public_managed_auth
+from umbod.mcp.auth.membership import McpCallerSnapshotMiddleware, MessageGrantReader
 from umbod.mcp.auth.consent_screen import install_umbod_consent_screen
 from umbod.mcp.auth.debug_middleware import MCPAuthDebugMiddleware
 from umbod.mcp.auth.factory import MCPAuthProvider, MCPAuthProviderFactory
@@ -126,13 +127,15 @@ from umbod.core.connectors.downstream_mcp.adapters.settings import (
 from umbod.mcp.connectors.downstream_mcp.coordinator import DownstreamDiscoveryAdapters, DownstreamDiscoveryCoordinator, DownstreamDiscoveryCoordinatorOptions, DownstreamDiscoveryStores, create_downstream_discovery_coordinator
 from umbod.mcp.connectors.downstream_mcp import ConnectorAwareDownstreamMcpToolProvider, GroupDownstreamToolPermissionPolicy, UnrestrictedDownstreamToolPermissionPolicy
 from umbod.mcp.connectors.downstream_mcp.permissions import DownstreamToolPermissionPolicySource, InstanceAwareDownstreamToolPermissionPolicy
-from umbod.mcp.live_permission_updates import DatabaseGroupPermissionReader, GroupPermissionStateReloader, RuntimeGroupPermissionSynchronizer
+from umbod.core.permissions.stores.service import GroupPermissionStoreService
+from umbod.mcp.live_permission_updates import GroupPermissionStateReloader, RuntimeGroupPermissionSynchronizer
 from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
-from umbod.mcp.authorization import agent_aware_capability_permission_check, connector_capability_permission_check
+from umbod.mcp.authorization import managed_capability_permission_check, connector_capability_permission_check
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.config import AppConfig, load_server_app_config
 from umbod.mcp.settings import MCPAppSettings
 from umbod.mcp.skills import PublishedSkillCatalogProvider
+from umbod.mcp.skills.extension import PublishedSkillsExtension
 from umbod.core.responses import ToolResponseMetadataFactory
 from umbod.core.skills import DatabasePublishedSkillReader
 from umbod.mcp.usage import McpUsageRuntime, create_mcp_usage_runtime
@@ -176,6 +179,7 @@ async def build_mcp(
         GroupPermissionRuntime.UNCONFIGURED if group_permission_runtime_state is None else group_permission_runtime_state,
         telemetry=create_configured_mcp_telemetry(settings), downstream_client_factory=downstream_client_factory,
         ciphers=ciphers,
+        registry=auth_provider.registry if isinstance(auth_provider, PublicManagedMultiAuth) else application_identities(settings).registry,
     )
 
 
@@ -188,11 +192,13 @@ async def build_mcp_with_adapters(
     telemetry: McpTelemetryDependencies,
     downstream_client_factory: DownstreamClientFactory,
     ciphers: ConnectorCiphers,
+    registry: GrantTargetRegistry,
 ) -> FastMCP:
     mcp, _ = await build_mcp_with_events(
         settings, authentication, persistence_runtime, group_permission_runtime_state,
         telemetry=telemetry, downstream_client_factory=downstream_client_factory,
-        ciphers=ciphers, delivery_factory=_webhook_delivery,
+        ciphers=ciphers, delivery_factory=_webhook_delivery, registry=registry,
+        compatibility=public_events_compatibility(),
     )
     return mcp
 
@@ -201,8 +207,10 @@ def _webhook_delivery(store: AsyncKeyValue) -> WebhookDelivery:
     return WebhookDelivery(store=store)
 
 
-class _ServerOptions(TypedDict, total=False):
-    compatibility: ServerCompatibility
+def public_events_compatibility() -> ServerCompatibility:
+    return create_routed_events_compatibility(
+        (("chatgpt", "original"), ("openai_mcp", "original")), eligible_event_request,
+    )
 
 
 async def build_mcp_with_events(
@@ -215,9 +223,12 @@ async def build_mcp_with_events(
     downstream_client_factory: DownstreamClientFactory,
     ciphers: ConnectorCiphers,
     delivery_factory: Callable[[AsyncKeyValue], WebhookDelivery],
-    **options: Unpack[_ServerOptions],
+    registry: GrantTargetRegistry,
+    compatibility: ServerCompatibility,
 ) -> tuple[FastMCP, PublicEvents]:
     auth_provider = fastmcp_authentication_provider(authentication)
+    if isinstance(auth_provider, PublicManagedMultiAuth) and auth_provider.registry is not registry:
+        raise ValueError("Managed authentication and configured registrations must share a registry")
     if not isinstance(group_permission_runtime_state, (InMemoryGroupConnectorToolPermissions, GroupPermissionRuntime)):
         raise TypeError("Expected group permissions or GroupPermissionRuntime.UNCONFIGURED")
     configured_groups = isinstance(group_permission_runtime_state, InMemoryGroupConnectorToolPermissions)
@@ -256,14 +267,26 @@ async def build_mcp_with_events(
             raise ValueError('Connector approval state key is required in production')
         approval_state_key = secrets.token_urlsafe(48)
     mcp = FastMCP(name=settings.runtime.app_name, version=UMBOD_RELEASE, auth=auth_provider, middleware=middleware, lifespan=lifespan, request_state_security=RequestStateSecurity(keys=[approval_state_key], ttl=300.0, audience=f'{settings.runtime.app_name}:connector-approval'))
-    agent_auth_enabled = isinstance(auth_provider, PublicAgentMultiAuth)
-    instance_permissions = create_group_instance_permission_reader(persistence_runtime.database)
     membership_source = ConfiguredGroupMembershipSource(settings, persistence_runtime.database)
-    caller_snapshots = McpCallerSnapshotMiddleware(mcp, membership_source, instance_permissions)
+    caller_snapshots = McpCallerSnapshotMiddleware(
+        mcp, membership_source, MessageGrantReader(persistence_runtime.database, registry),
+    )
+    skills = PublishedSkillCatalogProvider(
+        mcp, membership_source, DatabasePublishedSkillReader(persistence_runtime.database, registry=registry),
+    )
+    filesystem_app = create_filesystem_mcp_app(
+        settings, persistence_runtime.database, mcp,
+        RuntimeFilesystemGroupClaimFields(group_permission_runtime_state)
+        if configured_groups
+        else StaticFilesystemGroupClaimFields(settings.mcp.permission_group_claim),
+        publisher, telemetry.application_failures, registry=registry,
+    )
     mcp.caller_snapshot_middleware = caller_snapshots
-    if configured_groups or agent_auth_enabled:
+    if configured_groups or isinstance(auth_provider, PublicManagedMultiAuth):
         shared_check = connector_capability_permission_check(group_permission_runtime_state, mcp) if configured_groups else _unrestricted_shared_capability
-        auth_check = agent_aware_capability_permission_check(mcp, personal_tool_permission_check(shared_check))
+        auth_check = managed_capability_permission_check(
+            mcp, personal_tool_permission_check(shared_check), skills, filesystem_app.visibility.admits_managed,
+        )
         if settings.mcp.auth_debug_enabled:
             mcp.add_middleware(MCPAuthDebugMiddleware(auth=auth_check, permission_group_claim=settings.mcp.permission_group_claim))
         else:
@@ -282,25 +305,12 @@ async def build_mcp_with_events(
     if shared_administrator:
         draft_validation = await register_configured_administrator_tools(
             mcp, publisher, settings, persistence_runtime,
-            ciphers=ciphers, application_failures=telemetry.application_failures,
+            ciphers=ciphers, application_failures=telemetry.application_failures, registry=registry,
         )
     tools = McpToolRegistry(mcp)
-    filesystem_app = create_filesystem_mcp_app(
-        settings, persistence_runtime.database, mcp,
-        RuntimeFilesystemGroupClaimFields(group_permission_runtime_state)
-        if configured_groups
-        else StaticFilesystemGroupClaimFields(settings.mcp.permission_group_claim),
-        publisher, telemetry.application_failures,
-    )
     filesystem_app.mount(mcp)
     event_service = EventService(persistence_runtime.database, approval_state_key)
     store = create_encrypted_webhook_store(persistence_runtime, encryption_key=approval_state_key)
-    compatibility = (
-        options["compatibility"] if "compatibility" in options
-        else create_routed_events_compatibility(
-            (("chatgpt", "original"), ("openai_mcp", "original")), eligible_event_request,
-        )
-    )
     events = PublicEvents(
         delivery_factory(store), caller_snapshots,
         FilesystemEvents(filesystem_app.visibility, JournalReader(event_service, filesystem_app.event_provider)),
@@ -309,9 +319,8 @@ async def build_mcp_with_events(
     )
     mcp.add_extension(events)
     mcp.server_compatibility = compatibility
-    tools.mount(PublishedSkillCatalogProvider(
-        mcp, membership_source, DatabasePublishedSkillReader(persistence_runtime.database),
-    ))
+    tools.mount(skills)
+    mcp.add_extension(PublishedSkillsExtension(skills, caller_snapshots))
     register_configured_agent_behaviour(
         mcp, tools.observed(publisher), persistence_runtime.database,
         allow_local=settings.admin_authentication.environment != 'production',
@@ -322,7 +331,10 @@ async def build_mcp_with_events(
         group_permission_runtime_state.group_claim_fields if configured_groups else (settings.mcp.permission_group_claim,),
     )
     execution_permissions = (
-        PersistedCapabilityPermissions(persistence_runtime.database, capability_authority)
+        PersistedCapabilityPermissions(
+            persistence_runtime.database, capability_authority,
+            default_mode=settings.mcp.tool_exposure_default_mode,
+        )
         if configured_groups or auth_provider is not None or settings.mcp.auth_mode != "none"
         else UnrestrictedCapabilityPermissionPolicy()
     )
@@ -331,7 +343,7 @@ async def build_mcp_with_events(
         mcp, publisher, policies, timeout_seconds=settings.mcp.connector_code_execution_timeout_seconds,
         connector_mode=settings.mcp.tool_exposure_default_mode,
     )
-    tools.mount_gateway(filesystem_provider(mcp, filesystem_app.provider, exposure.routing.searchable), exposure)
+    exposure.mount_filesystem(filesystem_provider(mcp, filesystem_app.provider, exposure.routing.searchable))
     tools.mount_gateway(diagnostics_provider(mcp, exposure.routing.searchable), exposure)
     if administrator_tools_enabled:
         mount_administrator_gateways(tools, exposure)
@@ -451,12 +463,13 @@ async def create_runtime_context(config: PublicAppConfig, *, downstream_client_f
     group_permission_runtime_state = config.group_permission_runtime_state
     if group_permission_runtime_state is None and (config.settings.mcp.auth_mode != "none" or config.auth_provider is not None):
         group_permission_runtime_state = InMemoryGroupConnectorToolPermissions(group_claim_fields=(config.settings.mcp.permission_group_claim,))
-    authentication = await _public_transport_authentication(config)
+    authentication, registry = await _public_transport_authentication(config)
     persistence_runtime = config.persistence_runtime
     mcp = await build_mcp_with_adapters(
         config.settings, authentication, persistence_runtime,
         GroupPermissionRuntime.UNCONFIGURED if group_permission_runtime_state is None else group_permission_runtime_state,
         telemetry=config.telemetry, downstream_client_factory=downstream_client_factory, ciphers=ciphers,
+        registry=registry,
     )
     http_app = create_observed_mcp_http_app(
         mcp, path=_MCP_HTTP_PATH, max_request_body_bytes=MAX_MCP_REQUEST_BODY_BYTES,
@@ -465,22 +478,31 @@ async def create_runtime_context(config: PublicAppConfig, *, downstream_client_f
     )
     return PublicAppRuntimeContext(
         mcp=mcp, http_app=http_app, telemetry=config.telemetry, settings=config.settings,
+        registry=registry,
         group_permission_runtime_state=group_permission_runtime_state, api_base_url=config.api_base_url,
         persistence_runtime=persistence_runtime,
     )
 
-async def _public_transport_authentication(config: PublicAppConfig) -> McpTransportAuthentication:
+async def _public_transport_authentication(
+    config: PublicAppConfig,
+) -> tuple[McpTransportAuthentication, GrantTargetRegistry]:
+    identities = config.identities
+    if identities is IdentitySource.CONFIGURED:
+        if isinstance(config.auth_provider, PublicManagedMultiAuth):
+            return AuthenticatedMcpTransport(config.auth_provider), config.auth_provider.registry
+        identities = application_identities(config.settings)
     if config.auth_provider is not None:
-        return AuthenticatedMcpTransport(config.auth_provider)
+        return AuthenticatedMcpTransport(config.auth_provider), identities.registry
     if config.settings.mcp.auth_mode != 'oidc':
-        return configured_mcp_transport_authentication(config.settings)
+        return configured_mcp_transport_authentication(config.settings), identities.registry
     await config.persistence_runtime.readiness.ensure_ready()
     database = config.persistence_runtime.database
     memberships = ConfiguredGroupMembershipSource(config.settings, database)
     provider = MCPAuthProviderFactory().create_scoped_public_oidc(
         config.settings, memberships, memberships.labels,
     )
-    return AuthenticatedMcpTransport(create_public_agent_auth(provider, create_agent_credential_verifier(database)))
+    auth = create_public_managed_auth(provider, database, identities)
+    return AuthenticatedMcpTransport(auth), identities.registry
 
 
 async def health_response(_request: Request) -> JSONResponse:
@@ -584,7 +606,7 @@ def create_group_permission_runtime_synchronizer(context: PublicAppRuntimeContex
     runtime_permissions = context.group_permission_runtime_state
     if runtime_permissions is None:
         raise ValueError("Group permission synchronization requires group permission runtime state")
-    reader = DatabaseGroupPermissionReader(context.persistence_runtime.database)
+    reader = GroupPermissionStoreService(context.persistence_runtime.database)
     return RuntimeGroupPermissionSynchronizer(permission_state_reloader=GroupPermissionStateReloader(permission_reader=reader, runtime_permissions=runtime_permissions), client_notifier=notifier)
 
 def _create_public_http_lifespan(
@@ -634,6 +656,7 @@ async def _initialize_runtime_projection(
     context: PublicAppRuntimeContext, adapters: McpMessagingAdapterFactory, *, bootstrap_timeout_seconds: float,
 ) -> RuntimeProjectionSynchronizer:
     async def refresh() -> None:
+        ask = await read_ask_policy_keys(context.persistence_runtime.database)
         exposure = getattr(context.mcp, "tool_exposure_runtime", None)
         policies = await public_exposure(context.persistence_runtime.database, context.settings) if exposure is not None else {}
         await context.mcp.downstream_mcp_discovery_coordinator.reconcile_downstream_capabilities()
@@ -644,6 +667,7 @@ async def _initialize_runtime_projection(
             await sdk_provider.reconcile()
         if exposure is not None:
             exposure.replace_exposure(policies)
+        context.mcp.caller_snapshot_middleware.replace_ask_policies(ask)
 
     async def reconcile() -> None:
         with context.mcp.capability_list_change_notifier.refresh_capability_lists():

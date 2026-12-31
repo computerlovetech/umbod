@@ -5,12 +5,14 @@
     name: string;
     description: string;
     icon?: Snippet;
+    summary?: Snippet;
     access?: Snippet;
+    accessHeading?: string;
     actions?: Snippet;
     details?: { id: string; expanded: boolean; content: Snippet };
   }
 
-  let { name, description, icon, access, actions, details }: Props = $props();
+  let { name, description, icon, summary, access, accessHeading = 'Access', actions, details }: Props = $props();
 </script>
 
 <div class="row" role="row">
@@ -19,11 +21,12 @@
     <div class="copy">
       <span class="name">{name}</span>
       {#if description}<p>{description}</p>{/if}
+      {@render summary?.()}
     </div>
   </div>
   <div class="access" role="cell">
     {#if access}
-      <span class="stacked-label" aria-hidden="true">Access</span>
+      <span class="stacked-label" aria-hidden="true">{accessHeading}</span>
       {@render access()}
     {/if}
   </div>

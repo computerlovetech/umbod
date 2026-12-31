@@ -18,6 +18,7 @@ from umbod.core.filesystem.authorization import (
     FilesystemIdentityResolver, LocalDevelopmentIdentityResolver, VerifiedIdentityResolver,
     PermissionDenied, UnresolvedIdentity,
 )
+from umbod.core.filesystem.authorization.binding import TransferAuthority
 from umbod.core.filesystem.browsing import FilesystemBrowsing
 from umbod.core.filesystem.browsing.exploration import FilesystemBrowser
 from umbod.core.filesystem.models import NodeId
@@ -28,6 +29,7 @@ from umbod.infrastructure import (
     create_filesystem_explorer, create_filesystem_browsing, create_filesystem_creation, create_filesystem_transactions,
     create_filesystem_uploads,
 )
+from umbod.rest.mcp_permissions.dependencies import TargetRegistryDependency
 from umbod.rest.authentication.local import LOCAL_DEVELOPMENT_ISSUER, local_rest_identity_enabled
 from umbod.rest.authentication.authorization import JwtClaims
 from umbod.rest.authentication.deps import get_caller_context, get_verified_access_claims
@@ -66,13 +68,15 @@ async def get_filesystem_database(runtime: RequestFilesystemRuntime) -> Database
         return runtime.persistence_runtime.database
 
 
-def get_filesystem_identity_resolver(runtime: RequestFilesystemRuntime) -> FilesystemIdentityResolver:
+def get_filesystem_identity_resolver(
+    runtime: RequestFilesystemRuntime, *, registry: TargetRegistryDependency,
+) -> FilesystemIdentityResolver:
     if local_rest_identity_enabled(runtime.settings):
         return LocalDevelopmentIdentityResolver(Principal(
             type=PrincipalType.USER, issuer=LOCAL_DEVELOPMENT_ISSUER,
             id=runtime.settings.admin_authentication.simulated_user_id,
         ))
-    return VerifiedIdentityResolver()
+    return VerifiedIdentityResolver(registry=registry)
 
 
 async def require_filesystem_identity(
@@ -110,6 +114,12 @@ def get_filesystem_browsing(
     resolver: Annotated[FilesystemIdentityResolver, Depends(get_filesystem_identity_resolver)],
 ) -> FilesystemBrowsing:
     return create_filesystem_browsing(database=database, resolver=resolver)
+
+
+def get_transfer_authority(
+    runtime: RequestFilesystemRuntime, registry: TargetRegistryDependency,
+) -> TransferAuthority:
+    return TransferAuthority(registry=registry, issuer=filesystem_managed_issuer(runtime.settings))
 
 
 def get_download_grants(runtime: RequestFilesystemRuntime) -> DownloadGrants:
@@ -152,10 +162,11 @@ def get_filesystem_sharing(
     database: Annotated[Database, Depends(get_filesystem_database)],
     resolver: Annotated[FilesystemIdentityResolver, Depends(get_filesystem_identity_resolver)],
     runtime: RequestFilesystemRuntime,
+    registry: TargetRegistryDependency,
 ) -> FilesystemSharing:
     issuer = filesystem_managed_issuer(runtime.settings)
     with filesystem_errors():
-        return create_filesystem_sharing(database=database, resolver=resolver, issuer=issuer)
+        return create_filesystem_sharing(database=database, resolver=resolver, issuer=issuer, registry=registry)
 
 
 def get_filesystem_upload_limit(runtime: RequestFilesystemRuntime) -> int:

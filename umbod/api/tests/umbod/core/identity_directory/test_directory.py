@@ -222,17 +222,13 @@ async def test_users_keep_distinct_provenance_and_search_known_fields(
     users = (await store.search_users(scope(query="NAME@"))).users
     assert len(users) == 2
     assert len({user.user_id for user in users}) == 2
-    assert len((await store.search_users(scope(query="SECOND"))).users) == 1
+    assert {user.subject for user in users} == {observation().subject, "second"}
 
 
 @pytest.mark.asyncio
 async def test_profile_search_does_not_match_raw_subject(store: IdentityDirectoryStore) -> None:
     await store.observe(observation(subject="opaque-subject"))
-    restricted_scope = scope(query="opaque-subject").model_copy(
-        update={"user_search_fields": "profile"}
-    )
-
-    assert (await store.search_users(restricted_scope)).users == ()
+    assert (await store.search_users(scope(query="opaque-subject"))).users == ()
 
 
 @pytest.mark.asyncio

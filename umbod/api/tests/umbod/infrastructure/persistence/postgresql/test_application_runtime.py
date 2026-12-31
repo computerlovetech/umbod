@@ -22,8 +22,10 @@ from tests.support.skill_snapshot_persistence import configure_skill_source
 from tests.umbod.infrastructure.persistence.postgresql.support import (
     PostgreSQLNamespace,
 )
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.config import PostgreSQLConnectorStoreConfig
 from umbod.core.filesystem.models import DirectoryInheritance
+from umbod.core.group_grants.models import GroupGrantTarget
 from umbod.core.groups import GroupDeleted, GroupInUse
 from umbod.core.messaging import DatabaseEventCheckpointStore, DatabaseEventStream
 from umbod.core.messaging.stores.subscription_grants import (
@@ -79,7 +81,7 @@ async def test_independent_configured_runtimes_share_events_and_reopen_cleanly(
             )
         ledger = sql.Identifier(namespace.schema, "__umbod_migrations")
         history = await namespace.control.execute(sql.SQL("SELECT version, name FROM {} ORDER BY version").format(ledger))
-        assert await history.fetchall() == [(1, "postgresql_application_baseline"), (2, "postgresql_filesystem_parent_hash"), (3, "postgresql_subscription_grants"), (4, "postgresql_skill_source_setups"), (5, "postgresql_personal_tool_catalogue"), (6, "postgresql_connector_deletion_reviews"), (7, "postgresql_administrator_action_reviews"), (8, "postgresql_installed_connectors"), (9, "postgresql_capability_grant_ids"), (10, "postgresql_sdk_connectors"), (11, "postgresql_messaging_webhooks"), (12, "postgresql_filesystem_directory_boundaries")]
+        assert await history.fetchall() == [(1, "postgresql_application_baseline"), (2, "postgresql_filesystem_parent_hash"), (3, "postgresql_subscription_grants"), (4, "postgresql_skill_source_setups"), (5, "postgresql_personal_tool_catalogue"), (6, "postgresql_connector_deletion_reviews"), (7, "postgresql_administrator_action_reviews"), (8, "postgresql_installed_connectors"), (9, "postgresql_capability_grant_ids"), (10, "postgresql_sdk_connectors"), (11, "postgresql_messaging_webhooks"), (12, "postgresql_filesystem_directory_boundaries"), (13, "postgresql_agent_identities"), (14, "postgresql_grant_targets"), (15, "postgresql_skill_grants"), (16, "postgresql_grant_scopes")]
         appended = await DatabaseEventStream(first.database).append(
             MessagingEvent(
                 event_type="connector.publication.changed", subject="connector:shared"
@@ -117,7 +119,7 @@ async def test_future_revision_blocks_postgresql_readiness_without_creating_appl
 ) -> None:
     ledger = sql.Identifier(namespace.schema, "__umbod_migrations")
     await namespace.control.execute(sql.SQL("CREATE TABLE {} (version INTEGER PRIMARY KEY, name TEXT)").format(ledger))
-    await namespace.control.execute(sql.SQL("INSERT INTO {} VALUES (1, 'postgresql_application_baseline'), (2, 'postgresql_filesystem_parent_hash'), (3, 'postgresql_subscription_grants'), (4, 'postgresql_skill_source_setups'), (5, 'postgresql_personal_tool_catalogue'), (6, 'postgresql_connector_deletion_reviews'), (7, 'postgresql_administrator_action_reviews'), (8, 'postgresql_installed_connectors'), (9, 'postgresql_capability_grant_ids'), (10, 'postgresql_sdk_connectors'), (11, 'postgresql_messaging_webhooks'), (12, 'postgresql_filesystem_directory_boundaries'), (13, 'future')").format(ledger))
+    await namespace.control.execute(sql.SQL("INSERT INTO {} VALUES (1, 'postgresql_application_baseline'), (2, 'postgresql_filesystem_parent_hash'), (3, 'postgresql_subscription_grants'), (4, 'postgresql_skill_source_setups'), (5, 'postgresql_personal_tool_catalogue'), (6, 'postgresql_connector_deletion_reviews'), (7, 'postgresql_administrator_action_reviews'), (8, 'postgresql_installed_connectors'), (9, 'postgresql_capability_grant_ids'), (10, 'postgresql_sdk_connectors'), (11, 'postgresql_messaging_webhooks'), (12, 'postgresql_filesystem_directory_boundaries'), (13, 'postgresql_agent_identities'), (14, 'postgresql_grant_targets'), (15, 'postgresql_skill_grants'), (16, 'postgresql_grant_scopes'), (17, 'future')").format(ledger))
     runtime = _configured_runtime(namespace.dsn, namespace.schema)
     try:
         with pytest.raises(RuntimeError, match="migration history is newer"):
@@ -154,6 +156,7 @@ async def test_configured_runtime_prepares_check_constraints_and_indexes(
             "__umbod_skill_source_setups_key",
             "__umbod_action_reviews_target",
             "__umbod_webhook_expiry",
+            "__umbod_explicit_grant_resource",
         } <= indexes
         with pytest.raises(CheckViolation):
             await namespace.control.execute(
@@ -193,10 +196,10 @@ async def test_configured_runtime_persists_and_prunes_skill_grants(
         database = runtime.database
         source = await configure_skill_source(database)
         group = await register_skill_group(database, "team")
-        snapshots = DatabaseSkillSnapshotStore(database)
+        snapshots = DatabaseSkillSnapshotStore(database, registry=DEFAULT_TARGET_REGISTRY)
         await publish_skills(snapshots, source, "live", "triage", "review")
         ref = SkillRef(source_id=source.id, name="triage")
-        grants = DatabaseSkillGrantService(database)
+        grants = DatabaseSkillGrantService(database, registry=DEFAULT_TARGET_REGISTRY)
 
 
         assert await grants.grant(group, ref) is True
@@ -221,12 +224,12 @@ async def test_independent_runtimes_share_explicit_grants_and_group_deletion_gua
         await second.readiness.ensure_ready()
         group = await register_group_instance(first.database, "team")
         resource = ArtifactResource(kind="artifact", collection="policies", name="Release")
-        grant = ArtifactGrant(group_instance_id=group.instance_id, resource=resource, action="read")
+        grant = ArtifactGrant(target=GroupGrantTarget(kind="group", instance_id=group.instance_id), resource=resource, action="read")
         assert await add_while_deleting_group(first.database, second.database, group, grant) == GroupInUse()
 
         async with second.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             store = artifact_store(session)
-            assert await store.list_for_group(group.instance_id) == (grant,)
+            assert await store.list_for_target(grant.target) == (grant,)
             assert await store.revoke_resource(resource) == 1
         assert await delete_group(second.database, group.group_id) == GroupDeleted()
     finally:

@@ -6,7 +6,6 @@ from umbod.core.persistence import (
     DatabaseSession,
     TransactionMode,
     Query,
-    NoFilter,
     Unordered,
     DeleteQuery,
     Equals,
@@ -17,6 +16,7 @@ from umbod.core.persistence import (
 from umbod.core.groups.models import (
     Group,
     GroupAlreadyExists,
+    GroupCatalogueEntry,
     GroupDeletionAllowed,
     GroupDeletionPolicyRejection,
     GroupDeleted,
@@ -30,6 +30,7 @@ from umbod.core.groups.models import (
 from umbod.core.groups.ports import GroupCatalogueSession, GroupDeletionPolicy, GroupUsage
 from umbod.core.system_settings.provider_exposure import remove_group_exposures
 from umbod.core.system_settings.store import read_settings_in_session
+from .reads import read_group_catalogue
 from .schema import GROUP_TABLE, GROUP_ID, GROUP_INSTANCE_ID, GROUP_REVISION, PermissionGroupRecord, PermissionGroupKey
 from .registration import create_group_in_session, register_group_in_session
 
@@ -41,14 +42,12 @@ class DatabaseGroupCatalogue:
         self._database = database
         self._session_factory = session_factory
 
+    async def list_catalogue(self) -> tuple[GroupCatalogueEntry, ...]:
+        async with self._database.read_session() as session:
+            return await read_group_catalogue(session)
+
     async def list_groups(self) -> tuple[Group, ...]:
-        async with self._database.session(mode=TransactionMode.READ_WRITE) as session:
-            rows = await session.find_many(
-                GROUP_TABLE, Query(NoFilter(), AllFields(), Unordered())
-            )
-        return tuple(
-            row.to_group() for row in sorted(rows, key=lambda row: row.group_id)
-        )
+        return tuple(entry.to_group() for entry in await self.list_catalogue())
 
     @asynccontextmanager
     async def write(self) -> AsyncIterator[GroupCatalogueSession]:

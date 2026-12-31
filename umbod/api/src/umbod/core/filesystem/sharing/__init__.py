@@ -1,6 +1,7 @@
 from ..group_policy import GroupPolicy
 from .errors import InvalidSharingPolicy, SharingPolicyUnavailable
 from .models import (
+    ALL_RECIPIENT_TYPES, ManagedSharingRecipient, ManagedSharingTarget,
     EligibleSharingGroup, EligibleSharingGroups, GroupSharingRecipient, NodePolicyView,
     NodeSharingSummaries, NodeSharingSummary, ReplaceNodePolicy, SetDirectoryInheritance,
     RestrictedNodeSharingSummary, ShareableNodeSharingSummary, ShareNodePolicy, ShareNodeResult,
@@ -12,6 +13,9 @@ from .ports import FilesystemSharing
 from .service import SharingService
 
 __all__ = [
+    "ALL_RECIPIENT_TYPES",
+    "ManagedSharingRecipient",
+    "ManagedSharingTarget",
     "GroupSharingTarget",
     "UserSharingTarget",
     "SharingTarget",

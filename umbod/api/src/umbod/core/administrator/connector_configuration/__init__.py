@@ -1,7 +1,6 @@
 from .models import (
     AdministratorPrincipal,
     CapabilityDescriptionState,
-    CapabilityPermissionDesiredState,
     CapabilityPermissionState,
     CapabilityState,
     ConnectorConfigurableState,
@@ -15,7 +14,7 @@ from .models import (
     SetCapabilityDescription,
     SetCapabilityInvocationPolicy,
     SystemDescriptionState,
-    UpdateGroupPermissions,
+    PatchGroupGrant,
     UseSystemCapabilityDescription,
 )
 from .ports import (
@@ -38,7 +37,6 @@ __all__ = [
     "AdministratorConnectorConfigurationService",
     "AdministratorPrincipal",
     "CapabilityDescriptionState",
-    "CapabilityPermissionDesiredState",
     "CapabilityPermissionState",
     "CapabilityState",
     "ConfigurationConflict",
@@ -60,7 +58,7 @@ __all__ = [
     "SetCapabilityDescription",
     "SetCapabilityInvocationPolicy",
     "SystemDescriptionState",
-    "UpdateGroupPermissions",
+    "PatchGroupGrant",
     "UpsertConnectorConfiguration",
     "UseSystemCapabilityDescription",
 ]

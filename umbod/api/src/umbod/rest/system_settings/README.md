@@ -6,8 +6,8 @@ description: Typed administration of instance-wide settings and their sources.
 
 # Files
 
-- [routes.py](./routes.py) — Registers static provider routes before namespace discovery, reads and conditional writes.
-- [exposure.py](./exposure.py) — Lists configurable internal providers and reads or updates their revisioned exposure policies.
+- [routes.py](./routes.py) — Settings discovery, namespace reads and conditional writes.
+- [Permission targets](../mcp_permissions/README.md) — Group-specific built-in provider overrides.
 - [models.py](./models.py) — Typed namespace responses, discriminated setting operations and error contracts.
 - [provider_group_mappings.py](./provider_group_mappings.py) — Revision-guarded set and edit operations with indexed validation errors.
 - [dependencies.py](./dependencies.py) — Trusted administrator access and request-scoped service composition.

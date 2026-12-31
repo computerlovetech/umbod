@@ -20,6 +20,7 @@ from umbod.core.groups import (
     RegisterGroupMetadata,
     UpdateGroupMetadata,
 )
+from umbod.core.groups.stores.reads import DatabaseGroupInstanceLookup
 from umbod.core.personal_access_tokens.factory import SecurePersonalAccessTokenGenerator
 from umbod.core.persistence import PersistenceBusyError, PersistenceDecodingError
 
@@ -30,19 +31,15 @@ pytestmark = pytest.mark.asyncio
 
 async def test_current_bearer_verifies_as_only_the_assigned_public_mcp_agent(
     service: AgentCredentialService,
-    groups: MutableGroups,
     issued: IssuedAgentCredential,
 ) -> None:
-    group = await groups.find_group_instance(issued.metadata.group_id)
-    assert group is not None
     prefix = f"umbod_agent_v1_{issued.metadata.agent_id}_"
     bearer = issued.token.get_secret_value()
     assert bearer.startswith(prefix)
     assert len(urlsafe_b64decode(bearer.removeprefix(prefix) + "=")) >= 32
     assert await service.verify_for_public_mcp(issued.token) == PublicMcpAgentIdentity(
         agent_id=issued.metadata.agent_id,
-        group_id=issued.metadata.group_id,
-        group_instance_id=group.instance_id,
+        credential_id=issued.metadata.credential_id,
         audience="umbod:mcp",
     )
 
@@ -126,7 +123,7 @@ async def test_verification_denies_when_group_id_is_deleted_even_with_same_label
     group_management: GroupManagementService,
     issued: IssuedAgentCredential,
 ) -> None:
-    await delete_group(database, issued.metadata.group_id)
+    await delete_group(database, issued.metadata.memberships[0].group_id)
     await group_management.register_group_metadata(
         RegisterGroupMetadata(group_id="unrelated", label="Agent group", description="")
     )
@@ -142,7 +139,7 @@ async def test_recreating_the_group_does_not_reactivate_an_old_token(
     create_request: CreateAgent,
     issued: IssuedAgentCredential,
 ) -> None:
-    original = await service.verify_for_public_mcp(issued.token)
+    original = issued.metadata.memberships[0]
     await delete_group(database, original.group_id)
     await group_management.register_group_metadata(
         RegisterGroupMetadata(
@@ -152,10 +149,15 @@ async def test_recreating_the_group_does_not_reactivate_an_old_token(
     with pytest.raises(InvalidAgentCredential):
         await service.verify_for_public_mcp(issued.token)
 
-    replacement = await service.create(administrator, create_request)
+    current = await DatabaseGroupInstanceLookup(database).find_group_instance(original.group_id)
+    assert current is not None
+    assert current.group_id == original.group_id
+    assert current.instance_id != original.instance_id
+    replacement = await service.create(
+        administrator, create_request.model_copy(update={"memberships": (current,)})
+    )
     verified = await service.verify_for_public_mcp(replacement.token)
-    assert verified.group_id == original.group_id
-    assert verified.group_instance_id != original.group_instance_id
+    assert verified.agent_id == replacement.metadata.agent_id
 
 
 async def test_editing_group_metadata_preserves_token_verification(
@@ -165,7 +167,7 @@ async def test_editing_group_metadata_preserves_token_verification(
 ) -> None:
     original = await service.verify_for_public_mcp(issued.token)
     await group_management.update_group_metadata(
-        original.group_id,
+        issued.metadata.memberships[0].group_id,
         UpdateGroupMetadata(
             label="Renamed", description="Updated", expected_revision=1
         ),

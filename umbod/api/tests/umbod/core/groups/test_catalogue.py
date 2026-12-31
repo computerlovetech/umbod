@@ -8,7 +8,7 @@ import pytest_asyncio
 from pydantic import ValidationError
 
 from tests.persistence_runtime import prepared_inmemory_runtime
-from tests.support.connector_permissions import permission_grants
+from tests.support.connector_permissions import patch_group_permissions, register_group_with_grants
 from umbod.core.groups import (
     Group,
     GroupAlreadyExists,
@@ -32,6 +32,8 @@ from tests.support.groups import (
 from umbod.core.groups.stores.composition import create_group_catalogue, create_group_management
 from umbod.core.groups.stores.reads import DatabaseGroupInstanceLookup
 from umbod.core.persistence import Database, PersistenceBusyError, TransactionMode
+from umbod.core.filesystem.errors import PolicyConflict
+from umbod.core.groups.stores.registration import register_group_in_session
 from umbod.core.filesystem.models import (
     AccessGrant,
     Ownership,
@@ -47,7 +49,7 @@ from umbod.core.permissions.domain import (
     ConnectorCapabilityRef,
     ConnectorPermissionUpdate,
     GroupPermissionSet,
-    UpdateGroupPermissionsRequest,
+    ConnectorPermissionPatch,
 )
 from umbod.core.permissions.factories import create_group_permission_store
 
@@ -192,6 +194,7 @@ async def test_all_node_empty_or_recursive_grants_block_deletion(
         recursive=recursive,
     )
     instances: GroupInstanceLookup = DatabaseGroupInstanceLookup(database)
+    await management.register_group(RegisterGroup(group_id="shared"))
     await policies.add_grant(grant)
     original = await instances.find_group_instance("shared")
     assert original is not None
@@ -204,6 +207,7 @@ async def test_all_node_empty_or_recursive_grants_block_deletion(
     )
     await delete_group(database, "shared")
     assert await instances.find_group_instance("shared") is None
+    await management.register_group(RegisterGroup(group_id="shared"))
     await policies.add_grant(grant)
     replacement = await instances.find_group_instance("shared")
     assert replacement is not None and replacement.instance_id != original.instance_id
@@ -243,6 +247,7 @@ async def test_same_group_across_issuers_shares_registration_not_grants(
         )
         for issuer in ("first", "second")
     ]
+    await create_group_management(database).register_group(RegisterGroup(group_id="shared"))
     for grant in grants:
         await policies.add_grant(grant)
     assert tuple(
@@ -258,15 +263,17 @@ async def test_same_group_across_issuers_shares_registration_not_grants(
 @pytest.mark.parametrize(
     "principal_type", [PrincipalType.USER, PrincipalType.SYSTEM, PrincipalType.GROUP]
 )
-async def test_ownership_registers_only_group_and_blocks_deletion(
+async def test_ownership_blocks_deletion_only_for_group_principals(
     database: Database, principal_type: PrincipalType
 ) -> None:
     owner = Ownership(
         node_id=uuid4(),
         owner=Principal(type=principal_type, issuer="issuer", id="owner"),
     )
-    await DatabaseAccessControl(database).set_owner(owner)
     management = create_group_management(database)
+    if principal_type == PrincipalType.GROUP:
+        await management.register_group(RegisterGroup(group_id="owner"))
+    await DatabaseAccessControl(database).set_owner(owner)
     if principal_type == PrincipalType.GROUP:
         assert tuple(group.group_id for group in await management.list_groups()) == (
             "owner",
@@ -278,7 +285,7 @@ async def test_ownership_registers_only_group_and_blocks_deletion(
 
 
 @pytest.mark.asyncio
-async def test_grant_registration_rolls_back_with_transaction(
+async def test_explicit_registration_and_grant_roll_back_with_transaction(
     database: Database,
 ) -> None:
     grant = AccessGrant(
@@ -291,6 +298,7 @@ async def test_grant_registration_rolls_back_with_transaction(
 
     async def grant_and_abort() -> None:
         async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            await register_group_in_session(session, "rollback")
             await SessionAccessControl(session).add_grant(grant)
             raise abort
 
@@ -308,27 +316,25 @@ async def test_connector_permissions_guard_shared_deletion(
     store = await create_group_permission_store(database)
     connector_ids = () if capability else ("orphan",)
     capabilities = (ConnectorCapabilityRef("orphan", "tool", "tool"),) if capability else ()
-    await store.update_group_permissions(permission_grants("connector", connector_ids, capabilities))
+    group = await register_group_with_grants(database, "connector", connector_ids, capabilities)
     assert await delete_group(database, "connector") == GroupInUse()
-    await store.update_group_permissions(
-        UpdateGroupPermissionsRequest(
-            group_id="connector",
+    await patch_group_permissions(
+        database, group, ConnectorPermissionPatch(
             connectors=tuple(ConnectorPermissionUpdate(target, "disabled") for target in connector_ids),
             capabilities=tuple(CapabilityPermissionUpdate(target, "disabled") for target in capabilities),
         )
     )
     await delete_group(database, "connector")
-    assert await store.list_group_identifiers() == ()
+    assert await store.list_all_group_permissions() == ()
 
 
 @pytest.mark.asyncio
 async def test_deleting_one_empty_group_does_not_affect_other_groups(database: Database) -> None:
     management = create_group_management(database)
     await management.register_group(RegisterGroup(group_id="future-team"))
-    await management.register_group(RegisterGroup(group_id="engineering"))
     store = await create_group_permission_store(database)
     tool = ConnectorCapabilityRef("test", "tool", "echo")
-    await store.update_group_permissions(permission_grants("engineering", (), (tool,)))
+    await register_group_with_grants(database, "engineering", (), (tool,))
 
     assert await delete_group(database, "future-team") == GroupDeleted()
 
@@ -357,6 +363,8 @@ async def test_grant_first_serializes_delete_and_rejects_it(database: Database) 
     )
     started = Event()
 
+    await management.register_group(RegisterGroup(group_id="racing"))
+
     async def delete_after_grant_started() -> GroupDeleted | GroupDeletionRejection:
         started.set()
         return await delete_group(database, "racing")
@@ -372,7 +380,7 @@ async def test_grant_first_serializes_delete_and_rejects_it(database: Database) 
 
 
 @pytest.mark.asyncio
-async def test_delete_first_serializes_grant_and_later_grant_registers_again(
+async def test_delete_first_serializes_grant_and_rejects_later_grant(
     database: Database,
 ) -> None:
     catalogue = create_group_catalogue(database)
@@ -394,11 +402,10 @@ async def test_delete_first_serializes_grant_and_later_grant_registers_again(
         assert await delete_group_in_session(session, "racing", 1) == GroupDeleted()
         granting = create_task(grant_after_delete_started())
         await started.wait()
-    await wait_for(granting, 5)
-    assert tuple(group.group_id for group in await management.list_groups()) == (
-        "racing",
-    )
-    assert await DatabaseAccessControl(database).list_grants(grant.node_id) == [grant]
+    with pytest.raises(PolicyConflict, match="Group is not registered"):
+        await wait_for(granting, 5)
+    assert await management.list_groups() == ()
+    assert await DatabaseAccessControl(database).list_grants(grant.node_id) == []
 
 
 @pytest.mark.asyncio
@@ -459,6 +466,8 @@ async def test_instance_survives_metadata_update_and_duplicate_registration(data
     ]
     assert isinstance(updated, Group)
     assert "instance_id" not in updated.model_dump()
+    [entry] = await create_group_catalogue(database).list_catalogue()
+    assert entry.model_dump() == {**updated.model_dump(), "instance_id": original.instance_id}
 
 
 @pytest.mark.asyncio

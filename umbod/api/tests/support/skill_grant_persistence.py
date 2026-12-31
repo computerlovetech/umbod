@@ -1,4 +1,7 @@
 from tests.support.skill_snapshot_persistence import RecordingReader
+from umbod.core.callers import (
+    AuthenticationProvenance, CallerContext, CallerSnapshot, DeclaredIssuer, GroupMembership, SubjectIdentity,
+)
 from umbod.core.groups import GroupInstance, RegisterGroup
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.groups.stores.reads import DatabaseGroupInstanceLookup
@@ -12,6 +15,17 @@ from umbod.core.skills import (
     SkillSync,
 )
 from umbod.core.skills.configuration import ConfiguredSkillSource
+
+
+def group_skill_caller(*group_ids: str) -> CallerSnapshot:
+    return CallerSnapshot(
+        caller=CallerContext(
+            authentication=AuthenticationProvenance.UPSTREAM_VERIFIED,
+            subject=SubjectIdentity(issuer=DeclaredIssuer(value="https://issuer.example"), subject="reader"),
+        ),
+        groups=GroupMembership(group_ids=group_ids),
+        direct_grants_allowed=False,
+    )
 
 
 async def register_skill_group(database: Database, group_id: str) -> GroupInstance:

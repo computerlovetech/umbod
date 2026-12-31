@@ -6,7 +6,7 @@ from fastmcp.dependencies import Depends
 from fastmcp.tools import ToolResult
 from pydantic import Field
 
-from umbod.mcp.authorization import agent_platform_tool_auth
+from umbod.mcp.authorization import bind_platform_tool
 from umbod.mcp.tools.gateway.authorization import (
     ConnectorToolAuthorizationScope,
 )
@@ -37,11 +37,12 @@ async def execute_tool(
 
 
 def register_connector_execute_tool(mcp: FastMCP, registrar: McpObservedToolRegistrar) -> None:
-    registrar.register(
+    tool = registrar.register(
         execute_tool,
-        auth=agent_platform_tool_auth(mcp),
+        auth=None,
         name="execute_tool",
         description="Execute an accessible connector tool by its generated name.",
         tags={"connectors", "deferred"},
         meta={"version": "1.0.0"},
     )
+    bind_platform_tool(mcp, tool)

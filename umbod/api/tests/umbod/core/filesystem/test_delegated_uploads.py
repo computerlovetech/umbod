@@ -9,6 +9,7 @@ from uuid import uuid4
 import pytest
 
 from umbod.core.filesystem import ByteStream
+from umbod.core.filesystem.authorization.binding import TransferAuthority
 from umbod.core.filesystem.authorization import PermissionDenied, VerifiedIdentityResolver
 from umbod.core.filesystem.stores.uploads import DatabaseUploadTransactions
 from umbod.core.filesystem.uploads import UploadService, UploadTransactions
@@ -28,7 +29,11 @@ from tests.umbod.core.filesystem.test_authorized_content import content_context 
 from tests.umbod.core.filesystem.test_upload_sessions import UploadContext
 from tests.umbod.core.filesystem.test_upload_sessions import uploads as uploads
 from tests.umbod.core.filesystem.test_verified_identity import snapshot
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from tests.support.filesystem.namespaces import set_shared_access
+
+
+AUTHORITY = TransferAuthority(registry=DEFAULT_TARGET_REGISTRY, issuer="issuer")
 
 
 @pytest.mark.asyncio
@@ -53,7 +58,7 @@ async def test_streamed_receipts_survive_completion_and_expiry(
     assert delegated.expires_at == uploads.clock.now() + timedelta(minutes=15)
     assert delegated.session.expires_at == uploads.clock.now() + timedelta(hours=1)
     assert delegated.token not in delegated.session.model_dump_json()
-    await service.put_delegated(delegated.session.id, delegated.token, "application/octet-stream", stream(*chunks))
+    await service.put_delegated(delegated.session.id, delegated.token, "application/octet-stream", stream(*chunks), authority=AUTHORITY)
     staged = await service.get(caller(), delegated.session.id)
     assert isinstance(staged.progress, UploadedContent)
     assert staged.progress.receipt == receipt
@@ -72,11 +77,11 @@ async def test_checksum_mismatch_prevents_publication_and_releases_claim(uploads
         ExpectedChecksum(sha256=hashlib.sha256(b"ok").hexdigest()),
     )
     with pytest.raises(UploadChecksumMismatch):
-        await uploads.service.put_delegated(delegated.session.id, delegated.token, "application/octet-stream", stream(b"no"))
+        await uploads.service.put_delegated(delegated.session.id, delegated.token, "application/octet-stream", stream(b"no"), authority=AUTHORITY)
     with pytest.raises(UploadConflict):
         await uploads.service.complete(caller(), delegated.session.id)
     assert await uploads.content.namespace.list_children(uploads.content.root_id) == []
-    await uploads.service.put_delegated(delegated.session.id, delegated.token, "application/octet-stream", stream(b"o", b"k"))
+    await uploads.service.put_delegated(delegated.session.id, delegated.token, "application/octet-stream", stream(b"o", b"k"), authority=AUTHORITY)
     assert (await uploads.service.complete(caller(), delegated.session.id)).receipt == VerifiedReceipt(
         size_bytes=2, sha256=hashlib.sha256(b"ok").hexdigest(),
     )
@@ -96,8 +101,8 @@ async def test_failed_delegated_transfer_can_retry(uploads: UploadContext, failu
 
     error = {"short": UploadLengthMismatch, "interrupted": ConnectionError, "cancelled": asyncio.CancelledError}[failure]
     with pytest.raises(error):
-        await uploads.service.put_delegated(delegated.session.id, delegated.token, "application/octet-stream", broken())
-    await uploads.service.put_delegated(delegated.session.id, delegated.token, "application/octet-stream", stream(b"ok"))
+        await uploads.service.put_delegated(delegated.session.id, delegated.token, "application/octet-stream", broken(), authority=AUTHORITY)
+    await uploads.service.put_delegated(delegated.session.id, delegated.token, "application/octet-stream", stream(b"ok"), authority=AUTHORITY)
     assert (await uploads.service.complete(caller(), delegated.session.id)).created
 
 
@@ -118,24 +123,24 @@ async def test_claim_admission_rejects_concurrent_and_replayed_bytes(uploads: Up
         yield b"y"
 
     first = asyncio.create_task(uploads.service.put_delegated(
-        delegated.session.id, delegated.token, "application/octet-stream", slow(),
+        delegated.session.id, delegated.token, "application/octet-stream", slow(), authority=AUTHORITY,
     ))
     await asyncio.wait_for(entered.wait(), 5)
     try:
         with pytest.raises(UploadConflict):
-            await uploads.service.put_delegated(delegated.session.id, delegated.token, "application/octet-stream", forbidden())
+            await uploads.service.put_delegated(delegated.session.id, delegated.token, "application/octet-stream", forbidden(), authority=AUTHORITY)
     finally:
         resume.set()
         await first
     with pytest.raises(UploadConflict):
-        await uploads.service.put_delegated(delegated.session.id, delegated.token, "application/octet-stream", forbidden())
+        await uploads.service.put_delegated(delegated.session.id, delegated.token, "application/octet-stream", forbidden(), authority=AUTHORITY)
     with pytest.raises(UploadConflict):
         await uploads.service.put(caller(), delegated.session.id, "application/octet-stream", forbidden())
     assert reads == []
     completed = await uploads.service.complete(caller(), delegated.session.id)
     assert completed.receipt == VerifiedReceipt(size_bytes=1, sha256=hashlib.sha256(b"x").hexdigest())
     with pytest.raises(UploadConflict):
-        await uploads.service.put_delegated(delegated.session.id, delegated.token, "application/octet-stream", forbidden())
+        await uploads.service.put_delegated(delegated.session.id, delegated.token, "application/octet-stream", forbidden(), authority=AUTHORITY)
     assert reads == []
 
 
@@ -159,7 +164,7 @@ async def test_capabilities_deny_before_reading_any_body(uploads: UploadContext,
 
     for identifier in (delegated.session.id, uuid4()):
         with pytest.raises(PermissionDenied):
-            await uploads.service.put_delegated(identifier, token, "application/octet-stream", forbidden())
+            await uploads.service.put_delegated(identifier, token, "application/octet-stream", forbidden(), authority=AUTHORITY)
     assert reads == []
 
 
@@ -183,7 +188,7 @@ async def test_transfer_rechecks_grants_and_expiry_without_holding_io_transactio
 
     with pytest.raises(PermissionDenied):
         await asyncio.wait_for(uploads.service.put_delegated(
-            delegated.session.id, delegated.token, "application/octet-stream", data(),
+            delegated.session.id, delegated.token, "application/octet-stream", data(), authority=AUTHORITY,
         ), 5)
     assert bool(reads) == (stage != "admission")
     assert await uploads.content.namespace.list_children(uploads.content.root_id) == []
@@ -193,7 +198,7 @@ async def test_transfer_rechecks_grants_and_expiry_without_holding_io_transactio
 async def test_completion_rechecks_fresh_caller_membership_and_owner(uploads: UploadContext) -> None:
     issuance = caller()
     delegated = await uploads.service.begin_delegated(issuance, uploads.content.root_id, "groups", metadata(), 1, NoExpectedChecksum())
-    await uploads.service.put_delegated(delegated.session.id, delegated.token, "application/octet-stream", stream(b"x"))
+    await uploads.service.put_delegated(delegated.session.id, delegated.token, "application/octet-stream", stream(b"x"), authority=AUTHORITY)
     for fresh in (snapshot("alice", "issuer", ()), snapshot("bob", "issuer", ("team",))):
         with pytest.raises(PermissionDenied):
             await uploads.service.complete(fresh, delegated.session.id)
@@ -254,8 +259,8 @@ async def test_cancellation_after_claim_commit_releases_claim(
         uploads.content.content, 6, uploads.clock, timedelta(hours=1),
     )
     with pytest.raises(asyncio.CancelledError):
-        await service.put_delegated(delegated.session.id, delegated.token, "application/octet-stream", stream(b"x"))
-    await service.put_delegated(delegated.session.id, delegated.token, "application/octet-stream", stream(b"x"))
+        await service.put_delegated(delegated.session.id, delegated.token, "application/octet-stream", stream(b"x"), authority=AUTHORITY)
+    await service.put_delegated(delegated.session.id, delegated.token, "application/octet-stream", stream(b"x"), authority=AUTHORITY)
     assert (await service.complete(caller(), delegated.session.id)).created
 
 
@@ -270,5 +275,5 @@ async def test_crashed_claim_is_not_stolen(uploads: UploadContext, filesystem_ru
     async with DatabaseUploadTransactions(filesystem_runtime.database).transaction() as transaction:
         await transaction.uploads.save(crashed)
     with pytest.raises(UploadConflict):
-        await uploads.service.put_delegated(crashed.id, delegated.token, "application/octet-stream", stream(b"x"))
+        await uploads.service.put_delegated(crashed.id, delegated.token, "application/octet-stream", stream(b"x"), authority=AUTHORITY)
     assert await uploads.content.namespace.list_children(uploads.content.root_id) == []

@@ -1,15 +1,15 @@
 import pytest
 import httpx2
 
-from tests.support.connector_grant_http import patch_connector_grants
+from live_runtime_tests.support.group_target import GroupTarget
 
 pytestmark = pytest.mark.live_signed_identity
 
 
 def test_running_user_catalogue_is_safe_and_tracks_current_personal_eligibility(
-    personal_policy_client: tuple[httpx2.Client, str],
+    personal_policy_client: tuple[httpx2.Client, str, GroupTarget],
 ) -> None:
-    client, connector_id = personal_policy_client
+    client, connector_id, target = personal_policy_client
     response = client.get("/api/me/connectors")
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
@@ -25,7 +25,7 @@ def test_running_user_catalogue_is_safe_and_tracks_current_personal_eligibility(
         "ownership": "personal", "capabilities": [],
     }
     assert client.get("/api/me/connectors").json()["identity_key"] == body["identity_key"]
-    patch_connector_grants(client, "admin", {"connectors": [{
+    target.patch_connectors(client, {"connectors": [{
         "connector_id": connector_id, "permission_status": "disabled",
     }]})
     refreshed = client.get("/api/me/connectors").json()

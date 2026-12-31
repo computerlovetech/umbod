@@ -2,11 +2,11 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
-from typing import Literal
+from typing import Annotated, Literal, Protocol
 
-from pydantic import ConfigDict, ValidationError
+from pydantic import ConfigDict, Field, ValidationError
 
-from umbod.core.callers import CallerContext, CallerSnapshot
+from umbod.core.callers import CallerContext
 from umbod.proxies import Model, PydanticModel
 
 
@@ -23,11 +23,19 @@ class ConfirmationOperation:
     nonce_prefix: str
 
 
+type CallerBinding = CallerContext | Annotated[str, Field(pattern=r"^sha256:[0-9a-f]{64}$")]
+
+
+class ConfirmationCaller(Protocol):
+    @property
+    def caller(self) -> CallerBinding: ...
+
+
 class ConfirmationState[Command: PydanticModel](Model):
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
 
     purpose: str
-    caller: CallerContext
+    caller: CallerBinding
     client_id: str
     command: Command
     expires_at: int
@@ -42,7 +50,7 @@ class ConfirmationStateCodec:
         self._random_token = random_token
 
     def mint[Command: PydanticModel](
-        self, caller: CallerSnapshot, command: Command, client_id: str, operation: ConfirmationOperation,
+        self, caller: ConfirmationCaller, command: Command, client_id: str, operation: ConfirmationOperation,
     ) -> str:
         return ConfirmationState[type(command)](
             purpose=operation.purpose,
@@ -56,7 +64,7 @@ class ConfirmationStateCodec:
     def verify[State: ConfirmationState](
         self,
         token: str,
-        caller: CallerSnapshot,
+        caller: ConfirmationCaller,
         command: PydanticModel,
         client_id: str,
         operation: ConfirmationOperation,

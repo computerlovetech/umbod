@@ -27,7 +27,8 @@ def canonical_grants(grants: Sequence[AccessGrant]) -> list[dict[str, object]]:
     ))
     return [
         {
-            **grant.model_dump(mode="json", exclude={"permissions"}),
+            **grant.model_dump(mode="json", exclude={"permissions", "rights_version"}),
+            **({"rights_version": grant.rights_version} if grant.rights_version == "v2" else {}),
             "permissions": sorted(grant.permissions),
         }
         for grant in ordered

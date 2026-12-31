@@ -6,7 +6,6 @@ from mcp.types import InputRequiredResult
 from pydantic import Field, TypeAdapter, ValidationError
 
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
-from umbod.core.permissions.domain import GroupPermissionSet
 from umbod.mcp.administrator.operation_inputs import OperationInput
 from umbod.mcp.administrator.operations import APPLY, DISCOVER, INSPECT
 from umbod.mcp.administrator.registry import Interaction, OperationRegistry, change, inspect
@@ -19,8 +18,8 @@ class CountGrants(OperationInput):
 
 
 async def count_grants(services: AdministratorServices, principal: AdministratorPrincipal, request: CountGrants) -> Annotated[int, Field(ge=0)]:
-    permissions = await services.inspection.read_group_permissions(principal, request.group_id)
-    return len(permissions.connector_ids)
+    assignments = await services.grants.read(principal, request.group_id, "connector")
+    return len(assignments.grants)
 
 
 async def invalid_confirmation(
@@ -61,9 +60,9 @@ async def test_new_operation_supplies_both_schemas_guidance_and_execution_withou
     request = adapter.validate_python({"operation": "count_grants", "group_id": "ops"})
     principal = AdministratorPrincipal(memberships=("admin",))
     services = Mock(spec=AdministratorServices)
-    services.inspection.read_group_permissions = AsyncMock(return_value=GroupPermissionSet("ops", ("a", "b"), ()))
+    services.grants.read = AsyncMock(return_value=Mock(grants=("a", "b")))
     result = await registry.dispatch(services, principal, request)
-    services.inspection.read_group_permissions.assert_awaited_once_with(principal, "ops")
+    services.grants.read.assert_awaited_once_with(principal, "ops", "connector")
     assert result.model_dump() == {"operation": "count_grants", "result": 2}
     assert TypeAdapter(registry.response_type).validate_json(result.model_dump_json()) == result
     assert entry.response.model_json_schema()["properties"]["result"]["minimum"] == 0

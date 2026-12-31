@@ -104,8 +104,8 @@ class _Stream:
         child = proof.before.nodes[0]
         if child.node_id != child_id or child.parent_id != change.node_id:
             return False
-        principals = self.access.identity.principals
-        prior = removal_access(proof.before, principals)
+        identity = self.access.identity
+        prior = removal_access(proof.before, identity)
         policy = prior.namespace(child_id)
         if policy is None or policy.id != self.policy.id or not _READ.issubset(prior.permissions(child_id)):
             return False
@@ -114,7 +114,7 @@ class _Stream:
         if child.kind != NodeKind.FILE:
             return False
         current = await RemovalLineage(self.session, self.access.nodes).snapshot(child, self.policy, surviving=True)
-        return _READ.issubset(removal_access(current, principals).permissions(child_id))
+        return _READ.issubset(removal_access(current, identity).permissions(child_id))
 
 
 class FilesystemEventProvider:
@@ -127,6 +127,7 @@ class FilesystemEventProvider:
         identity = await self._resolver.resolve(caller)
         if isinstance(identity, UnresolvedIdentity):
             raise PermissionDenied()
+        identity = await identity.in_session(session)
         subscription = Subscription(identity.user, request.kind, request.node_id)
         access = _Access(identity, SessionNodeReader(session), SessionAccessReader(session))
         policy = await access.require_target(subscription)

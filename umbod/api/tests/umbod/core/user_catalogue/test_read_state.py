@@ -15,11 +15,12 @@ from umbod.core.activation.stores.schema import (
     CapabilityActivationStateRecord,
 )
 from umbod.core.permissions.domain import ConnectorCapabilityRef, GroupPermissionSet
+from umbod.core.permissions.stores.reads import recipient_filter
 from umbod.core.permissions.stores.schema import (
-    CAPABILITY_PERMISSION_GROUP_ID,
+    CapabilityRecipient,
     CAPABILITY_PERMISSION_TABLE,
     CONNECTOR_PERMISSION_TABLE,
-    GroupCapabilityPermissionRecord,
+    CapabilityPermissionRecord,
     GroupConnectorPermissionRecord,
 )
 from umbod.core.persistence import (
@@ -62,7 +63,7 @@ async def _load(
     database: Database, connector_ids: tuple[str, ...], group_ids: tuple[str, ...]
 ) -> CatalogueReadState:
     plan = ReadPlan()
-    reads = plan_catalogue_state(plan, connector_ids, group_ids)
+    reads = plan_catalogue_state(plan, connector_ids, group_ids, include_capabilities=True)
     async with database.session(mode=TransactionMode.READ_WRITE) as session:
         return reads.resolve(await plan.execute(session))
 
@@ -92,8 +93,8 @@ async def _seed(database: Database) -> None:
                 ))
                 for capability_kind in ("tool", "prompt"):
                     await session.insert(CAPABILITY_PERMISSION_TABLE, InsertCommand(
-                        row=GroupCapabilityPermissionRecord(
-                            grant_id=uuid4().hex, group_id=group_id, connector_id=connector_id,
+                        row=CapabilityPermissionRecord(
+                            grant_id=uuid4().hex, target_kind="group", target_id=group_id, connector_id=connector_id,
                             capability_kind=capability_kind, capability_key="same",
                         )
                     ))
@@ -107,6 +108,7 @@ async def test_registration_defers_four_bulk_reads_and_readers_never_query(datab
         reads = plan_catalogue_state(
             plan, tuple(str(index) for index in range(100)) + ("a", "a"),
             tuple(str(index) for index in range(100)) + ("caller", "caller"),
+            include_capabilities=True,
         )
         assert (observed.find_one_calls, observed.find_many_calls) == (0, 0)
         state = reads.resolve(await plan.execute(observed))
@@ -124,7 +126,7 @@ async def test_empty_inputs_register_no_reads_and_missing_facts_fail_closed(data
     async with database.session(mode=TransactionMode.READ_WRITE) as session:
         observed = RecordingReadSession(session)
         plan = ReadPlan()
-        reads = plan_catalogue_state(plan, (), ())
+        reads = plan_catalogue_state(plan, (), (), include_capabilities=True)
         state = reads.resolve(await plan.execute(observed))
         assert (observed.find_one_calls, observed.find_many_calls) == (0, 0)
     assert not await state.publishing.is_published("a")
@@ -160,7 +162,7 @@ async def test_fresh_requests_observe_revocations_without_mutating_prior_snapsho
     previous = await _load(database, ("a",), ("caller",))
     async with database.session(mode=TransactionMode.READ_WRITE) as session:
         await session.delete(PUBLICATION_STATE_TABLE, DeleteQuery(Equals(PUBLICATION_STATE_CONNECTOR_ID, "a")))
-        await session.delete(CAPABILITY_PERMISSION_TABLE, DeleteQuery(Equals(CAPABILITY_PERMISSION_GROUP_ID, "caller")))
+        await session.delete(CAPABILITY_PERMISSION_TABLE, DeleteQuery(recipient_filter(CapabilityRecipient(target_kind="group", target_id="caller"))))
         await session.delete(CAPABILITY_ACTIVATION_STATE_TABLE, DeleteQuery(Equals(CAPABILITY_ACTIVATION_STATE_CONNECTOR_ID, "a")))
     current = await _load(database, ("a",), ("caller",))
     assert await previous.publishing.is_published("a")
@@ -186,8 +188,8 @@ async def _seed_identifiers(session: DatabaseSession, identifiers: tuple[str, ..
         await session.insert(CONNECTOR_PERMISSION_TABLE, InsertCommand(row=GroupConnectorPermissionRecord(
             group_id=identifier, connector_id=identifier,
         )))
-        await session.insert(CAPABILITY_PERMISSION_TABLE, InsertCommand(row=GroupCapabilityPermissionRecord(
-            grant_id=uuid4().hex, group_id=identifier, connector_id=identifier, capability_kind="tool", capability_key="read",
+        await session.insert(CAPABILITY_PERMISSION_TABLE, InsertCommand(row=CapabilityPermissionRecord(
+            grant_id=uuid4().hex, target_kind="group", target_id=identifier, connector_id=identifier, capability_kind="tool", capability_key="read",
         )))
 
 
@@ -197,7 +199,9 @@ async def test_large_inputs_are_deduplicated_and_split_into_bounded_batches(data
         await _seed_identifiers(session, identifiers)
         observed = RecordingReadSession(session)
         plan = ReadPlan()
-        reads = plan_catalogue_state(plan, identifiers + identifiers, identifiers + identifiers)
+        reads = plan_catalogue_state(
+            plan, identifiers + identifiers, identifiers + identifiers, include_capabilities=True,
+        )
         state = reads.resolve(await plan.execute(observed))
         assert (observed.find_one_calls, observed.find_many_calls) == (0, 12)
     for identifier in identifiers:

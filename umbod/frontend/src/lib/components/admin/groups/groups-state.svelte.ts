@@ -83,9 +83,10 @@ export class GroupsState {
     this._error = '';
     try {
       if ('expected_revision' in parsed.data) {
-        const updated = await this.catalogue.update(updateGroupSchema.parse(parsed.data));
+        const metadata = await this.catalogue.update(updateGroupSchema.parse(parsed.data));
         if (!this.active(generation)) return;
-        if (updated.group_id !== body.group_id) throw new Error('Group identity changed in response');
+        if (!this.editing || metadata.group_id !== body.group_id) throw new Error('Group identity changed in response');
+        const updated = { ...metadata, instance_id: this.editing.instance_id };
         this.entries = this.entries.map((group) => group.group_id === updated.group_id ? updated : group);
         this.editing = updated;
         this._label = updated.label;
@@ -115,7 +116,7 @@ export class GroupsState {
       const groups = await this.catalogue.list();
       if (!this.active(generation)) return;
       this.entries = groups;
-      const latest = groups.find((group) => group.group_id === this._groupId);
+      const latest = groups.find((group) => group.instance_id === this.editing?.instance_id && group.group_id === this._groupId);
       this._missing = !latest;
       if (latest) this.editing = latest;
       this._conflict = false;

@@ -7,11 +7,11 @@ description: Shared administrator tool composition, authorization and operation 
 # Files
 
 - [revisions.py](./revisions.py) — Origin-specific revision access, installed delivery status, safe comparisons, direct application and pinned review links.
-- [composition.py](./composition.py) — Administrator tools, shared interaction service, request-scoped public MCP registry access and SDK authoring.
+- [composition.py](./composition.py) — Administrator tools, injected grant readers and skill cleanup, shared interaction service, public MCP registry access and SDK authoring.
 - [authorization.py](./authorization.py) — Membership-based tool visibility and invocation authorization.
 - [Connector configuration](./connector_configuration/README.md) — Connector catalog adapter and rejection mapping.
 - [principal.py](./principal.py) — Authenticated administrator principal capture.
-- [internal_exposure.py](./internal_exposure.py) — Administrator access and revision checks for filesystem and agent behaviour tool exposure.
+- [internal_exposure.py](./internal_exposure.py) — Administrator inspection of revisioned built-in provider policies by name.
 - [personal_oauth.py](./personal_oauth.py) — Safe policy, setup evidence and next actions for personal OAuth inspection and checks.
 - [personal_oauth_operations.py](./personal_oauth_operations.py) — Matches local OAuth readiness to the registered installation and policy revision, guards explicit checks and guides recovery.
 - [personal_tools.py](./personal_tools.py) — Administrator review and revision-checked activation of discovered personal MCP contracts.
@@ -26,7 +26,7 @@ description: Shared administrator tool composition, authorization and operation 
 - [registry.py](./registry.py) — Derives request and result schemas, dispatch and direct-only visibility from explicit operation registrations.
 - [services.py](./services.py) — Injected application services shared by administrator handlers.
 - [operation_facade.py](./operation_facade.py) — Principal capture, common failures and progress for the three administrator tools.
-- [grants.py](./grants.py) — Registration-bound grant snapshots and changes using shared application services.
+- [grants.py](./grants.py) — Registration-bound assignment snapshots, grant patches and scoped built-in exposure changes.
 - [provider_group_mappings.py](./provider_group_mappings.py) — Administrator access, observed groups, mapping updates and indexed errors.
 - [group_operations.py](./group_operations.py) — Group creation, metadata updates and group deletion rejection guidance.
 - [operation_inputs.py](./operation_inputs.py) — Shared request base, skill source, personal tool and internal exposure inputs.

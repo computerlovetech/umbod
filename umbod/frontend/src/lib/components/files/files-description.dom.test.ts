@@ -63,7 +63,7 @@ function submit(): void {
 describe('filesystem description UI', (): void => {
   test('folder and file navigation retain the same header and action slots without showing descriptions', async (): Promise<void> => {
     const { api, state } = await setup(folderId);
-    for (const node of filesystemFixture) api.sharing.configure({ inheritance: null, can_edit_inheritance: false, node_id: node.id, revision: 'revision', grants: [], blocked_recipients: [] }, []);
+    for (const node of filesystemFixture) api.sharing.configure({ managed_kinds: [], inheritance: null, can_edit_inheritance: false, node_id: node.id, revision: 'revision', grants: [], blocked_recipients: [] }, []);
     for (const id of [folderId, fileId]) {
       const node = await api.filesystem.getNode(id);
       await api.filesystem.updateDescription(id, node.revision, { description: 'Project guidance' });

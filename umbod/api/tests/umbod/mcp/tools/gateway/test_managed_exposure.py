@@ -2,14 +2,13 @@ import pytest
 from fastmcp.exceptions import ToolError
 
 from tests.support import sdk_provider as harness
-from tests.support.connector_permissions import permission_grants
+from tests.support.connector_permissions import register_group_with_grants
 from tests.support.tool_exposure import seed_provider_exposure
 from umbod.core.activation.domain import ActivationStatus, CapabilityRef
 from umbod.core.activation.factories import create_capability_activation_store
 from umbod.core.connectors.sdk.managed.tool_names import sdk_public_tool_name
 from umbod.core.identity.sdk import sdk_permission_id
 from umbod.core.permissions.domain import ConnectorCapabilityRef
-from umbod.core.permissions.factories import create_group_permission_store
 from umbod.core.messaging.stores.event_stream import DatabaseEventStream
 from umbod.core.tool_exposure import Exposure, ProviderExposure
 
@@ -113,12 +112,10 @@ async def test_indirect_tool_mode_keeps_read_only_capabilities_independently_gra
 ) -> None:
     async with harness.session(monkeypatch, "exact", exposure=exposure, inventory="reads") as session:
         identity = session.permission_id
-        grants = await create_group_permission_store(session.database)
-        await grants.update_group_permissions(permission_grants(harness.GROUP, (), (
+        await session.grant_capabilities(
             ConnectorCapabilityRef(identity, "prompt", "hallo_world"),
             ConnectorCapabilityRef(identity, "resource_template", "hello://world/{person}"),
-        )))
-        await session.refresh_permissions()
+        )
         name = session.public_name("hallo_world")
         prompt, = (item for item in await session.client.list_prompts() if item.name == name)
         assert prompt.description == "Greeting prompt"
@@ -138,14 +135,10 @@ async def test_activation_refresh_is_idempotent_and_isolates_same_named_connecto
         operation = "hallo_world"
         name = session.public_name(operation)
         other_name = sdk_public_tool_name(other, "greeting", operation)
-        grants = await create_group_permission_store(session.database)
-        await grants.update_group_permissions(permission_grants(
-            harness.GROUP, (), tuple(
-                ConnectorCapabilityRef(identity, "tool", operation)
-                for identity in (session.permission_id, sdk_permission_id(other))
-            ),
-        ))
-        await session.refresh_permissions()
+        await session.grant_capabilities(
+            ConnectorCapabilityRef(session.permission_id, "tool", operation),
+            ConnectorCapabilityRef(sdk_permission_id(other), "tool", operation),
+        )
         activation = await create_capability_activation_store(session.database)
         for enabled in (True, False, False, True, True):
             await activation.set_status(
@@ -182,14 +175,13 @@ async def test_overlapping_grants_allow_only_the_winning_route_per_operation(mon
         other_name = sdk_public_tool_name(other, "greeting", "hallo_world")
         other_identity = sdk_permission_id(other)
         operations = ("hallo_world", "sibling", "read-item")
-        grants = await create_group_permission_store(session.database)
         for count, group in enumerate(groups, start=1):
-            await grants.update_group_permissions(permission_grants(
-                group, (), (
+            await register_group_with_grants(
+                session.database, group, (), (
                     *(ConnectorCapabilityRef(session.permission_id, "tool", op) for op in operations[:count]),
                     ConnectorCapabilityRef(other_identity, "tool", "hallo_world"),
                 ),
-            ))
+            )
         await session.refresh_permissions()
         key = f"connector:{session.permission_id}"
         policy = ProviderExposure(mode="direct", groups={

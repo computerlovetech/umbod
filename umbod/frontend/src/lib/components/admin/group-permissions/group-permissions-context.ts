@@ -1,4 +1,4 @@
 import { createContext } from 'svelte';
-import type { GroupPermissionsWorkspaceState } from './group-permissions-workspace-state.svelte';
+import type { PermissionWorkspace } from './permission-workspace.svelte';
 
-export const [getGroupPermissionsWorkspace, setGroupPermissionsWorkspace] = createContext<GroupPermissionsWorkspaceState>();
+export const [getGroupPermissionsWorkspace, setGroupPermissionsWorkspace] = createContext<PermissionWorkspace>();

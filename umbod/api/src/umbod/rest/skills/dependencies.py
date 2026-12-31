@@ -12,11 +12,6 @@ from umbod.core.skills.github_app_ports import (
     GitHubSkillSourceGateway,
 )
 from umbod.core.skills.github_app_store import DatabaseGitHubAppConnections
-from umbod.core.skills.grant_catalogue import (
-    SkillGrantCatalogueFailure,
-    SkillGrantCatalogueReader,
-)
-from umbod.core.skills.grant_catalogue_store import DatabaseSkillGrantCatalogueReader
 from umbod.core.skills.management import SkillSourceManagement, SourceManagement, validate_source
 from umbod.core.skills.ports import (
     SkillSnapshotStore,
@@ -34,6 +29,7 @@ from umbod.infrastructure import (
 )
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
+from umbod.rest.mcp_permissions.dependencies import TargetRegistryDependency
 
 
 SkillFactories = Annotated[
@@ -41,51 +37,34 @@ SkillFactories = Annotated[
 ]
 
 
-async def _ready_database(
-    factories: ConnectorApiDependencyFactories,
-    unavailable: SkillGrantCatalogueFailure | SkillSourceConfigurationFailure,
-) -> Database:
+async def get_skill_source_database(factories: SkillFactories) -> Database:
     runtime = factories.persistence_runtime
     try:
         await runtime.readiness.ensure_ready()
     except OSError, PersistenceStartupError:
         raise HTTPException(
             status_code=503,
-            detail={"code": unavailable},
+            detail={"code": SkillSourceConfigurationFailure.STORAGE_UNAVAILABLE},
         ) from None
     return runtime.database
-
-
-async def get_skill_source_database(factories: SkillFactories) -> Database:
-    return await _ready_database(
-        factories, SkillSourceConfigurationFailure.STORAGE_UNAVAILABLE
-    )
 
 
 SkillDatabase = Annotated[Database, Depends(get_skill_source_database)]
 
 
-def get_skill_source_setup(database: SkillDatabase) -> SkillSourceSetup:
-    return SkillSourceSetup(database, utc_now)
-
-
-async def get_skill_grant_catalogue_reader(
-    factories: SkillFactories,
-) -> SkillGrantCatalogueReader:
-    database = await _ready_database(
-        factories, SkillGrantCatalogueFailure.STORAGE_UNAVAILABLE
-    )
-    return DatabaseSkillGrantCatalogueReader(database)
+def get_skill_source_setup(database: SkillDatabase, registry: TargetRegistryDependency) -> SkillSourceSetup:
+    return SkillSourceSetup(database, utc_now, registry=registry)
 
 
 async def get_skill_source_store(
+    registry: TargetRegistryDependency,
     database: SkillDatabase,
 ) -> SkillSourceConfigurationStore:
-    return DatabaseSkillSourceConfigurationStore(database)
+    return DatabaseSkillSourceConfigurationStore(database, registry=registry)
 
 
-async def get_skill_snapshot_store(database: SkillDatabase) -> SkillSnapshotStore:
-    return DatabaseSkillSnapshotStore(database)
+async def get_skill_snapshot_store(database: SkillDatabase, registry: TargetRegistryDependency) -> SkillSnapshotStore:
+    return DatabaseSkillSnapshotStore(database, registry=registry)
 
 
 def get_github_app_connections(

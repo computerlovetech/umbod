@@ -1,5 +1,4 @@
 import asyncio
-from collections.abc import Awaitable, Callable
 from uuid import UUID
 
 import pytest
@@ -7,36 +6,19 @@ import pytest
 from tests.support.skill_grant_persistence import register_skill_group
 from umbod.core.administrator.grants.group_grants import DatabaseAdministratorGrantReader
 from umbod.core.administrator.grants.assignments import GroupGrantAssignments
-from umbod.core.groups.models import GroupInstanceId
-from umbod.core.groups.stores.reads import RegisteredGroupRead
+from umbod.core.group_grants.models import GrantTarget, GroupGrantTarget
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY, GrantTargetRegistry
+from umbod.core.group_grants.store import DatabaseGrantStore
 from umbod.core.permissions.stores.schema import (
     CONNECTOR_PERMISSION_TABLE,
     GroupConnectorPermissionRecord,
 )
-from umbod.core.persistence import Database, InsertCommand, TransactionMode
-from umbod.core.skills.grant_reader import (
-    SkillGroupGrant,
-    SkillGroupGrantReader,
-    skill_grant_reader,
-)
-from umbod.core.skills.grant_schema import SKILL_GROUP_GRANT_TABLE, SkillGroupGrantRow
+from umbod.core.persistence import Database, InsertCommand, ReadSession, TransactionMode
+from umbod.core.skills.grant_reader import SkillGrant, read_skill_grants
+from umbod.core.skills.grants import SkillResource
 from umbod.infrastructure.persistence.schema_preparation import (
     prepare_application_schema,
 )
-
-
-class CommitBeforeSkillRead:
-    def __init__(
-        self, reader: SkillGroupGrantReader, commit: Callable[[], Awaitable[None]]
-    ) -> None:
-        self._reader = reader
-        self._commit = commit
-
-    async def list_for_group(
-        self, instance_id: GroupInstanceId
-    ) -> tuple[SkillGroupGrant, ...]:
-        await self._commit()
-        return await self._reader.list_for_group(instance_id)
 
 
 def grant_identities(
@@ -68,39 +50,37 @@ async def test_group_grant_inspection_uses_one_snapshot_across_resource_kinds(
                     )
                 ),
             )
-            await session.insert(
-                SKILL_GROUP_GRANT_TABLE,
-                InsertCommand(
-                    row=SkillGroupGrantRow(
-                        group_instance_id=group.instance_id,
-                        source_id=source_id,
-                        skill_name=name,
-                    )
-                ),
+            await DatabaseGrantStore(session, "skill", SkillGrant, registry=DEFAULT_TARGET_REGISTRY).add(
+                SkillGrant(
+                    target=GroupGrantTarget(kind="group", instance_id=group.instance_id),
+                    resource=SkillResource(kind="skill", source_id=UUID(source_id), name=name),
+                    action="use",
+                )
             )
 
     await seed("before")
 
-    async def commit() -> None:
+    async def interleaving_reader(
+        session: ReadSession, target: GrantTarget, *, registry: GrantTargetRegistry
+    ) -> tuple[SkillGrant, ...]:
         await asyncio.wait_for(seed("after"), timeout=5)
+        return await read_skill_grants(session, target, registry=registry)
 
-    def interleaving_reader(group_read: RegisteredGroupRead) -> SkillGroupGrantReader:
-        return CommitBeforeSkillRead(skill_grant_reader(group_read), commit)
-
-    reader = DatabaseAdministratorGrantReader(database)
+    reader = DatabaseAdministratorGrantReader(database, registry=DEFAULT_TARGET_REGISTRY)
     with monkeypatch.context() as patch:
         patch.setattr(
-            "umbod.core.administrator.grants.group_grants.skill_grant_reader",
+            "umbod.core.administrator.grants.group_grants.read_skill_grants",
             interleaving_reader,
         )
-        earlier = await reader.list_group_grants(group.group_id, "all")
-    later = await reader.list_group_grants(group.group_id, "all")
+        earlier = await reader.read_group_grant_snapshot(group.group_id, "all")
+    later = await reader.read_group_grant_snapshot(group.group_id, "all")
 
-    assert grant_identities(earlier) == [
+    assert earlier.group == later.group == group
+    assert grant_identities(earlier.assignments) == [
         ("connector", {"connector_id": "before"}),
         ("skill", {"source_id": source_id, "name": "before"}),
     ]
-    assert grant_identities(later) == [
+    assert grant_identities(later.assignments) == [
         ("connector", {"connector_id": "after"}),
         ("connector", {"connector_id": "before"}),
         ("skill", {"source_id": source_id, "name": "after"}),

@@ -10,6 +10,8 @@ from uvicorn import Config
 from uvicorn.supervisors import ChangeReload
 
 from umbod.config import AppConfig, load_server_app_config
+from umbod.config.identity_policy import application_identities
+from umbod.core.group_grants.registry import IdentityRegistrations
 from umbod.hosting.logging.http import configure_http_log_adapters
 from umbod.hosting.transport.sockets import ListenerBindError, format_listener_bind_error
 from umbod.hosting.transport.listeners import (
@@ -65,6 +67,7 @@ async def serve_api(
     await serve_configured_api(
         settings, host, port, shutdown_requested,
         configure_app=_retain_rest_app, listener_startup=DEFAULT_LISTENER_STARTUP,
+        identities=application_identities(settings),
     )
 
 
@@ -76,6 +79,7 @@ async def serve_configured_api(
     *,
     configure_app: Callable[[FastAPI], None],
     listener_startup: ListenerStartup,
+    identities: IdentityRegistrations,
 ) -> None:
     validate_listener_ports(settings, port)
     runtime = create_configured_analytics_runtime(settings)
@@ -89,6 +93,7 @@ async def serve_configured_api(
         metrics_recorder = create_rest_metrics_recorder()
         api = create_app_with_shared_persistence(
             persistence, runtime, metrics_recorder, settings=settings,
+            identities=identities,
         )
         configure_app(api)
         listeners = [

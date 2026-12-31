@@ -9,11 +9,11 @@ from fastapi.routing import APIRoute
 
 from umbod.core.filesystem.errors import PolicyConflict, PolicyRevisionConflict, PolicyUnavailable
 from umbod.core.filesystem.namespaces import (
-    CreateSharedNamespace,
+    CreateNamespaceMetadata,
     NamespaceManagement,
     NamespaceWriteResult,
-    SaveSharedNamespace,
-    SaveSharedNamespaceDescription,
+    SaveNamespaceMetadata,
+    SaveNamespaceDescription,
     SharedNamespaceView,
     UnknownNamespaceGroup,
 )
@@ -69,7 +69,7 @@ async def list_namespaces(
 
 @router.post("/namespaces", status_code=201, response_model=SharedNamespaceView)
 async def create_namespace(
-    command: CreateSharedNamespace,
+    command: CreateNamespaceMetadata,
     management: Annotated[NamespaceManagement, Depends(get_namespace_management)],
 ) -> SharedNamespaceView | JSONResponse:
     return _namespace_write_response(await management.create(command))
@@ -77,7 +77,7 @@ async def create_namespace(
 
 @router.put("/namespaces/{namespace_id}", response_model=SharedNamespaceView)
 async def save_namespace(
-    namespace_id: UUID, command: SaveSharedNamespace | SaveSharedNamespaceDescription,
+    namespace_id: UUID, command: SaveNamespaceMetadata | SaveNamespaceDescription,
     management: Annotated[NamespaceManagement, Depends(get_namespace_management)],
 ) -> SharedNamespaceView | JSONResponse:
     return _namespace_write_response(await management.save(namespace_id, command))

@@ -11,6 +11,7 @@ from tests.support.skill_snapshot_persistence import (
     skill_source_definition,
     skill_source_snapshot,
 )
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.persistence import (
     AllFields,
     Database,
@@ -53,10 +54,10 @@ async def test_prepare_reads_the_configured_uuid_revision_and_github_app_access(
     database: Database,
 ) -> None:
     source = await configure_skill_source(database)
-    config = DatabaseSkillSourceConfigurationStore(database)
+    config = DatabaseSkillSourceConfigurationStore(database, registry=DEFAULT_TARGET_REGISTRY)
     updated = await config.replace(source.id, 1, skill_source_definition("next"))
     assert isinstance(updated, ConfiguredSkillSource)
-    store = DatabaseSkillSnapshotStore(database)
+    store = DatabaseSkillSnapshotStore(database, registry=DEFAULT_TARGET_REGISTRY)
     reader = RecordingReader(skill_source_snapshot("first"))
 
     preview = await SkillSync(reader, store).prepare(str(source.id), 2)
@@ -80,7 +81,7 @@ async def test_approval_is_source_scoped_and_latest_successful_preview_supersede
 ) -> None:
     source = await configure_skill_source(database)
     other = await configure_skill_source(database)
-    store = DatabaseSkillSnapshotStore(database)
+    store = DatabaseSkillSnapshotStore(database, registry=DEFAULT_TARGET_REGISTRY)
     first = await preview_skill_snapshot(store, source, "first")
     latest = await preview_skill_snapshot(store, source, "latest")
     other_preview = await preview_skill_snapshot(store, other, "other")
@@ -109,13 +110,13 @@ async def test_configuration_change_invalidates_pending_but_retains_publication(
 ) -> None:
     source = await configure_skill_source(database)
     source_id = str(source.id)
-    store = DatabaseSkillSnapshotStore(database)
+    store = DatabaseSkillSnapshotStore(database, registry=DEFAULT_TARGET_REGISTRY)
     initial = await preview_skill_snapshot(store, source, "live")
     published = await store.approve_candidate(source_id, initial.candidate_id)
     assert isinstance(published, PublishedSkillSnapshot)
     pending = await preview_skill_snapshot(store, source, "pending")
 
-    updated = await DatabaseSkillSourceConfigurationStore(database).replace(
+    updated = await DatabaseSkillSourceConfigurationStore(database, registry=DEFAULT_TARGET_REGISTRY).replace(
         source.id, source.configuration_version, skill_source_definition("next")
     )
 
@@ -147,9 +148,9 @@ async def test_delete_removes_only_the_selected_source_and_its_snapshots(
     source = await configure_skill_source(database)
     other = await configure_skill_source(database)
     config: SkillSourceConfigurationStore = DatabaseSkillSourceConfigurationStore(
-        database
+        database, registry=DEFAULT_TARGET_REGISTRY
     )
-    store = DatabaseSkillSnapshotStore(database)
+    store = DatabaseSkillSnapshotStore(database, registry=DEFAULT_TARGET_REGISTRY)
     await _publish_initial_snapshot(store, source)
     pending = await preview_skill_snapshot(store, source, "pending")
     other_publication = await _publish_initial_snapshot(store, other)
@@ -202,13 +203,13 @@ async def test_stale_delete_preserves_the_configuration_and_both_snapshots(
     source = await configure_skill_source(database)
     source_id = str(source.id)
     config: SkillSourceConfigurationStore = DatabaseSkillSourceConfigurationStore(
-        database
+        database, registry=DEFAULT_TARGET_REGISTRY
     )
     updated = await config.replace(
         source.id, source.configuration_version, skill_source_definition("next")
     )
     assert isinstance(updated, ConfiguredSkillSource)
-    store = DatabaseSkillSnapshotStore(database)
+    store = DatabaseSkillSnapshotStore(database, registry=DEFAULT_TARGET_REGISTRY)
     published = await _publish_initial_snapshot(store, updated)
     pending = await preview_skill_snapshot(store, updated, "pending")
 
@@ -243,12 +244,12 @@ async def test_prepare_rejects_stale_baseline_when_state_changes_during_read(
 ) -> None:
     source = await configure_skill_source(database)
     source_id = str(source.id)
-    store = DatabaseSkillSnapshotStore(database)
+    store = DatabaseSkillSnapshotStore(database, registry=DEFAULT_TARGET_REGISTRY)
     pending = await preview_skill_snapshot(store, source, "pending")
 
     async def change_state() -> None:
         if change == "configuration":
-            result = await DatabaseSkillSourceConfigurationStore(database).replace(
+            result = await DatabaseSkillSourceConfigurationStore(database, registry=DEFAULT_TARGET_REGISTRY).replace(
                 source.id, source.configuration_version, skill_source_definition("next")
             )
             assert isinstance(result, ConfiguredSkillSource)
@@ -274,7 +275,7 @@ async def test_failed_transaction_keeps_the_configuration_and_both_snapshots(
 ) -> None:
     source = await configure_skill_source(database)
     source_id = str(source.id)
-    store = DatabaseSkillSnapshotStore(database)
+    store = DatabaseSkillSnapshotStore(database, registry=DEFAULT_TARGET_REGISTRY)
     initial = await preview_skill_snapshot(store, source, "live")
     published = await store.approve_candidate(source_id, initial.candidate_id)
     assert isinstance(published, PublishedSkillSnapshot)
@@ -317,7 +318,7 @@ async def test_storage_read_failure_skips_source_reader(
 
     monkeypatch.setattr(database, "read_session", unavailable)
     reader = RecordingReader(skill_source_snapshot("unread"))
-    sync = SkillSync(reader, DatabaseSkillSnapshotStore(database))
+    sync = SkillSync(reader, DatabaseSkillSnapshotStore(database, registry=DEFAULT_TARGET_REGISTRY))
 
     assert (
         await sync.prepare("unavailable", 1) is SkillImportConflict.STORAGE_UNAVAILABLE

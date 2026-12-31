@@ -13,6 +13,7 @@ from umbod.core.administrator.action_reviews import (
     ActionReviews, MappingResetReview, Reservation, ReviewActor, ReviewDecision, create_action_reviews,
 )
 from umbod.core.administrator.human_interaction import Mechanism
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.persistence import Database, DatabaseSession, PersistenceOperationError, TransactionMode
 from umbod.core.system_settings.provider_group_mappings import (
     PreparedMappingReset, ProviderGroupMappingsRevisionConflict, create_provider_group_mappings_service,
@@ -27,7 +28,7 @@ _ACTOR = ReviewActor("admin", "identity")
 async def reviews() -> AsyncIterator[ActionReviews]:
     runtime = await prepared_inmemory_runtime()
     try:
-        yield create_action_reviews(runtime.database)
+        yield create_action_reviews(runtime.database, registry=DEFAULT_TARGET_REGISTRY)
     finally:
         await runtime.shutdown()
 
@@ -63,7 +64,7 @@ async def test_completed_reset_keeps_original_default_receipt_after_recreation(r
     assert await service.get("administrator") == default
 
     await set_mappings(service, ())
-    worker = create_action_reviews(reviews.database)
+    worker = create_action_reviews(reviews.database, registry=DEFAULT_TARGET_REGISTRY)
     assert await worker.decide_gui(pending.interaction_id, _ACTOR, ReviewDecision.APPROVE, operation=pending.operation) == completed
     assert await service.get("administrator") == saved
     for field in ("target", "receipt"):

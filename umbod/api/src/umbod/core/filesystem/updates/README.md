@@ -9,4 +9,5 @@ description: Authorized revision-checked name, placement and metadata changes fo
 - [__init__.py](./__init__.py) — Public node changes, patches, service and protocol exports.
 - [models.py](./models.py) — Shared strict REST and MCP changes with explicit omitted-field preservation.
 - [ports.py](./ports.py) — Caller-aware eligibility and node update contract.
-- [service.py](./service.py) — Atomic item authorization, move restrictions across permission boundaries, metadata merging and post-move flags.
+- [placement.py](./placement.py) — Recursive ACL comparison for every principal and batched checks for writable descendants in the same zone.
+- [service.py](./service.py) — Revision-checked edits, parent authorization for renames, same-zone moves and metadata-only updates on namespace roots.

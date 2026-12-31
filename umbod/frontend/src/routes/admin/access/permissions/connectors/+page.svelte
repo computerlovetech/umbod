@@ -11,5 +11,5 @@
 {#if workspace.connectors}
   <GroupPermissionsManager state={workspace.connectors} />
 {:else}
-  <DelayedSpinner active label="Loading group permissions" />
+  <DelayedSpinner active label="Loading permissions" />
 {/if}

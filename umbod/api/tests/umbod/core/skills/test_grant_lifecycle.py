@@ -12,6 +12,7 @@ from tests.support.skill_grant_persistence import (
 )
 from tests.support.skill_snapshot_persistence import configure_skill_source, delete_skill_source
 from tests.support.groups import delete_group
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.groups import GroupDeleted
 from umbod.core.groups import GroupInUse, UpdateGroupMetadata
 from umbod.core.groups.stores.composition import create_group_management
@@ -37,7 +38,11 @@ from umbod.core.skills.configuration import (
     SkillSourceVersionConflict,
 )
 from umbod.core.skills.deletion import SourceDeletionFailure
-from umbod.core.skills.grant_schema import SKILL_GROUP_GRANT_TABLE
+from umbod.core.group_grants import GrantAddition, GroupGrantTarget
+from umbod.core.group_grants.schema import GRANT_TABLE
+from umbod.core.group_grants.store import DatabaseGrantStore
+from umbod.core.skills.grant_cleanup import prune_skill_grants, source_grants
+from umbod.core.skills.grant_reader import SkillGrant
 from umbod.core.skills.grant_store import DatabaseSkillGrantService
 from umbod.core.skills.schema import SKILL_SOURCE_TABLE
 from umbod.core.skills.snapshot_store import DatabaseSkillSnapshotStore
@@ -56,12 +61,12 @@ from umbod.core.skills.store import DatabaseSkillSourceConfigurationStore
 async def test_selector_replacement_clears_grants_without_transferring_them(
     database: Database, field: str, value: str
 ) -> None:
-    config = DatabaseSkillSourceConfigurationStore(database)
+    config = DatabaseSkillSourceConfigurationStore(database, registry=DEFAULT_TARGET_REGISTRY)
     source = await configure_skill_source(database)
-    snapshots = DatabaseSkillSnapshotStore(database)
+    snapshots = DatabaseSkillSnapshotStore(database, registry=DEFAULT_TARGET_REGISTRY)
     published = await publish_skills(snapshots, source, "live", "triage")
     group = await register_skill_group(database, "team")
-    service = DatabaseSkillGrantService(database)
+    service = DatabaseSkillGrantService(database, registry=DEFAULT_TARGET_REGISTRY)
     ref = SkillRef(source_id=source.id, name="triage")
     assert await service.grant(group, ref) is True
     updated_config = type(source.source.config).model_validate(
@@ -86,12 +91,12 @@ async def test_selector_replacement_clears_grants_without_transferring_them(
 async def test_reverting_a_selector_before_approval_does_not_restore_grants(
     database: Database,
 ) -> None:
-    config = DatabaseSkillSourceConfigurationStore(database)
+    config = DatabaseSkillSourceConfigurationStore(database, registry=DEFAULT_TARGET_REGISTRY)
     source = await configure_skill_source(database)
-    snapshots = DatabaseSkillSnapshotStore(database)
+    snapshots = DatabaseSkillSnapshotStore(database, registry=DEFAULT_TARGET_REGISTRY)
     await publish_skills(snapshots, source, "live", "triage")
     group = await register_skill_group(database, "team")
-    service = DatabaseSkillGrantService(database)
+    service = DatabaseSkillGrantService(database, registry=DEFAULT_TARGET_REGISTRY)
     ref = SkillRef(source_id=source.id, name="triage")
     assert await service.grant(group, ref) is True
     replacement = source.source.model_copy(
@@ -119,12 +124,12 @@ async def test_reverting_a_selector_before_approval_does_not_restore_grants(
 async def test_non_selector_edit_preserves_grants_but_pauses_new_grants(
     database: Database,
 ) -> None:
-    config = DatabaseSkillSourceConfigurationStore(database)
+    config = DatabaseSkillSourceConfigurationStore(database, registry=DEFAULT_TARGET_REGISTRY)
     source = await configure_skill_source(database)
-    snapshots = DatabaseSkillSnapshotStore(database)
+    snapshots = DatabaseSkillSnapshotStore(database, registry=DEFAULT_TARGET_REGISTRY)
     group = await register_skill_group(database, "team")
     await publish_skills(snapshots, source, "live", "triage", "review")
-    service = DatabaseSkillGrantService(database)
+    service = DatabaseSkillGrantService(database, registry=DEFAULT_TARGET_REGISTRY)
     triage = SkillRef(source_id=source.id, name="triage")
     review = SkillRef(source_id=source.id, name="review")
     assert await service.grant(group, triage) is True
@@ -155,11 +160,11 @@ async def test_approval_preserves_continuing_names_and_prunes_removed_names_for_
     database: Database,
 ) -> None:
     source = await configure_skill_source(database)
-    snapshots = DatabaseSkillSnapshotStore(database)
+    snapshots = DatabaseSkillSnapshotStore(database, registry=DEFAULT_TARGET_REGISTRY)
     await publish_skills(snapshots, source, "live", "triage", "review")
     one = await register_skill_group(database, "one")
     two = await register_skill_group(database, "two")
-    service = DatabaseSkillGrantService(database)
+    service = DatabaseSkillGrantService(database, registry=DEFAULT_TARGET_REGISTRY)
     triage = SkillRef(source_id=source.id, name="triage")
     review = SkillRef(source_id=source.id, name="review")
     renamed = SkillRef(source_id=source.id, name="issue-triage")
@@ -190,21 +195,54 @@ async def test_approval_preserves_continuing_names_and_prunes_removed_names_for_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(("size", "batches"), [(0, []), (199, [199]), (200, [200]), (201, [200, 1])])
+async def test_pruning_unpublished_names_batches_only_obsolete_keys(
+    database: Database, monkeypatch: pytest.MonkeyPatch, size: int, batches: list[int]
+) -> None:
+    source = await configure_skill_source(database)
+    group = await register_skill_group(database, "team")
+    target = GroupGrantTarget(kind="group", instance_id=group.instance_id)
+    async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        store = DatabaseGrantStore(session, "skill", SkillGrant, registry=DEFAULT_TARGET_REGISTRY)
+        grants = tuple(
+            SkillGrant(
+                target=target,
+                resource=SkillRef(source_id=source.id, name=f"item-{index}").as_resource(),
+                action="use",
+            ) for index in range(size + 1)
+        )
+        assert await store.add_many(grants) is GrantAddition.STORED
+        removed: list[int] = []
+        delete = session.delete
+
+        async def record(table: Table[RowT, KeyT], query: DeleteQuery[RowT]) -> int:
+            count = await delete(table, query)
+            if table.identity == GRANT_TABLE.identity:
+                removed.append(count)
+            return count
+
+        monkeypatch.setattr(session, "delete", record)
+        await prune_skill_grants(session, str(source.id), frozenset({"item-0"}), registry=DEFAULT_TARGET_REGISTRY)
+        assert removed == batches
+        assert await source_grants(session, source.id, registry=DEFAULT_TARGET_REGISTRY) == grants[:1]
+
+
+@pytest.mark.asyncio
 async def test_source_deletion_prunes_only_its_grants_and_reregistration_cannot_restore_them(
     database: Database,
 ) -> None:
     source = await configure_skill_source(database)
     other = await configure_skill_source(database)
     group = await register_skill_group(database, "team")
-    snapshots = DatabaseSkillSnapshotStore(database)
+    snapshots = DatabaseSkillSnapshotStore(database, registry=DEFAULT_TARGET_REGISTRY)
     await publish_skills(snapshots, source, "live", "triage")
     await publish_skills(snapshots, other, "live", "triage")
-    service = DatabaseSkillGrantService(database)
+    service = DatabaseSkillGrantService(database, registry=DEFAULT_TARGET_REGISTRY)
     removed = SkillRef(source_id=source.id, name="triage")
     retained = SkillRef(source_id=other.id, name="triage")
     assert await service.grant(group, removed) is True
     assert await service.grant(group, retained) is True
-    config = DatabaseSkillSourceConfigurationStore(database)
+    config = DatabaseSkillSourceConfigurationStore(database, registry=DEFAULT_TARGET_REGISTRY)
     assert await delete_skill_source(database, source.id, source.configuration_version + 1) is SourceDeletionFailure.CHANGED
     before_deletion = await service.list_for_group(group)
     assert isinstance(before_deletion, tuple)
@@ -226,8 +264,8 @@ async def test_group_deletion_requires_revoke_and_old_instance_cannot_target_new
 ) -> None:
     source = await configure_skill_source(database)
     group = await register_skill_group(database, "team")
-    await publish_skills(DatabaseSkillSnapshotStore(database), source, "live", "triage")
-    service = DatabaseSkillGrantService(database)
+    await publish_skills(DatabaseSkillSnapshotStore(database, registry=DEFAULT_TARGET_REGISTRY), source, "live", "triage")
+    service = DatabaseSkillGrantService(database, registry=DEFAULT_TARGET_REGISTRY)
     ref = SkillRef(source_id=source.id, name="triage")
     assert await service.grant(group, ref) is True
 
@@ -247,8 +285,8 @@ async def test_group_deletion_requires_revoke_and_old_instance_cannot_target_new
 async def test_group_metadata_update_preserves_grants(database: Database) -> None:
     source = await configure_skill_source(database)
     group = await register_skill_group(database, "team")
-    await publish_skills(DatabaseSkillSnapshotStore(database), source, "live", "triage")
-    service = DatabaseSkillGrantService(database)
+    await publish_skills(DatabaseSkillSnapshotStore(database, registry=DEFAULT_TARGET_REGISTRY), source, "live", "triage")
+    service = DatabaseSkillGrantService(database, registry=DEFAULT_TARGET_REGISTRY)
     ref = SkillRef(source_id=source.id, name="triage")
     assert await service.grant(group, ref) is True
 
@@ -267,12 +305,12 @@ async def test_cleanup_failure_preserves_source_pending_and_grants(
     monkeypatch: pytest.MonkeyPatch,
     operation: Literal["approve", "replace", "delete", "missing_row"],
 ) -> None:
-    config = DatabaseSkillSourceConfigurationStore(database)
+    config = DatabaseSkillSourceConfigurationStore(database, registry=DEFAULT_TARGET_REGISTRY)
     source = await configure_skill_source(database)
-    snapshots = DatabaseSkillSnapshotStore(database)
+    snapshots = DatabaseSkillSnapshotStore(database, registry=DEFAULT_TARGET_REGISTRY)
     published = await publish_skills(snapshots, source, "live", "triage", "review")
     group = await register_skill_group(database, "team")
-    service = DatabaseSkillGrantService(database)
+    service = DatabaseSkillGrantService(database, registry=DEFAULT_TARGET_REGISTRY)
     ref = SkillRef(source_id=source.id, name="triage")
     assert await service.grant(group, ref) is True
     pending = await preview_skills(snapshots, source, "remove", "review")
@@ -291,7 +329,7 @@ async def test_cleanup_failure_preserves_source_pending_and_grants(
                 deleted = await delete(table, query)
                 if operation == "missing_row" and table.identity == SKILL_SOURCE_TABLE.identity:
                     return 0
-                if table.identity == SKILL_GROUP_GRANT_TABLE.identity:
+                if table.identity == GRANT_TABLE.identity:
                     raise PersistenceOperationError("prune failed")
                 return deleted
 
@@ -347,11 +385,11 @@ async def test_grants_and_lifecycle_operations_have_only_serialized_outcomes(
     operation: Literal["approve", "replace", "delete_source", "delete_group"],
 ) -> None:
     source = await configure_skill_source(database)
-    snapshots = DatabaseSkillSnapshotStore(database)
+    snapshots = DatabaseSkillSnapshotStore(database, registry=DEFAULT_TARGET_REGISTRY)
     await publish_skills(snapshots, source, "live", "triage")
     pending = await preview_skills(snapshots, source, "empty")
     group = await register_skill_group(database, "team")
-    service = DatabaseSkillGrantService(database)
+    service = DatabaseSkillGrantService(database, registry=DEFAULT_TARGET_REGISTRY)
     ref = SkillRef(source_id=source.id, name="triage")
     session = database.session
     first_exiting, second_started = Event(), Event()
@@ -370,7 +408,7 @@ async def test_grants_and_lifecycle_operations_have_only_serialized_outcomes(
                 first_exiting.set()
                 await second_started.wait()
 
-    config = DatabaseSkillSourceConfigurationStore(database)
+    config = DatabaseSkillSourceConfigurationStore(database, registry=DEFAULT_TARGET_REGISTRY)
 
     replacement = source.source.model_copy(
         update={"config": source.source.config.model_copy(update={"ref": "next"})}

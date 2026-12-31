@@ -14,6 +14,7 @@ from tests.persistence_runtime import prepared_sqlite_runtime
 from tests.umbod.core.filesystem.test_authorized_content import metadata, stream
 from tests.umbod.core.filesystem.test_namespaces import shared
 from tests.umbod.core.filesystem.test_verified_identity import snapshot
+from tests.support.filesystem.namespaces import namespace_access
 from umbod.core.callers import CallerSnapshot
 from umbod.core.filesystem import AccessGrant, NodeKind, Permission
 from umbod.core.filesystem.authorization import PermissionDenied, VerifiedIdentityResolver
@@ -25,6 +26,7 @@ from umbod.core.filesystem.stores.namespaces import delete_prepared_namespace_in
 from umbod.core.filesystem.stores.uploads import DatabaseUploadTransactions
 from umbod.core.filesystem.uploads.models import ClaimedTransfer, DelegatedTransfer, ExternalTransfer, UploadedContent, UploadSession
 from umbod.core.filesystem.uploads.service import SystemUploadClock
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.persistence import Database, DatabaseSession, PersistenceOperationError, TransactionMode
 from umbod.infrastructure import (
     InMemoryContentConfig, create_access_control_driver, create_content_driver, create_filesystem_creation,
@@ -48,7 +50,7 @@ type DeletionOutcome = Literal[True] | NamespaceDeletionRejection
 
 async def delete_shared(database: Database, target: PreparedNamespaceDeletion) -> DeletionOutcome:
     async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-        return await delete_prepared_namespace_in_session(session, target, "issuer")
+        return await delete_prepared_namespace_in_session(session, target, "issuer", registry=DEFAULT_TARGET_REGISTRY)
 
 
 async def record_upload(database: Database, upload: UploadSession) -> None:
@@ -113,7 +115,7 @@ async def test_delete_preserves_upload_history_content_wrapper_and_other_namespa
                 await uploads.complete(CALLER, upload_id)
         assert await uploads.get(CALLER, other_upload.id) == other_upload
         assert b"".join([chunk async for chunk in content.get(staged.progress.content.key)]) == b"abc"
-        created = await management.create(CreateSharedNamespace(name="Still assigned", groups=other.groups))
+        created = await management.create(CreateSharedNamespace(name="Still assigned", access_changes=[await namespace_access(database, "team", "read_write")]))
         assert isinstance(created, SharedNamespaceView)
     finally:
         await runtime.shutdown()

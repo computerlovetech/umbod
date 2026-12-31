@@ -7,6 +7,7 @@ import pytest
 import pytest_asyncio
 
 from tests.support.groups import delete_group, delete_group_in_session
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.groups import GroupDeleted, GroupDeletionRejection
 from umbod.core.filesystem import AccessGrant, Permission, RevisionConflict, StorageFailure
 from umbod.core.filesystem.authorization import PermissionDenied, VerifiedIdentityResolver
@@ -39,7 +40,7 @@ async def independent_services() -> AsyncIterator[tuple[SharingContext, Database
 
 
 def sharing_service(database: Database) -> FilesystemSharing:
-    return SharingService(VerifiedIdentityResolver(), DatabaseSharingTransactions(database), "issuer")
+    return SharingService(VerifiedIdentityResolver(), DatabaseSharingTransactions(database, registry=DEFAULT_TARGET_REGISTRY), "issuer")
 
 
 @pytest.mark.asyncio
@@ -51,7 +52,7 @@ async def test_independent_services_serialize_additive_requests_without_lost_upd
     for identifier in ("team", "other"):
         await context.groups.register_group(RegisterGroup(group_id=identifier))
     checked, release, started = asyncio.Event(), asyncio.Event(), asyncio.Event()
-    gated = SharingService(VerifiedIdentityResolver(), GatedTransactions(DatabaseSharingTransactions(context.database), checked, release), "issuer")
+    gated = SharingService(VerifiedIdentityResolver(), GatedTransactions(DatabaseSharingTransactions(context.database, registry=DEFAULT_TARGET_REGISTRY), checked, release), "issuer")
     first_command = command("team", Permission.READ)
     second_command = command("other" if scenario == "different-groups" else "team", Permission.READ if scenario == "identical" else Permission.WRITE)
     first = asyncio.create_task(gated.share(caller(), context.node.id, first_command))
@@ -90,7 +91,7 @@ async def test_additive_share_commits_before_independent_group_deletion(
     context, second = independent_services
     await context.groups.register_group(RegisterGroup(group_id="team"))
     checked, release, started = asyncio.Event(), asyncio.Event(), asyncio.Event()
-    gated = SharingService(VerifiedIdentityResolver(), GatedTransactions(DatabaseSharingTransactions(context.database), checked, release), "issuer")
+    gated = SharingService(VerifiedIdentityResolver(), GatedTransactions(DatabaseSharingTransactions(context.database, registry=DEFAULT_TARGET_REGISTRY), checked, release), "issuer")
     sharing = asyncio.create_task(gated.share(caller(), context.node.id, command("team", Permission.READ)))
     await asyncio.wait_for(checked.wait(), 5)
 
@@ -146,6 +147,7 @@ async def test_independent_revocation_before_additive_share_denies_current_autho
 ) -> None:
     context, second = independent_services
     await context.groups.register_group(RegisterGroup(group_id="recipient"))
+    await context.groups.register_group(RegisterGroup(group_id="delegates"))
     await context.policies.add_grant(AccessGrant(node_id=context.node.id, principal=principal("delegates"), permissions={Permission.DISCOVER, Permission.SHARE}, recursive=False))
     checked, release, started = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
@@ -207,7 +209,7 @@ class WriteThenFailTransactions:
         async with self.transactions.transaction() as session:
             yield DatabaseSharingSession(
                 namespace=session.namespace, access_control=session.access_control, users=session.users,
-                groups=session.groups, grants=WriteThenFailGrants(session, self.failure),
+                managed=session.managed, groups=session.groups, grants=WriteThenFailGrants(session, self.failure),
             )
 
 
@@ -219,7 +221,7 @@ async def test_additive_write_error_or_cancellation_restores_previous_policy(con
     before = await context.service.inspect(caller(), context.node.id, GROUP_SCOPE)
     groups = await context.groups.list_groups()
     failure = asyncio.CancelledError() if cancelled else RuntimeError("private storage failure")
-    service: FilesystemSharing = SharingService(VerifiedIdentityResolver(), WriteThenFailTransactions(DatabaseSharingTransactions(context.database), failure), "issuer")
+    service: FilesystemSharing = SharingService(VerifiedIdentityResolver(), WriteThenFailTransactions(DatabaseSharingTransactions(context.database, registry=DEFAULT_TARGET_REGISTRY), failure), "issuer")
     with pytest.raises(asyncio.CancelledError if cancelled else StorageFailure):
         await service.share(caller(), context.node.id, command("team", Permission.WRITE))
     assert await context.service.inspect(caller(), context.node.id, GROUP_SCOPE) == before

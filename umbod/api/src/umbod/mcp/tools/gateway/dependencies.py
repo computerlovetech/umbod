@@ -3,8 +3,9 @@ from fastmcp.server.dependencies import get_access_token, get_server
 from umbod.core.callers import LegacyGroupClaimPolicy
 from umbod.core.capabilities.tools.refs import ConnectorToolRef
 from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
-from umbod.mcp.auth.membership import McpAccessTokenAvailability, capture_mcp_caller, restricted_mcp_grants
+from umbod.mcp.auth.membership import McpAccessTokenAvailability, capture_mcp_caller, discovery_capabilities, verified_mcp_caller
 from umbod.mcp.tools.gateway.authorization import (
+    ManagedConnectorTools,
     ConnectorToolAuthorizationScope,
     RestrictedConnectorTools,
     UnrestrictedConnectorTools,
@@ -19,10 +20,12 @@ def get_tool_exposure_runtime() -> ToolExposureRuntime:
 def get_allowed_connector_tool_refs() -> ConnectorToolAuthorizationScope:
     server = get_server()
     access_token = get_access_token()
-    agent_grants = restricted_mcp_grants(server, access_token or McpAccessTokenAvailability.UNAVAILABLE)
-    if agent_grants is not None:
-        return RestrictedConnectorTools(frozenset(
-            ConnectorToolRef(ref.connector_id, ref.operation_name) for ref in agent_grants.tools
+    grants = discovery_capabilities(server, access_token or McpAccessTokenAvailability.UNAVAILABLE)
+    if grants is not None:
+        human = access_token is not None and verified_mcp_caller(server, access_token) is not None
+        scope = RestrictedConnectorTools if human else ManagedConnectorTools
+        return scope(frozenset(
+            ConnectorToolRef(ref.connector_id, ref.capability_key) for ref in grants if ref.capability_kind == "tool"
         ))
     permissions: InMemoryGroupConnectorToolPermissions | None = getattr(
         server, "group_connector_tool_permissions", None

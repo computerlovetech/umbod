@@ -5,10 +5,13 @@ from datetime import UTC, datetime
 
 import pytest
 import pytest_asyncio
+from pydantic import ValidationError
 
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.explicit_group_grants import register_group_instance
 from tests.support.groups import delete_group
+from umbod.core.group_grants import AgentGrantTarget
+from umbod.core.group_grants.schema import GRANT_TABLE
 from umbod.core.groups import GroupDeleted
 from umbod.core.callers import (
     AuthenticationProvenance,
@@ -43,6 +46,7 @@ from umbod.core.persistence import (
     Query,
     TransactionMode,
     Unordered,
+    UpsertCommand,
 )
 
 pytestmark = pytest.mark.asyncio
@@ -167,6 +171,31 @@ async def test_group_access_tracks_only_the_current_snapshot(
     assert await service.can_subscribe(_snapshot("viewer", "team"), _FEED)
     assert not await service.can_subscribe(_snapshot("viewer", "team"), _OTHER)
     assert await delete_group(database, "team") == GroupInUse()
+
+
+async def test_agent_subscription_cannot_be_requested_or_used_as_a_group_grant(
+    database: Database, service: SubscriptionGrantService
+) -> None:
+    group = await register_group_instance(database, "team")
+    agent = AgentGrantTarget(kind="agent", agent_id=group.instance_id)
+    with pytest.raises(ValidationError):
+        SubscriptionGrant.model_validate(
+            {"feed": _FEED, "recipient": agent.model_dump()}
+        )
+
+    assignment = SubscriptionGrant(feed=_FEED, recipient=group)
+    viewer = _snapshot("viewer", group.group_id)
+    assert await service.grant(_OWNER, assignment) is SubscriptionGrantResult.APPLIED
+    assert await service.can_subscribe(viewer, _FEED)
+    async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        (row,) = await session.find_many(
+            GRANT_TABLE, Query(NoFilter(), AllFields(), Unordered())
+        )
+        seeded = row.model_copy(update={"target_kind": agent.kind})
+        await session.upsert(GRANT_TABLE, UpsertCommand(key=seeded, row=seeded))
+    assert await service.revoke(_OWNER, assignment) is SubscriptionGrantResult.APPLIED
+    assert not await service.can_subscribe(viewer, _FEED)
+    assert not await service.can_subscribe(_snapshot(agent.target_id), _FEED)
 
 
 async def test_repeated_revoke_preserves_other_feeds_and_recipients(

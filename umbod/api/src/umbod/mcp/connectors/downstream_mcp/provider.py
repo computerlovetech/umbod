@@ -2,6 +2,7 @@ from umbod.mcp.agent_behaviour.reservations import connector_tool_name_available
 from umbod.mcp.connectors.downstream_mcp.personal_discovery import PersonalDiscoveryOperation, PersonalDiscoveryOperations
 from umbod.mcp.connectors.downstream_mcp.ports import DownstreamClientFactory
 from umbod.mcp.connectors.downstream_mcp.namespaces import PersonalToolNamespaceSnapshot
+from umbod.mcp.connectors.downstream_mcp.permissions import ManagedDownstreamToolPermissionPolicy
 from umbod.mcp.connectors.downstream_mcp.resource_access import AccessCheckedTemplate, SharedDownstreamPrompt, SharedDownstreamResource
 
 from collections.abc import Mapping, Sequence
@@ -22,6 +23,7 @@ from umbod.infrastructure import (
 )
 from fastmcp.prompts import Prompt
 from fastmcp.resources import Resource, ResourceTemplate
+from fastmcp.resources.template import match_uri_template
 from fastmcp.exceptions import ToolError
 from fastmcp.server.providers.base import Provider
 from fastmcp.tools import ToolResult
@@ -40,7 +42,7 @@ from umbod.core.capabilities.tools.names import PublicToolIdentity, PublicToolNa
 from umbod.core.activation import ActivationStore
 from umbod.core.connectors.downstream_mcp.catalog import DownstreamCapabilityRecord, StoreBackedDownstreamCapabilityCatalog
 from umbod.core.connectors.downstream_mcp.models import DiscoveredPrompt, DiscoveredResource, DiscoveredResourceTemplate, DiscoveredTool
-from umbod.core.connectors.downstream_mcp.stores import ConnectorDefinitionStore, EncryptedCredentialStore, ToolCatalogFound, ToolCatalogStore
+from umbod.core.connectors.downstream_mcp.stores import ConnectorDefinitionStore, ConnectorIdQuery, EncryptedCredentialStore, ToolCatalogFound, ToolCatalogStore
 from umbod.core.connectors.downstream_mcp.runtime import DownstreamRuntimeUnavailable, SharedDownstreamRuntimeResolver
 from umbod.mcp.tools.gateway.search import ConnectorToolSearchCandidate
 from umbod.mcp.connectors.downstream_mcp.tool_invocation import AuthorizedDownstreamProxyTool, AuthorizedPersonalTool
@@ -68,6 +70,7 @@ class DownstreamMcpToolRuntimeProvider(Provider):
             execution_permissions,
         )
         self._runtime = SharedDownstreamRuntimeResolver(availability, definitions, credentials)
+        self._catalogs = catalogs
         self._downstream_client_factory = client_factory
         self._connector_scope = connector_scope
         self._signals = signals
@@ -270,7 +273,25 @@ class ConnectorAwareDownstreamMcpToolProvider(DownstreamMcpToolRuntimeProvider):
         raw_resource = McpResource(name=resource.name, title=resource.title, uri=resource.uri, description=resource.description, mimeType=resource.mime_type or None, size=resource.size or None, icons=list(resource.icons), annotations=resource.annotations or None, _meta=meta)
         return create_proxy_resource(partial(self._create_capability_client, CapabilityIdentity(connector_kind="downstream_mcp", connector_id=connector_id, capability_kind="resource", capability_key=resource.uri)), raw_resource, SharedDownstreamResource)
 
-    def _materialize_template(self, connector_id: str, template: DiscoveredResourceTemplate) -> ResourceTemplate:
+    async def _ensure_template_access(self, identity: CapabilityIdentity, agent: bool, uri: str) -> None:
+        await self._ensure_capability_access(identity)
+        if not agent:
+            return
+        catalog = await self._catalogs.get(ConnectorIdQuery(connector_id=identity.connector_id))
+        if not isinstance(catalog, ToolCatalogFound) or any(
+            resource.uri == uri for resource in catalog.snapshot.resources
+        ):
+            raise ToolError("Downstream capability is not available")
+        matches = [
+            entry.uri_template for entry in catalog.snapshot.resource_templates
+            if match_uri_template(uri, entry.uri_template) is not None
+        ]
+        if matches != [identity.capability_key]:
+            raise ToolError("Downstream capability is not available")
+
+    def _materialize_template(
+        self, connector_id: str, template: DiscoveredResourceTemplate, *, agent: bool,
+    ) -> ResourceTemplate:
         template = template.model_copy(deep=True)
         meta = {
             **(template.meta or {}),
@@ -282,7 +303,7 @@ class ConnectorAwareDownstreamMcpToolProvider(DownstreamMcpToolRuntimeProvider):
         raw_template = McpResourceTemplate(name=template.name, title=template.title, uriTemplate=template.uri_template, description=template.description, mimeType=template.mime_type or None, icons=list(template.icons), annotations=template.annotations or None, _meta=meta)
         identity = CapabilityIdentity(connector_kind="downstream_mcp", connector_id=connector_id, capability_kind="resource_template", capability_key=template.uri_template)
         backend = create_proxy_template(partial(self._create_capability_client, identity), raw_template)
-        return AccessCheckedTemplate(backend, partial(self._ensure_capability_access, identity))
+        return AccessCheckedTemplate(backend, partial(self._ensure_template_access, identity, agent))
 
     async def _list_resources(self) -> Sequence[Resource]:
         async with self.discovery_operation() as operation:
@@ -317,7 +338,9 @@ class ConnectorAwareDownstreamMcpToolProvider(DownstreamMcpToolRuntimeProvider):
                     capability_key=entry.capability.uri_template,
                 )
                 if identity in available and policy.allows_capability(identity.connector_id, identity.capability_kind, identity.capability_key):
-                    templates.append(self._materialize_template(entry.connector_id, entry.capability))
+                    templates.append(self._materialize_template(
+                        entry.connector_id, entry.capability, agent=isinstance(policy, ManagedDownstreamToolPermissionPolicy),
+                    ))
             return templates
 
     async def _list_prompts(self) -> Sequence[Prompt]:

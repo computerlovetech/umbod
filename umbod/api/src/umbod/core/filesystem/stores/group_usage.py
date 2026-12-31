@@ -20,8 +20,10 @@ class FilesystemGroupUsage:
             if next(assignments, None) is not None:
                 return True
         else:
-            instance_id, namespaces, nodes = readers
-            if await namespaces.list_for_group(instance_id) or await nodes.list_for_group(instance_id):
+            target, namespaces, nodes = readers
+            if await namespaces.list_for_target(target) or await nodes.list_for_target(
+                target
+            ):
                 return True
         if await has_node_acl(self._session, group_id):
             return True

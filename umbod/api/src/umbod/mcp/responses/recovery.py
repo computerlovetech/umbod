@@ -10,7 +10,7 @@ _CREATE_INSPECTION = (
     "A truncated listing cannot establish absence. Do not choose a new name merely to bypass an uncertain result.",
 )
 _UPLOAD_INSPECTION = (
-    "If authenticated HTTP inspection is available, inspect GET /api/filesystem/uploads/{upload_id} with the known upload ID and normal authentication, not the transfer capability. There is no MCP upload-status tool.",
+    "Only with a separate authorized user session for this upload, inspect GET /api/filesystem/uploads/{upload_id} with the known upload ID and normal authentication, not the transfer capability. Never send an MCP token. There is no MCP upload-status tool.",
     "If the session is uploaded or completed, use filesystem_complete_upload with that same upload_id where authorized; do not begin a replacement or retransfer staged bytes. Deleted files are not restored.",
     "Pending status does not prove that the transfer capability is available. Stop unresolved conflicts or unavailable inspection and contact an administrator with the request reference.",
 )

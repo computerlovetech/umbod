@@ -1,5 +1,5 @@
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 
 from umbod.core.persistence import Database, DatabaseSession, TransactionMode
 from ..authorization.errors import PermissionDenied
@@ -24,9 +24,15 @@ from ..errors import (
 async def storage_session(
     database: Database, mode: TransactionMode
 ) -> AsyncIterator[DatabaseSession]:
-    try:
+    with storage_errors("Filesystem persistence failed"):
         async with database.session(mode=mode) as session:
             yield session
+
+
+@contextmanager
+def storage_errors(message: str) -> Iterator[None]:
+    try:
+        yield
     except (
         PermissionDenied,
         InvalidSharingPolicy,
@@ -48,4 +54,4 @@ async def storage_session(
     ):
         raise
     except Exception as error:
-        raise StorageFailure("Filesystem persistence failed") from error
+        raise StorageFailure(message) from error

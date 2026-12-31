@@ -3,6 +3,7 @@ from uuid import uuid4
 
 from pydantic import PositiveInt
 
+from umbod.core.group_grants.registry import GrantTargetRegistry
 from umbod.core.persistence import (
     AllFields,
     AllOf,
@@ -176,8 +177,9 @@ async def _read_current_pending(
 
 
 class DatabaseSkillSnapshotStore:
-    def __init__(self, database: Database) -> None:
+    def __init__(self, database: Database, *, registry: GrantTargetRegistry) -> None:
         self._database = database
+        self._registry = registry
 
     async def read_source_state(
         self, source_id: str
@@ -240,6 +242,7 @@ class DatabaseSkillSnapshotStore:
                     session,
                     source_id,
                     frozenset(skill.name for skill in row.snapshot.skills),
+                    registry=self._registry,
                 )
                 await discard_pending_skill_snapshot(session, source_id)
         except _STORAGE_ERRORS:

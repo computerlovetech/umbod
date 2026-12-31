@@ -1,7 +1,7 @@
 ---
 type: Software Module
 title: Skill Source Administration
-description: REST source configuration, manual sync, and exact group skill assignments.
+description: REST source configuration, manual sync, and skill catalogue composition.
 ---
 
 # Files
@@ -14,6 +14,5 @@ description: REST source configuration, manual sync, and exact group skill assig
 - [Route policy](./route_policy.py) — Require administrator authentication and sanitize validation failures.
 - [Sync routes](./sync_routes.py) — Inspect publication, preview a saved revision, and publish an explicitly selected candidate.
 - [Sync models](./sync_models.py) — Sync command validation and safe error responses.
-- [Grant routes](./grant_routes.py) — Read approved skill assignments and the group instance token.
-- [Group grant PATCH](../mcp_permissions/grant_patch_routes.py) — Grant or revoke skill use through the shared administration endpoint.
+- [Skill permissions](../mcp_permissions/README.md) — Approved catalogues, group grant and revoke operations, and direct replacements.
 - [Dependencies](./dependencies.py) — Compose request-scoped source management from the store and access checker, plus sync and grant services.

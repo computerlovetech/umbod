@@ -15,13 +15,12 @@ from fastmcp import Client, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.auth import AccessToken
 from mcp.shared.exceptions import MCPError
-from tests.support.connector_permissions import permission_grants
+from tests.support.connector_permissions import patch_group_permissions, register_group_with_grants
 from umbod.config.group_membership import ConfiguredGroupMembershipSource
 from umbod.core.capabilities import CapabilityPermissionPolicy
 from umbod.core.permissions.domain import (
-    CapabilityPermissionUpdate, ConnectorCapabilityRef, UpdateGroupPermissionsRequest,
+    CapabilityPermissionUpdate, ConnectorCapabilityRef, ConnectorPermissionPatch,
 )
-from umbod.core.permissions.factories import create_group_permission_store
 from umbod.mcp.auth.capability_permissions import PersistedCapabilityPermissions, PersistedCapabilityAuthority
 from umbod.mcp.settings import MCPAppSettings
 from fastmcp.server.auth.providers.azure import AzureProvider
@@ -462,14 +461,13 @@ async def test_persisted_revocation_denies_downstream_prompts_and_resources_befo
         ConnectorCapabilityRef("weather", "resource", "data://weather/weather"),
         ConnectorCapabilityRef("weather", "resource_template", "data://weather/{city}"),
     )
-    store = await create_group_permission_store(database)
-    await store.update_group_permissions(permission_grants("engineering", ("weather",), refs))
+    group = await register_group_with_grants(database, "engineering", ("weather",), refs)
     provider, factory = await _provider(
         persistence_runtime, {"weather": downstream_server()}, _permissions(),
         personal_discovery_mutation=lambda: None,
         invocation_policy=PermitAllConnectorInvocationPolicy(),
         definition_mutation=lambda: None, discovery_mutation=lambda: None,
-        execution_permissions=PersistedCapabilityPermissions(database, authority),
+        execution_permissions=PersistedCapabilityPermissions(database, authority, default_mode="direct"),
     )
     public.add_provider(provider)
     async with Client(public) as client:
@@ -477,8 +475,8 @@ async def test_persisted_revocation_denies_downstream_prompts_and_resources_befo
         await client.read_resource("data://weather/weather")
         await client.read_resource("data://weather/Oslo")
         factory.created.clear()
-        await store.update_group_permissions(UpdateGroupPermissionsRequest(
-            group_id="engineering", connectors=(),
+        await patch_group_permissions(database, group, ConnectorPermissionPatch(
+            connectors=(),
             capabilities=tuple(CapabilityPermissionUpdate(ref, "disabled") for ref in refs),
         ))
         assert await client.list_prompts()

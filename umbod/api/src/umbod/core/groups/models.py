@@ -5,10 +5,10 @@ from pydantic import (
     ConfigDict,
     Field,
     AfterValidator,
-    StringConstraints,
     field_validator,
 )
 
+from umbod.core.identity import UuidHex
 from umbod.core.tool_exposure import Exposure
 from umbod.proxies import Model
 
@@ -24,12 +24,7 @@ GroupLabel = Annotated[
 ]
 GroupDescription = Annotated[str, Field(max_length=2000)]
 GroupRevision = Annotated[int, Field(strict=True, gt=0)]
-GroupInstanceId = Annotated[
-    str,
-    StringConstraints(
-        strict=True, min_length=32, max_length=32, pattern=r"^[0-9a-f]{32}$"
-    ),
-]
+GroupInstanceId = UuidHex
 
 
 class GroupIdentifier(Model):
@@ -46,6 +41,18 @@ class Group(GroupIdentifier):
     label: str
     description: GroupDescription
     revision: GroupRevision
+
+
+class GroupCatalogueEntry(Group):
+    instance_id: GroupInstanceId
+
+    def to_group(self) -> Group:
+        return Group(
+            group_id=self.group_id,
+            label=self.label,
+            description=self.description,
+            revision=self.revision,
+        )
 
 
 class RegisterGroup(GroupIdentifier):

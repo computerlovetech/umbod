@@ -6,7 +6,7 @@ from fastmcp import FastMCP
 from fastmcp.tools import ToolResult
 from pydantic import Field
 
-from umbod.mcp.authorization import agent_platform_tool_auth
+from umbod.mcp.authorization import bind_platform_tool
 from umbod.mcp.connectors.approval import codemode_invocation_scope
 from umbod.mcp.tools.gateway.sandbox import (
     FastMcpMontyCodeModeAdapter,
@@ -61,12 +61,13 @@ def register_connector_code_mode_tool(
     mcp: FastMCP,
     registrar: McpObservedToolRegistrar,
 ) -> None:
-    registrar.register(
+    tool = registrar.register(
         execute_code,
-        auth=agent_platform_tool_auth(mcp),
+        auth=None,
         result_is_error=code_execution_result_is_error,
         name="execute_code",
         description=CODEMODE_EXECUTE_DESCRIPTION,
         tags={"connectors", "codemode"},
         meta={"version": "2.0.0"},
     )
+    bind_platform_tool(mcp, tool)

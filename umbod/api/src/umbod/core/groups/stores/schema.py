@@ -3,7 +3,7 @@ from typing import cast
 from pydantic import ConfigDict
 
 from umbod.proxies import Model
-from umbod.core.groups.models import Group, GroupInstance, GroupInstanceId
+from umbod.core.groups.models import GroupCatalogueEntry, GroupInstance, GroupInstanceId
 
 from umbod.core.persistence.query import (
     Field,
@@ -17,16 +17,8 @@ from umbod.core.persistence.query import (
 )
 
 
-class PermissionGroupRecord(Group):
-    instance_id: GroupInstanceId
-
-    def to_group(self) -> Group:
-        return Group(
-            group_id=self.group_id,
-            label=self.label,
-            description=self.description,
-            revision=self.revision,
-        )
+class PermissionGroupRecord(GroupCatalogueEntry):
+    pass
 
 
 class PermissionGroupKey(Model):

@@ -1,13 +1,9 @@
-from umbod.core.persistence import Database
-from umbod.core.permissions.factories import create_group_permission_store
 from dataclasses import dataclass
 from typing import Protocol
 
 from umbod.core.permissions import (
     ConnectorCapabilityPermission,
     GroupPermissionReader,
-    GroupPermissionSet,
-    GroupPermissionSummary,
     InMemoryGroupConnectorToolPermissions,
 )
 
@@ -28,23 +24,6 @@ class ToolListChangeNotifier(Protocol):
     def notify_prompt_list_changed(self) -> bool: ...
 
     def notify_resource_list_changed(self) -> bool: ...
-
-
-class DatabaseGroupPermissionReader:
-    def __init__(self, database: Database) -> None:
-        self._database = database
-
-    async def list_group_identifiers(self) -> tuple[GroupPermissionSummary, ...]:
-        store = await create_group_permission_store(self._database)
-        return await store.list_group_identifiers()
-
-    async def list_group_permissions(self, group_id: str) -> GroupPermissionSet:
-        store = await create_group_permission_store(self._database)
-        return await store.list_group_permissions(group_id)
-
-    async def list_all_group_permissions(self) -> tuple[GroupPermissionSet, ...]:
-        store = await create_group_permission_store(self._database)
-        return await store.list_all_group_permissions()
 
 
 class GroupPermissionStateReloader:

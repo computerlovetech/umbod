@@ -2,9 +2,19 @@ from collections.abc import Awaitable, Callable, Iterator
 from functools import partial
 from typing import cast
 
-from umbod.core.group_grants import GrantResource, GroupGrant, GroupGrantReader
+from umbod.core.group_grants import (
+    Grant,
+    GrantReader,
+    GrantResource,
+    GrantTarget,
+    GroupGrantTarget,
+)
+from umbod.core.group_grants.models import validate_grant_target
 from umbod.core.groups.models import GroupInstance, GroupInstanceId
-from umbod.core.groups.stores.reads import RegisteredGroupRead, bind_registered_group_read
+from umbod.core.groups.stores.reads import (
+    RegisteredGroupRead,
+    bind_registered_group_read,
+)
 from umbod.core.persistence import (
     AllFields,
     AllOf,
@@ -70,7 +80,7 @@ def _node_actions(
     )
     for permission in grant.permissions:
         yield FilesystemNodeGroupGrant(
-            group_instance_id=instance_id,
+            target=GroupGrantTarget(kind="group", instance_id=instance_id),
             resource=resource,
             action=cast(FilesystemGrantAction, permission.value),
         )
@@ -88,13 +98,13 @@ def _namespace_actions(
     )
     for permission in grant.permissions:
         yield FilesystemNamespaceGroupGrant(
-            group_instance_id=instance_id,
+            target=GroupGrantTarget(kind="group", instance_id=instance_id),
             resource=resource,
             action=cast(FilesystemGrantAction, permission.value),
         )
 
 
-async def _list_node_grants(
+async def list_group_node_grants(
     session: ReadSession, group: GroupInstance
 ) -> tuple[FilesystemNodeGroupGrant, ...]:
     rows = await session.find_many(
@@ -140,52 +150,61 @@ async def _list_namespace_grants(
 
 
 class _FilesystemGrantReader[ResourceT: GrantResource](
-    GroupGrantReader[ResourceT, FilesystemGrantAction]
+    GrantReader[ResourceT, FilesystemGrantAction]
 ):
     def __init__(
         self,
         read_group: Callable[[GroupInstanceId], Awaitable[GroupInstance | None]],
         list_grants: Callable[
             [GroupInstance],
-            Awaitable[tuple[GroupGrant[ResourceT, FilesystemGrantAction], ...]],
+            Awaitable[tuple[Grant[ResourceT, FilesystemGrantAction], ...]],
         ],
     ) -> None:
         self._read_group = read_group
         self._list_grants = list_grants
 
-    async def list_for_group(
-        self, instance_id: GroupInstanceId
-    ) -> tuple[GroupGrant[ResourceT, FilesystemGrantAction], ...]:
-        group = await self._read_group(instance_id)
+    async def list_for_target(
+        self, target: GrantTarget
+    ) -> tuple[Grant[ResourceT, FilesystemGrantAction], ...]:
+        target = validate_grant_target(target)
+        if target.kind != "group":
+            return ()
+        group = await self._read_group(target.target_id)
         if group is None:
             return ()
         return await self._list_grants(group)
 
 
-type NodeGroupGrantReader = GroupGrantReader[
-    FilesystemNodeResource, FilesystemGrantAction
-]
-type NamespaceGroupGrantReader = GroupGrantReader[
+type NodeGroupGrantReader = GrantReader[FilesystemNodeResource, FilesystemGrantAction]
+type NamespaceGroupGrantReader = GrantReader[
     FilesystemNamespaceResource, FilesystemGrantAction
 ]
 
 
-def bound_filesystem_node_grant_reader(group_read: RegisteredGroupRead) -> NodeGroupGrantReader:
-    return _FilesystemGrantReader(group_read.resolve_instance, partial(_list_node_grants, group_read.session))
+def bound_filesystem_node_grant_reader(
+    group_read: RegisteredGroupRead,
+) -> NodeGroupGrantReader:
+    return _FilesystemGrantReader(
+        group_read.resolve_instance, partial(list_group_node_grants, group_read.session)
+    )
 
 
-def bound_filesystem_namespace_grant_reader(group_read: RegisteredGroupRead) -> NamespaceGroupGrantReader:
-    return _FilesystemGrantReader(group_read.resolve_instance, partial(_list_namespace_grants, group_read.session))
+def bound_filesystem_namespace_grant_reader(
+    group_read: RegisteredGroupRead,
+) -> NamespaceGroupGrantReader:
+    return _FilesystemGrantReader(
+        group_read.resolve_instance, partial(_list_namespace_grants, group_read.session)
+    )
 
 
 async def resolve_filesystem_grant_readers(
     session: ReadSession, group_id: str
-) -> tuple[GroupInstanceId, NamespaceGroupGrantReader, NodeGroupGrantReader] | None:
+) -> tuple[GrantTarget, NamespaceGroupGrantReader, NodeGroupGrantReader] | None:
     group_read = await bind_registered_group_read(session, group_id)
     if group_read is None:
         return None
     return (
-        group_read.group.instance_id,
+        GroupGrantTarget(kind="group", instance_id=group_read.group.instance_id),
         bound_filesystem_namespace_grant_reader(group_read),
         bound_filesystem_node_grant_reader(group_read),
     )

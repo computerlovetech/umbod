@@ -15,8 +15,7 @@ from umbod.core.activation import ActivationStatus, CapabilityRef
 from umbod.core.capabilities import CapabilityIdentity
 from umbod.core.connectors.downstream_mcp.personal.tools import ReplacePersonalToolPolicy
 from umbod.core.permissions.domain import ConnectorCapabilityRef
-from umbod.core.permissions.factories import create_group_permission_store
-from tests.support.connector_permissions import permission_grants
+from tests.support.connector_permissions import register_group_with_grants
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.downstream_mcp.adapters.personal_runtime import InMemoryPersonalMcpTransport
 from umbod.core.connectors.downstream_mcp.models import ConnectorDefinitionModel, NoAuthConnectorDefinition, OAuthConnectorDefinition
@@ -134,10 +133,9 @@ async def _enable_owner(database: Database, query: PersonalRuntimeAuthorizationQ
         tools=(approved_tool("read"),),
     ))
     await stores.activations.set_status(CapabilityRef("downstream_mcp", definition.connector_id, "tool", "read"), ActivationStatus.ENABLED)
-    permissions = await create_group_permission_store(database)
-    await permissions.update_group_permissions(permission_grants(
-        "team", (definition.connector_id,), (ConnectorCapabilityRef(definition.connector_id, "tool", "read"),),
-    ))
+    await register_group_with_grants(
+        database, "team", (definition.connector_id,), (ConnectorCapabilityRef(definition.connector_id, "tool", "read"),),
+    )
     await stores.personal_connections.set_enabled(SetPersonalConnectionEnabled(key=query.key, enabled=True))
     connection = await stores.personal_connections.get(query.key)
     assert connection.enabled and isinstance(connection.authorization, Unauthorized)

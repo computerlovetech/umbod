@@ -18,6 +18,7 @@ from tests.support.identity_directory import InMemoryIdentityDirectory
 from tests.umbod.core.filesystem.test_authorized_content import caller
 from tests.umbod.core.filesystem.test_verified_identity import snapshot
 from .conftest import SharingContext
+from .test_additive_policy import command
 from .test_ports import transactions
 from .test_user_policy import UserContext, observation, user_context
 
@@ -125,7 +126,7 @@ async def test_group_only_search_never_reads_directory() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("types", [USER, BOTH])
+@pytest.mark.parametrize("types", [USER, GROUP, frozenset({"managed"}), BOTH])
 async def test_foreign_issuer_authority_fails_whole_search_without_group_partial(
     types: frozenset[SharingRecipientType],
 ) -> None:
@@ -138,6 +139,26 @@ async def test_foreign_issuer_authority_fails_whole_search_without_group_partial
     service = SharingService(VerifiedIdentityResolver(), ports, "issuer")
     with pytest.raises(PermissionDenied):
         await service.search_recipients(snapshot("delegate", "foreign", ()), sharing_node().id, search("team", types))
+    assert ports.groups.reads == 0
+
+
+@pytest.mark.asyncio
+async def test_foreign_issuer_cannot_delegate_to_a_registered_local_group() -> None:
+    ports = transactions()
+    node = sharing_node().id
+    await ports.policies.add_grant(AccessGrant(
+        node_id=node, principal=Principal(type=PrincipalType.USER, issuer="foreign", id="delegate"),
+        permissions={Permission.DISCOVER, Permission.SHARE}, recursive=False,
+    ))
+    service = SharingService(VerifiedIdentityResolver(), ports, "issuer")
+    actor = snapshot("delegate", "foreign", ())
+    before = await ports.policies.list_grants(node)
+    with pytest.raises(PermissionDenied):
+        await service.share(actor, node, command("team", Permission.SHARE))
+    with pytest.raises(PermissionDenied):
+        await service.summarize_nodes(actor, (node,))
+    assert ports.groups.reads == 0
+    assert await ports.policies.list_grants(node) == before
 
 
 @pytest.mark.asyncio

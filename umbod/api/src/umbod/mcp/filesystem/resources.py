@@ -109,6 +109,7 @@ class FilesystemFileResource(Resource):
     _callers: FilesystemCallerCapture = PrivateAttr()
     _services: FilesystemServiceFactory = PrivateAttr()
     _node_id: UUID = PrivateAttr()
+    _origin: tuple[ResourceTemplate, Resource, UUID] = PrivateAttr()
     _application_failures: SignalPublisher[ApplicationFailure] = PrivateAttr()
 
     def __init__(
@@ -124,12 +125,21 @@ class FilesystemFileResource(Resource):
         self._services = services
         self._application_failures = application_failures
 
+    def issued_by(self, template: ResourceTemplate) -> bool:
+        origin = getattr(self, "_origin", ())
+        return (
+            type(origin) is tuple and len(origin) == 3 and origin[0] is template and origin[1] is self
+            and origin[2] is self._node_id and str(self.uri) == file_resource_uri(self._node_id)
+        )
+
     async def read(self) -> ResourceResult:
         ensure_resource_scope()
         with filesystem_resource_operation():
             caller = self._callers.capture()
-            download = await self._services.content().open_download(caller, self._node_id)
+            content = self._services.content()
+            download = await content.open_download(caller, self._node_id)
             data = await bounded_content(download, self._services.read_max_bytes(), self._application_failures)
+            await content.require_current_read(caller, self._node_id, expected_revision=download.node.revision)
             mime_type = normalized_mime_type(download.node.metadata.content_type)
             return ResourceResult([ResourceContent(
                 data, mime_type=mime_type,
@@ -168,7 +178,9 @@ class FilesystemFileResourceTemplate(ResourceTemplate):
                 raise ValueError()
         except (KeyError, TypeError, ValueError, AttributeError):
             raise ResourceError("filesystem_invalid_read: Invalid file resource URI") from None
-        return FilesystemFileResource(node_id, self._callers, self._services, self._application_failures)
+        resource = FilesystemFileResource(node_id, self._callers, self._services, self._application_failures)
+        resource._origin = (self, resource, node_id)
+        return resource
 
 
 class ResourceTemplateRegistry(Protocol):
@@ -178,5 +190,7 @@ class ResourceTemplateRegistry(Protocol):
 def register_filesystem_resources(
     registry: ResourceTemplateRegistry, callers: FilesystemCallerCapture, services: FilesystemServiceFactory,
     application_failures: SignalPublisher[ApplicationFailure],
-) -> None:
-    registry.add_template(FilesystemFileResourceTemplate(callers, services, application_failures))
+) -> FilesystemFileResourceTemplate:
+    template = FilesystemFileResourceTemplate(callers, services, application_failures)
+    registry.add_template(template)
+    return template

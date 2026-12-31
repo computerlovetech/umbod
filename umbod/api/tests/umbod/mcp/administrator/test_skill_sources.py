@@ -7,6 +7,7 @@ import pytest
 from fastmcp import Client
 
 from tests.support.skill_snapshot_persistence import skill_source_definition
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.persistence import Database
 from umbod.core.skills.configuration import ConfiguredSkillSource, SkillSourceConfigurationFailure
 from umbod.core.skills.github_app_connections import GitHubAppConnection, GitHubAppConnectionFailure
@@ -48,7 +49,7 @@ async def test_discovery_pages_stored_source_summaries_without_configuration(
     expected: dict[str, dict[str, object]] = {}
 
     async def provision(database: Database) -> None:
-        store = DatabaseSkillSourceConfigurationStore(database)
+        store = DatabaseSkillSourceConfigurationStore(database, registry=DEFAULT_TARGET_REGISTRY)
         for index in range(21):
             name = f"Source {index}"
             source = await store.create(skill_source_definition("main").model_copy(update={"name": name}))

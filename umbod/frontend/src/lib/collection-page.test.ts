@@ -9,7 +9,7 @@ import { filesystemFixture, rootId } from './files/fixtures.test-support';
 import { FilesApi } from './files/infrastructure/files-api';
 import { InMemoryFilesApi } from './files/infrastructure/in-memory-api.test-support';
 
-const group = { group_id: 'team', label: 'Team', description: '', revision: 1 };
+const group = { instance_id: 'a'.repeat(32), group_id: 'team', label: 'Team', description: '', revision: 1 };
 const source = storedSkillSource();
 const more = { next_cursor: 'Next_1-A', has_more: true };
 const last = { next_cursor: null, has_more: false };
@@ -62,7 +62,9 @@ function client(fetch: typeof globalThis.fetch): Transport {
 
 describe.each(routes)('$path', ({ path, key, item, open }): void => {
   it('keeps complete lists unbounded and requests one page at a time', async (): Promise<void> => {
-    const complete = Array.from({ length: 201 }, () => item);
+    const complete = Array.from({ length: 201 }, (_, index): unknown => item === group
+      ? { ...group, group_id: String(index), instance_id: index.toString(16).padStart(32, '0') }
+      : item);
     const fetch = vi.fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(Response.json({ [key]: complete }))
       .mockResolvedValueOnce(Response.json({ items: [item], page: { ...more, future: true }, extra: true }))
@@ -139,7 +141,7 @@ it('keeps unsupported providers visible without exposing configuration', async (
 
 it('continues in-memory reads and invalidates cursors on visible changes', async (): Promise<void> => {
   const api = new InMemoryGroupCatalogue([group]);
-  await api.register('other');
+  await api.create({ group_id: 'other', label: 'Other', description: '' });
   const first = await api.listPage({ page_size: 1 });
   const cursor = first.page.next_cursor;
   expect.assert(cursor);

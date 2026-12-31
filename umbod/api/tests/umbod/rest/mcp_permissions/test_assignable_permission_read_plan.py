@@ -37,6 +37,7 @@ from umbod.core.connectors.sdk.managed.schema import MANAGED_ACTIVE_REVISION_TAB
 from umbod.core.connectors.sdk.source import make_source
 from umbod.core.identity.sdk import sdk_permission_id
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
+from umbod.core.system_settings.schema import SYSTEM_SETTINGS_TABLE
 from umbod.rest.factories import ConnectorApiDependencyFactories
 
 
@@ -62,7 +63,7 @@ async def seed_shared_capabilities(
             title=f"Tool {key}", description=key, input_schema={"type": "object"},
         ) for key in keys),
         prompts=tuple(DiscoveredPrompt(
-            name=key, title=f"Prompt {key}", description=key,
+            name=key, title=f"Prompt {key}", description="",
         ) for key in keys) if include_prompts else (),
         server_icons=(DiscoveredServerIcon(src=f"https://example.invalid/{connector_id}.png"),),
     )))
@@ -130,11 +131,15 @@ def test_personal_targets_without_capabilities_reuse_icon_and_skip_activation_re
 
     targets = read_assignable_targets(client, counts)
 
+    personal = [
+        {
+            "connector_id": connector_id, "display_name": connector_id.title(), "icon_url": icon,
+            "direct_only": False, "exposure": {"revision": 0, "default_mode": "direct"},
+        }
+        for connector_id, icon in zip(connector_ids, (icon_url, ""), strict=True)
+    ]
     assert targets.model_dump() == {
-        "connectors": [
-            {"connector_id": connector_ids[0], "display_name": connector_ids[0].title(), "icon_url": icon_url},
-            {"connector_id": connector_ids[1], "display_name": connector_ids[1].title(), "icon_url": ""},
-        ],
+        "connectors": personal,
         "capabilities": [],
     }
     assert counts.reads == Counter({
@@ -142,6 +147,7 @@ def test_personal_targets_without_capabilities_reuse_icon_and_skip_activation_re
         TOOL_CATALOG_TABLE.name: 2,
         PUBLICATION_STATE_TABLE.name: 1,
         MANAGED_CONNECTOR_TABLE.name: 1,
+        SYSTEM_SETTINGS_TABLE.name: 1,
     })
     assert counts.sessions == 5
 
@@ -150,9 +156,7 @@ def test_personal_targets_without_capabilities_reuse_icon_and_skip_activation_re
     withdrawn_targets = read_assignable_targets(client, counts)
 
     assert withdrawn_targets.model_dump() == {
-        "connectors": [
-            {"connector_id": connector_ids[1], "display_name": connector_ids[1].title(), "icon_url": ""},
-        ],
+        "connectors": personal[1:],
         "capabilities": [],
     }
     assert counts.reads[PUBLICATION_STATE_TABLE.name] == 1
@@ -177,16 +181,17 @@ def test_activation_snapshot_distinguishes_capability_kinds_with_the_same_key(
         "connectors": [{
             "connector_id": "shared", "display_name": "Shared",
             "icon_url": "https://example.invalid/shared.png",
+            "direct_only": False, "exposure": {"revision": 0, "default_mode": "direct"},
         }],
         "capabilities": [
             {
                 "connector_id": "shared", "capability_kind": kind,
-                "capability_key": key, "display_name": title,
+                "capability_key": key, "display_name": title, "description": description,
             }
-            for kind, key, title in (
-                ("prompt", "b", "Prompt b"),
-                ("prompt", "c", "Prompt c"),
-                ("tool", "a", "Tool a"),
+            for kind, key, title, description in (
+                ("prompt", "b", "Prompt b", ""),
+                ("prompt", "c", "Prompt c", ""),
+                ("tool", "a", "Tool a", "a"),
             )
         ],
     }
@@ -212,13 +217,16 @@ def test_shared_connectors_combine_state_reads_and_preserve_sorted_targets(
 
     assert targets.model_dump() == {
         "connectors": [
-            {"connector_id": "alpha", "display_name": "Alpha", "icon_url": "https://example.invalid/alpha.png"},
-            {"connector_id": "zulu", "display_name": "Zulu", "icon_url": "https://example.invalid/zulu.png"},
+            {
+                "connector_id": name, "display_name": name.title(), "icon_url": f"https://example.invalid/{name}.png",
+                "direct_only": False, "exposure": {"revision": 0, "default_mode": "direct"},
+            }
+            for name in ("alpha", "zulu")
         ],
         "capabilities": [
             {
                 "connector_id": connector_id, "capability_kind": "tool",
-                "capability_key": key, "display_name": f"Tool {key}",
+                "capability_key": key, "display_name": f"Tool {key}", "description": key,
             }
             for connector_id, key in (("alpha", "read"), ("zulu", "write"))
         ],
@@ -229,6 +237,7 @@ def test_shared_connectors_combine_state_reads_and_preserve_sorted_targets(
         PUBLICATION_STATE_TABLE.name: 1,
         CAPABILITY_ACTIVATION_STATE_TABLE.name: 1,
         MANAGED_CONNECTOR_TABLE.name: 1,
+        SYSTEM_SETTINGS_TABLE.name: 1,
     })
     assert counts.sessions == 5
 
@@ -267,10 +276,14 @@ def test_sdk_tools_are_assignable_without_reading_publication_or_activation(
     assert targets.model_dump() == {
         "connectors": [{
             "connector_id": permission_id, "display_name": "Greeting",
+            "direct_only": False, "exposure": {"revision": 0, "default_mode": "direct"},
             "icon_url": "data:image/svg+xml;base64," + b64encode(icon.encode()).decode() if icon else "",
         }],
         "capabilities": [
-            {"connector_id": permission_id, "capability_kind": "tool", "capability_key": key, "display_name": label}
+            {
+                "connector_id": permission_id, "capability_kind": "tool",
+                "capability_key": key, "display_name": label, "description": key,
+            }
             for key, label in (("hallo_world", "Hallo world"), ("hello_world", "Hello world"))
         ],
     }
@@ -279,4 +292,5 @@ def test_sdk_tools_are_assignable_without_reading_publication_or_activation(
         MANAGED_CONNECTOR_TABLE.name: 1, MANAGED_INVENTORY_TABLE.name: 1,
         DRAFT_TABLE.name: 1, SHARED_DRAFT_TABLE.name: 1, INSTALLATIONS.name: 1,
         MANAGED_ACTIVE_REVISION_TABLE.name: 1, REVISION_TABLE.name: 1,
+        SYSTEM_SETTINGS_TABLE.name: 1,
     })

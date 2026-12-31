@@ -163,6 +163,11 @@ def test_access_denials_precede_validation_and_availability(
     runtime = AppPersistenceRuntime(create_inmemory_runtime().database, UnexpectedReadiness())
     factories = ConnectorApiDependencyFactories.from_settings(jwt_settings, runtime)
     with closing(TestClient(create_app_with_dependency_factories(factories))) as client:
+        exposure = f"/api/admin/permissions/targets/group/{'0' * 32}/tool-exposure"
+        change = {"provider_key": "internal:filesystem", "expected_revision": 0, "mode": "deferred"}
+        for response in (client.get(exposure, headers=headers), client.patch(exposure, headers=headers, json=change)):
+            assert response.status_code == status
+            assert response.headers["Cache-Control"] == "no-store"
         for path in ("", "/filesystem", "/filesystem-mcp", "/sdk-connectors", "/unknown"):
             url = "/api/admin/system-settings" + path
             responses = [client.get(url, headers=headers)]

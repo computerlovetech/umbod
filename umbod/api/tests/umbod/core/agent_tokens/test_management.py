@@ -28,7 +28,6 @@ from umbod.core.agent_tokens import (
 )
 from umbod.core.agent_tokens.schema import AGENT_METADATA
 from umbod.core.agent_tokens.store import DatabaseAgentCredentialStore
-from umbod.core.groups import GroupManagementService, RegisterGroup
 
 from .conftest import MutableClock, MutableGroups
 
@@ -50,7 +49,7 @@ async def test_creation_issues_unique_agent_and_credential_ids(
     assert len(ids) == 4
     assert all(UUID(hex=entry).hex == entry for entry in ids)
     assert issued.metadata.display_name == create_request.display_name
-    assert issued.metadata.group_id == create_request.group_id
+    assert issued.metadata.memberships == create_request.memberships
     assert issued.metadata.expires_at == create_request.expires_at
     assert issued.metadata.status is AgentCredentialStatus.ACTIVE
 
@@ -64,7 +63,7 @@ async def test_only_issuance_result_carries_the_bearer_and_only_storage_carries_
     bearer = issued.token.get_secret_value()
     stored = await store.find(issued.metadata.agent_id)
     assert stored is not None
-    assert set(type(stored).model_fields) == {"metadata", "group_instance_id", "digest", "removed"}
+    assert set(type(stored).model_fields) == {"metadata", "digest", "removed"}
     assert stored.digest == sha256(bearer.encode("ascii")).hexdigest()
     listed = await service.list_agents(administrator)
     assert listed == (issued.metadata,)
@@ -123,7 +122,7 @@ async def test_all_management_operations_deny_callers_without_exact_admin_member
     issued: IssuedAgentCredential,
 ) -> None:
     caller = AdministratorPrincipal(
-        memberships=("Administrators", create_request.group_id)
+        memberships=("Administrators", create_request.memberships[0].group_id)
     )
     agent_id = issued.metadata.agent_id
     with pytest.raises(AdministratorAccessDenied):
@@ -154,7 +153,7 @@ async def test_creation_rejects_invalid_requests(
         case "blank_name":
             values["display_name"] = " \t"
         case "missing_group":
-            del values["group_id"]
+            del values["memberships"]
         case "naive_expiry":
             expiry = create_request.expires_at
             assert isinstance(expiry, datetime)
@@ -172,7 +171,9 @@ async def test_creation_rejects_nonexistent_exact_group_id(
     with pytest.raises(AgentGroupNotFound):
         await service.create(
             administrator,
-            create_request.model_copy(update={"group_id": "agent-group "}),
+            create_request.model_copy(update={
+                "memberships": (create_request.memberships[0].model_copy(update={"group_id": "agent-group "}),)
+            }),
         )
     assert await service.list_agents(administrator) == ()
 
@@ -202,7 +203,7 @@ async def test_revocation_is_idempotent_and_retains_metadata(
     assert await service.revoke(administrator, agent_id)
     assert not await service.revoke(administrator, agent_id)
     assert await service.list_agents(administrator) == (
-        issued.metadata.model_copy(update={"status": AgentCredentialStatus.REVOKED}),
+        issued.metadata.model_copy(update={"status": AgentCredentialStatus.REVOKED, "revision": 2}),
     )
     with pytest.raises(InvalidAgentCredential):
         await service.verify_for_public_mcp(issued.token)
@@ -225,7 +226,7 @@ async def test_delete_rejects_a_stale_credential_even_when_its_replacement_is_re
         await service.delete_revoked(administrator, _delete_request(issued))
 
     assert await service.list_agents(administrator) == (
-        replacement.metadata.model_copy(update={"status": AgentCredentialStatus.REVOKED}),
+        replacement.metadata.model_copy(update={"status": AgentCredentialStatus.REVOKED, "revision": 3}),
     )
 
 
@@ -239,6 +240,8 @@ async def test_delete_removes_only_the_current_revoked_credential(
     await service.delete_revoked(administrator, _delete_request(issued))
 
     assert not await service.revoke(administrator, issued.metadata.agent_id)
+    with pytest.raises(AgentNotFound):
+        await service.rotate(administrator, RotateAgentCredential(agent_id=issued.metadata.agent_id, expires_at=None))
     assert await service.list_agents(administrator) == (other.metadata,)
 
 
@@ -276,7 +279,10 @@ async def test_rotation_replaces_the_bearer_without_changing_the_agent(
 
     current = replacement.metadata
     assert current == previous.model_copy(
-        update={"credential_id": current.credential_id, "expires_at": expires_at}
+        update={
+            "credential_id": current.credential_id, "expires_at": expires_at,
+            "revision": 3 if previous_state == "revoked" else 2,
+        }
     )
     assert current.credential_id != previous.credential_id
     assert replacement.token != issued.token
@@ -313,7 +319,7 @@ async def test_rotation_rejects_a_deleted_group_but_metadata_remains_manageable(
     issued: IssuedAgentCredential,
 ) -> None:
     metadata = issued.metadata
-    await delete_group(database, metadata.group_id)
+    await delete_group(database, metadata.memberships[0].group_id)
     with pytest.raises(AgentGroupNotFound):
         await service.rotate(
             administrator,
@@ -323,28 +329,6 @@ async def test_rotation_rejects_a_deleted_group_but_metadata_remains_manageable(
         )
     assert await service.list_agents(administrator) == (metadata,)
     assert await service.revoke(administrator, metadata.agent_id)
-
-
-async def test_rotation_cannot_rebind_an_agent_to_a_recreated_group(
-    service: AgentCredentialService,
-    administrator: AdministratorPrincipal,
-    database: Database,
-    group_management: GroupManagementService,
-    issued: IssuedAgentCredential,
-) -> None:
-    metadata = issued.metadata
-    await delete_group(database, metadata.group_id)
-    await group_management.register_group(RegisterGroup(group_id=metadata.group_id))
-
-    with pytest.raises(AgentGroupNotFound):
-        await service.rotate(
-            administrator,
-            RotateAgentCredential(
-                agent_id=metadata.agent_id, expires_at=metadata.expires_at
-            ),
-        )
-
-    assert await service.list_agents(administrator) == (metadata,)
 
 
 @pytest.mark.parametrize("offset", [timedelta(0), timedelta(seconds=-1)], ids=["now", "past"])

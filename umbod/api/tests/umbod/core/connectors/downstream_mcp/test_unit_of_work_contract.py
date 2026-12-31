@@ -6,6 +6,7 @@ from umbod.core.capabilities.descriptions.stores.schema import (
     CapabilityDescriptionOverrideRecord,
 )
 from umbod.core.capabilities.domain import CapabilityKind
+from umbod.core.connectors.downstream_mcp.management.delete import DownstreamConnectorDeleteBlocked, DownstreamConnectorDeleter
 from umbod.core.connectors.downstream_mcp.management.unit_of_work import DiscoveryActivationConflict
 from umbod.core.connectors.downstream_mcp.management.unit_of_work import ApplyDiscoveredCatalog, DeleteCatalog, InvalidateDownstreamConnectorAggregate
 from umbod.core.connectors.downstream_mcp.errors import DownstreamConnectorConflictError, DownstreamPublicPathConflictError
@@ -25,11 +26,11 @@ from umbod.core.invocation import (
     ConnectorInvocationPolicyUpdate,
     DatabaseConnectorInvocationPolicyStore,
 )
-from umbod.core.permissions.stores.connector_grants import connector_grant_groups
+from umbod.core.permissions.stores.connector_grants import ConnectorGrantUsage, connector_grant_usage
 from umbod.core.permissions.stores.schema import (
     CAPABILITY_PERMISSION_TABLE,
     CONNECTOR_PERMISSION_TABLE,
-    GroupCapabilityPermissionRecord,
+    CapabilityPermissionRecord,
     GroupConnectorPermissionRecord,
 )
 from umbod.core.persistence import Database, InsertCommand, TransactionMode
@@ -93,8 +94,8 @@ async def test_orphan_grants_prevent_identity_claim_without_mutation(shared_data
                 connector_id="alpha", group_id="old",
             )))
         else:
-            await session.insert(CAPABILITY_PERMISSION_TABLE, InsertCommand(row=GroupCapabilityPermissionRecord(
-                connector_id="alpha", group_id="old", capability_kind=kind, capability_key="search", grant_id="a" * 32,
+            await session.insert(CAPABILITY_PERMISSION_TABLE, InsertCommand(row=CapabilityPermissionRecord(
+                connector_id="alpha", target_kind="group", target_id="old", capability_kind=kind, capability_key="search", grant_id="a" * 32,
             )))
     before = await harness.events.list_after(0, 100)
     with pytest.raises(DownstreamConnectorConflictError):
@@ -105,8 +106,24 @@ async def test_orphan_grants_prevent_identity_claim_without_mutation(shared_data
     assert not (await harness.catalogs.get(query)).found
     assert await harness.events.list_after(0, 100) == before
     async with shared_database.read_session() as session:
-        assert await connector_grant_groups(session, "alpha", capabilities="all") == ("old",)
+        assert await connector_grant_usage(session, "alpha", group_capabilities="all") == ConnectorGrantUsage(("old",))
     await harness.unit_of_work.create(published_prefix_command("other", "Fresh"))
+
+
+@pytest.mark.asyncio
+async def test_agent_grant_blocks_deletion_without_claiming_an_affected_group(shared_database: Database) -> None:
+    harness = await database_harness(shared_database, lambda phase: None)
+    command = aggregate_command()
+    await harness.unit_of_work.create(command)
+    async with shared_database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await session.insert(CAPABILITY_PERMISSION_TABLE, InsertCommand(row=CapabilityPermissionRecord(
+            target_kind="agent", target_id="a" * 32, connector_id="alpha",
+            capability_kind="prompt", capability_key="search", grant_id="b" * 32,
+        )))
+        blocked = await DownstreamConnectorDeleter.delete_in_session(session, "alpha")
+    assert blocked == DownstreamConnectorDeleteBlocked("alpha", ())
+    assert await DownstreamConnectorDeleter(shared_database).compensate_creation(command.definition) == blocked
+    assert (await harness.definitions.get(ConnectorIdQuery(connector_id="alpha"))).found
 
 
 @pytest.mark.asyncio

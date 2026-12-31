@@ -21,7 +21,6 @@ from umbod.rest.authentication.membership import RequestCallerSnapshot
 from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_stores
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
-from umbod.rest.mcp_permissions.dependencies import get_group_permission_store
 
 
 Factories = Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)]
@@ -44,6 +43,11 @@ async def get_personal_caller(
             claims.claims, (factories.settings.mcp.permission_group_claim,), LegacyGroupClaimPolicy.PERSONAL,
         ),
     )
+
+
+async def get_group_permission_store(factories: Factories) -> GroupPermissionStore:
+    await factories.persistence_runtime.readiness.ensure_ready()
+    return await factories.group_permission_store.create()
 
 
 async def get_personal_connector_inventory(

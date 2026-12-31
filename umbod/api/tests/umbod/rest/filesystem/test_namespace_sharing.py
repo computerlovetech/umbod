@@ -13,7 +13,7 @@ from .test_sharing_routes import observed_user as observed_user, sharing_http as
 def test_namespace_discovery_and_root_browsing_share_canonical_description(sharing_http: FilesystemHttp) -> None:
     namespace = create_shared_namespace(sharing_http, "read_write")
     management = create_filesystem_namespace_management(database=sharing_http.runtime.persistence_runtime.database, issuer="issuer")
-    saved = sharing_http.client.portal.call(management.save, namespace.id, SaveSharedNamespaceDescription(name=namespace.name, groups=namespace.groups, description='Équipe "reference"', expected_revision=namespace.revision, expected_root_revision=namespace.root_revision))
+    saved = sharing_http.client.portal.call(management.save, namespace.id, SaveSharedNamespaceDescription(name=namespace.name, description='Équipe "reference"', expected_revision=namespace.revision, expected_root_revision=namespace.root_revision))
     listing = sharing_http.client.get(BASE + "/namespaces")
     assert listing.status_code == 200
     summary = next(entry for entry in listing.json()["namespaces"] if entry["id"] == str(saved.id))

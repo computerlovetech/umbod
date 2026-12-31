@@ -30,7 +30,7 @@ from umbod.core.connectors.sdk.managed.schema import (
 )
 from umbod.core.identity.sdk import managed_id_from_permission_id
 from umbod.core.invocation.policy_store import connector_policy_revisions
-from umbod.core.permissions.stores.connector_grants import connector_grant_groups
+from umbod.core.permissions.stores.connector_grants import has_connector_grants
 from umbod.core.persistence import AllFields, AllOf, Database, DatabaseSession, Equals, Query, TransactionMode, Unordered
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_CONNECTOR_ID, PUBLICATION_STATE_TABLE
 
@@ -141,7 +141,7 @@ class ConnectorDeletion:
         session: DatabaseSession, kind: DeletableKind, connector_id: str,
     ) -> PreparedConnectorDeletion | DeletionRejected:
         target = await _prepare(session, kind, connector_id)
-        if isinstance(target, PreparedConnectorDeletion) and await connector_grant_groups(session, connector_id, capabilities="all"):
+        if isinstance(target, PreparedConnectorDeletion) and await has_connector_grants(session, connector_id):
             return DeletionRejected.HAS_GRANTS
         return target
 

@@ -7,19 +7,24 @@ from uuid import uuid4
 import pytest
 
 from umbod.core.filesystem import ByteStream, ContentDriver, ContentRef, StorageKey
+from umbod.core.filesystem.authorization.binding import TransferAuthority
 from umbod.core.filesystem.authorization import PermissionDenied, VerifiedIdentityResolver
 from umbod.core.filesystem.content import UploadTooLarge
 from umbod.core.filesystem.deletion import DeletionService
 from umbod.core.filesystem.stores.uploads import DatabaseUploadTransactions
 from umbod.core.filesystem.uploads import UploadService
-from umbod.core.filesystem.uploads.errors import UploadChecksumMismatch, UploadConflict, UploadExpired, UploadLengthMismatch, UploadMediaTypeMismatch
+from umbod.core.filesystem.uploads.errors import UploadChecksumMismatch, UploadConflict, UploadExpired, UploadLengthMismatch, UploadMediaTypeMismatch, UploadReceiptUnavailable
 from umbod.core.filesystem.uploads.models import ExternalTransfer, ExternalTransferInstructions, ExternalTransferRequest, ExpectedChecksum, NoExpectedChecksum, UploadedContent, UploadSession, VerifiedReceipt
 from umbod.core.persistence import PersistenceRuntime
 from tests.umbod.core.filesystem.test_authorized_content import caller, metadata, stream
 from tests.umbod.core.filesystem.test_authorized_content import content_context as content_context
 from tests.umbod.core.filesystem.test_upload_sessions import UploadContext, uploads as uploads
 from tests.umbod.core.filesystem.test_verified_identity import snapshot
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from tests.support.filesystem.namespaces import set_shared_access
+
+
+AUTHORITY = TransferAuthority(registry=DEFAULT_TARGET_REGISTRY, issuer="issuer")
 
 
 class MemoryExternalContent:
@@ -81,6 +86,30 @@ def external_service(
     return service, content
 
 
+class WrongObjectContent(MemoryExternalContent):
+    async def verify_transfer(self, request: ExternalTransferRequest) -> UploadedContent:
+        verified = await super().verify_transfer(request)
+        return UploadedContent(content=ContentRef(key=uuid4().hex, size=request.size_bytes), receipt=verified.receipt)
+
+
+@pytest.mark.asyncio
+async def test_verified_receipt_for_another_storage_key_cannot_publish(uploads: UploadContext) -> None:
+    async def inspect() -> None:
+        await uploads.content.namespace.list_children(uploads.content.root_id)
+
+    content = WrongObjectContent(uploads.content.content, inspect)
+    service = UploadService(
+        VerifiedIdentityResolver(), DatabaseUploadTransactions(uploads.content.database), content,
+        6, uploads.clock, timedelta(hours=1),
+    )
+    upload = await service.begin_transfer(caller(), uploads.content.root_id, "notes", metadata(), 1, NoExpectedChecksum())
+    assert isinstance(upload.mechanism, ExternalTransfer)
+    content.objects[upload.mechanism.storage_key] = (b"x", "application/octet-stream")
+    with pytest.raises(UploadReceiptUnavailable):
+        await service.complete_verified(caller(), upload.id)
+    assert not await uploads.content.namespace.list_children(uploads.content.root_id)
+
+
 @pytest.mark.asyncio
 async def test_external_completion_reads_outside_transaction_and_persists_receipt(
     uploads: UploadContext, filesystem_runtime: PersistenceRuntime,
@@ -98,7 +127,7 @@ async def test_external_completion_reads_outside_transaction_and_persists_receip
     with pytest.raises(UploadConflict):
         await service.put(caller(), upload.id, "application/octet-stream", stream(b"abc"))
     with pytest.raises(PermissionDenied):
-        await service.put_delegated(upload.id, "x" * 43, "application/octet-stream", stream(b"abc"))
+        await service.put_delegated(upload.id, "x" * 43, "application/octet-stream", stream(b"abc"), authority=AUTHORITY)
     results = await asyncio.wait_for(asyncio.gather(*(service.complete_verified(caller(), upload.id) for _ in range(4))), 5)
     assert sum(result.created for result in results) == 1
     assert all(result.node.id == results[0].node.id for result in results)

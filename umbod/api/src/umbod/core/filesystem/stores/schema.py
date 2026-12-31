@@ -81,6 +81,19 @@ class GrantKey(NodeKey):
     principal_id: str
 
 
+class StoredGrantCodec(PydanticJsonCodec[AccessGrant]):
+    def encode(self, value: AccessGrant) -> object:
+        payload = super().encode(value)
+        if isinstance(payload, dict) and value.rights_version == "v1":
+            del payload["rights_version"]
+        return payload
+
+    def decode(self, value: object) -> AccessGrant:
+        if isinstance(value, dict) and "rights_version" not in value:
+            value = {**value, "rights_version": "v1"}
+        return super().decode(value)
+
+
 class GrantRecord(GrantKey):
     payload: AccessGrant
 
@@ -149,7 +162,7 @@ GRANT_TYPE = Field[GrantRecord, str](GRANT_IDENTITY, "principal_type", TextCodec
 GRANT_ISSUER = Field[GrantRecord, str](GRANT_IDENTITY, "issuer", TextCodec())
 GRANT_PRINCIPAL = Field[GrantRecord, str](GRANT_IDENTITY, "principal_id", TextCodec())
 GRANT_PAYLOAD = Field[GrantRecord, AccessGrant](
-    GRANT_IDENTITY, "payload", PydanticJsonCodec(AccessGrant)
+    GRANT_IDENTITY, "payload", StoredGrantCodec(AccessGrant)
 )
 GRANT_TABLE = Table(
     GRANT_IDENTITY,

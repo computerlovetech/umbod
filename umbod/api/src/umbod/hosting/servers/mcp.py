@@ -2,6 +2,7 @@ import asyncio
 import os
 import sys
 from collections.abc import Callable
+from dataclasses import replace
 from functools import partial
 from socket import socket
 
@@ -10,6 +11,8 @@ from uvicorn import Config
 from uvicorn.supervisors import ChangeReload
 
 from umbod.config import AppConfig, load_server_app_config
+from umbod.config.identity_policy import application_identities
+from umbod.core.group_grants.registry import IdentityRegistrations
 from umbod.hosting.transport.sockets import ListenerBindError, format_listener_bind_error
 from umbod.hosting.transport.listeners import (
     DEFAULT_LISTENER_STARTUP,
@@ -60,6 +63,7 @@ async def serve_mcp(
     await serve_configured_mcp(
         settings, host, port, shutdown_requested,
         configure_app=_retain_mcp_app, listener_startup=DEFAULT_LISTENER_STARTUP,
+        identities=application_identities(settings),
     )
 
 
@@ -71,10 +75,11 @@ async def serve_configured_mcp(
     *,
     configure_app: Callable[[Starlette], None],
     listener_startup: ListenerStartup,
+    identities: IdentityRegistrations,
 ) -> None:
     try:
         validate_listener_ports(settings, port)
-        config = await load_configured_public_app_config(settings)
+        config = replace(await load_configured_public_app_config(settings), identities=identities)
         try:
             if shutdown_requested.is_set():
                 return
@@ -101,7 +106,7 @@ async def serve_configured_mcp(
                 ):
                     administrator = await build_administrator_app(
                         settings, config.persistence_runtime,
-                        telemetry=config.telemetry, api_base_url=context.api_base_url or "",
+                        telemetry=config.telemetry, api_base_url=context.api_base_url or "", registry=context.registry,
                     )
                     listeners.append(HttpListener(
                         name="administrator-mcp", app=administrator,

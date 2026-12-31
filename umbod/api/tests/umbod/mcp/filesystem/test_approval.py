@@ -90,6 +90,7 @@ def _node() -> NodeSummary:
 def approval() -> McpFilesystemDeletionApproval:
     policy = AsyncMock(spec=SystemSettingsService)
     policy.requires_mcp_file_deletion_approval.return_value = True
+    policy.read_mcp_filesystem_enabled.return_value = True
     return McpFilesystemDeletionApproval(
         InMemoryApprovalNonceStore(), lambda: 1000.0, lambda: "nonce-1", policy=policy,
     )
@@ -177,7 +178,7 @@ async def test_modern_initial_uses_wire_models_and_bound_state(
         "type": "object", "properties": {"value": {"type": "boolean"}}, "required": ["value"]
     }
     state = json.loads(wire["requestState"])
-    assert state["purpose"] == "filesystem_delete_file:v1"
+    assert state["purpose"] == "filesystem_delete_file:v2"
     assert state["expires_at"] == 1300
     assert state["nonce"] == "filesystem-delete:nonce-1"
     assert state["caller"] == _caller().caller.model_dump(mode="json")
@@ -244,7 +245,7 @@ async def test_modern_rejects_invalid_responses_and_cannot_reuse_the_prompt(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("changes", [None, {"expires_at": True}, {"purpose": "connector_approval"}])
+@pytest.mark.parametrize("changes", [None, {"expires_at": True}, {"purpose": "connector_approval"}, {"purpose": "filesystem_delete_file:v1"}])
 async def test_modern_denies_missing_or_invalid_state_without_consuming_approval(
     approval: McpFilesystemDeletionApproval, changes: dict[str, object] | None,
 ) -> None:

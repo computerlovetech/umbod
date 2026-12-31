@@ -32,7 +32,7 @@ from umbod.core.connectors.downstream_mcp.stores import (
     DownstreamMcpStores,
     SaveConnectorDefinition,
 )
-from umbod.core.permissions.domain import GroupPermissionSet, GroupPermissionSummary
+from umbod.core.permissions.domain import GroupPermissionSet
 
 
 @pytest_asyncio.fixture
@@ -125,14 +125,8 @@ async def test_competing_mutation_and_aggregate_deletion_leave_no_personal_row(
 
 
 class GrantedGroups:
-    async def list_group_identifiers(self) -> tuple[GroupPermissionSummary, ...]:
-        return (GroupPermissionSummary(group_id="team"),)
-
     async def list_group_permissions(self, group_id: str) -> GroupPermissionSet:
         return GroupPermissionSet(group_id=group_id, connector_ids=("personal",), capabilities=())
-
-    async def list_all_group_permissions(self) -> tuple[GroupPermissionSet, ...]:
-        return (await self.list_group_permissions("team"),)
 
 
 class DeleteBeforeMutationStore:

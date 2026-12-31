@@ -11,6 +11,7 @@ from umbod.proxies import Model
 
 
 type ExposureMode = Literal["direct", "deferred", "code_mode"]
+type ActiveExposure = ExposureMode | None
 _MODE_PRECEDENCE: tuple[ExposureMode, ...] = ("direct", "deferred", "code_mode")
 
 
@@ -83,11 +84,42 @@ class ProviderExposure(Exposure):
     def direct_only(self) -> bool:
         return all(option.mode == "direct" for option in self.options)
 
+    def with_group_override(self, group_id: str, mode: ExposureMode | Literal["inherit"]) -> "ProviderExposure":
+        groups = self.groups.copy()
+        if mode == "inherit":
+            groups.pop(group_id, None)
+        else:
+            groups[group_id] = Exposure(mode=mode)
+        return ProviderExposure(mode=self.mode, groups=groups)
+
     def effective(self, granting_groups: frozenset[str]) -> Exposure:
         if not granting_groups or not self.groups:
             return self
         modes = (self.groups.get(group, self).mode for group in granting_groups)
         return Exposure(mode=min(modes, key=_MODE_PRECEDENCE.index))
+
+
+@dataclass(frozen=True, slots=True)
+class ExposureDecision:
+    mode: ExposureMode
+    source: Literal["enforced_direct", "target", "groups", "default"]
+
+
+def resolve_exposure(
+    policy: ProviderExposure,
+    granting_groups: frozenset[str],
+    *,
+    direct_only: bool,
+    override: ActiveExposure,
+) -> ExposureDecision:
+    if direct_only:
+        return ExposureDecision("direct", "enforced_direct")
+    if override is not None:
+        return ExposureDecision(override, "target")
+    explicit = not granting_groups.isdisjoint(policy.groups)
+    return ExposureDecision(
+        policy.effective(granting_groups).mode, "groups" if explicit else "default"
+    )
 
 
 def deployment_policy(

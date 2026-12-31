@@ -3,6 +3,7 @@ from typing import Self, cast
 from pydantic import model_validator
 
 from umbod.proxies import PydanticModel
+from umbod.core.identity import UuidHex
 from umbod.core.persistence import (
     BooleanCodec,
     Field,
@@ -18,7 +19,6 @@ from .models import (
     AgentCredentialMetadata,
     AgentTokenModel,
     StoredAgentCredential,
-    UuidHex,
 )
 
 
@@ -43,9 +43,6 @@ AGENT_ID = Field[AgentCredentialRow, str](
 AGENT_METADATA = Field[AgentCredentialRow, AgentCredentialMetadata](
     AGENT_CREDENTIAL_IDENTITY, "metadata", PydanticJsonCodec(AgentCredentialMetadata)
 )
-AGENT_GROUP_INSTANCE_ID = Field[AgentCredentialRow, str](
-    AGENT_CREDENTIAL_IDENTITY, "group_instance_id", TextCodec()
-)
 AGENT_DIGEST = Field[AgentCredentialRow, str](
     AGENT_CREDENTIAL_IDENTITY, "digest", TextCodec()
 )
@@ -61,7 +58,6 @@ AGENT_CREDENTIAL_TABLE = Table(
             (
                 AGENT_ID,
                 AGENT_METADATA,
-                AGENT_GROUP_INSTANCE_ID,
                 AGENT_DIGEST,
                 AGENT_CREDENTIAL_REMOVED,
             ),

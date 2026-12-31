@@ -28,12 +28,15 @@ def publish(api: httpx2.Client) -> str:
     assert created['connector']['publication_status'] == 'unpublished'
     connector = created['connector']['connector_id']
     api.post(f'/api/admin/connectors/downstream_mcp/{connector}/publish').raise_for_status()
-    grants = '/api/admin/permissions/group-grants?group_id=admin'
-    instance = api.get(grants).raise_for_status().headers['Group-Instance']
-    api.patch(grants, headers={'Group-Instance': instance}, json={
+    groups = api.get('/api/admin/groups').raise_for_status().json()['groups']
+    instance, = (group['instance_id'] for group in groups if group['group_id'] == 'admin')
+    grants = f'/api/admin/permissions/targets/group/{instance}/connector-grants'
+    updated = api.patch(grants, json={
         'operation': 'patch_connectors',
         'connectors': [{'connector_id': connector, 'permission_status': 'enabled'}],
-    }).raise_for_status()
+    })
+    assert updated.status_code == 204 and not updated.content
+    assert connector in api.get(grants).raise_for_status().json()['connectors']
     personal = f'{PERSONAL}/{connector}'
     api.put(personal + '/enablement', json={'enabled': True}).raise_for_status()
     return personal

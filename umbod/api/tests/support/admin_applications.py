@@ -12,6 +12,7 @@ from umbod.rest.authentication import (
     AdminAuthenticationMiddleware, AdminAuthenticationStrategyFactory, AdminAuthorizationServiceFactory, JwtVerifierFactory,
 )
 from umbod.rest.authentication.csrf_middleware import RestCookieCsrfMiddleware
+from umbod.core.group_grants.registry import DEFAULT_IDENTITIES
 from umbod.rest.authentication.rest_middleware import RestAuthenticationMiddleware
 from umbod.rest.dependencies import DEPENDENCY_FACTORIES_STATE_KEY
 from umbod.rest.factories import ConnectorApiDependencyFactories, LifespanRootApiAppFactory
@@ -55,6 +56,7 @@ def admin_application(
     app.add_middleware(AdminAuthenticationMiddleware, strategy=strategy)
     app.add_middleware(
         RestAuthenticationMiddleware, settings=settings, admin_verifier_factory=verifier, user_verifier_factory=verifier,
+        identities=DEFAULT_IDENTITIES,
     )
     app.add_middleware(
         RestCookieCsrfMiddleware, site_base_url=settings.endpoints.site_base_url, allowed_origins=settings.cors.origins,

@@ -21,7 +21,7 @@ NODE_ID = "00000000-0000-0000-0000-000000000001"
 @pytest.mark.parametrize(
     ("tool_type", "service_name", "mutation", "arguments"),
     [
-        (FilesystemUploadTool, "uploads", "complete", {
+        (FilesystemUploadTool, "uploads", "complete_verified", {
             "parent_id": NODE_ID, "name": "file", "metadata": {"content_type": {}, "attributes": {}},
             "content": {"encoding": "utf-8", "text": "safe"},
         }),

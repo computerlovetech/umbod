@@ -9,10 +9,12 @@ from umbod.core.administrator.action_reviews import (
 )
 from umbod.core.administrator.action_reviews.schema import ReviewRow
 from umbod.core.administrator.human_interaction import Mechanism
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.groups import GroupRevisionConflict, PreparedGroupDeletion, RegisterGroupMetadata
 from umbod.core.groups.stores.composition import create_group_management
+from tests.support.tool_exposure import seed_provider_exposure
 from umbod.core.system_settings.provider_exposure import InternalExposureSettings
-from umbod.core.tool_exposure import Exposure, ExposureState, ProviderExposure
+from umbod.core.tool_exposure import Exposure, ProviderExposure
 
 
 _GROUP = RegisterGroupMetadata(group_id=" Team/One ", label="Team", description="Private metadata")
@@ -41,7 +43,7 @@ async def reviews() -> AsyncIterator[ActionReviews]:
     runtime = await prepared_inmemory_runtime()
     try:
         await create_group_management(runtime.database).create_group(_GROUP)
-        yield create_action_reviews(runtime.database)
+        yield create_action_reviews(runtime.database, registry=DEFAULT_TARGET_REGISTRY)
     finally:
         await runtime.shutdown()
 
@@ -76,7 +78,7 @@ async def test_identical_replacement_invalidates_both_reservation_and_pending_ap
     catalogue = create_group_management(reviews.database)
     assert await catalogue.create_group(_GROUP) == target.group
 
-    worker = create_action_reviews(reviews.database)
+    worker = create_action_reviews(reviews.database, registry=DEFAULT_TARGET_REGISTRY)
     assert await worker.reserve(target, _INITIATOR, "client", Mechanism.FORM_CONFIRMATION, "challenge") == GroupRevisionConflict()
     stale = await worker.decide_gui(first.interaction_id, _INITIATOR, ReviewDecision.APPROVE, operation="delete_group")
     assert stale and stale.status == "stale" and stale.receipt is None
@@ -97,12 +99,12 @@ async def test_exposure_drift_invalidates_approval_without_removing_overrides(
     reviews: ActionReviews, before: dict[str, Exposure], after: dict[str, Exposure],
 ) -> None:
     settings = InternalExposureSettings(reviews.database, "direct")
-    original = await settings.update("filesystem", 0, ProviderExposure(groups=before), group_instance="all")
-    assert isinstance(original, ExposureState)
+    await seed_provider_exposure(reviews.database, {"internal:filesystem": ProviderExposure(groups=before)})
     pending = await reviews.prepare_workspace_group(_GROUP.group_id, 1, _INITIATOR)
     assert isinstance(pending, GroupReview) and "rejection" not in pending.model_dump()
-    changed = await settings.update("filesystem", original.revision, ProviderExposure(groups=after), group_instance="all")
-    assert isinstance(changed, ExposureState)
+    await seed_provider_exposure(reviews.database, {"internal:filesystem": ProviderExposure(groups=after)})
+    changed = await settings.read("filesystem")
+    assert changed.policy.groups == after
 
     stale = await reviews.decide_gui(pending.interaction_id, _OTHER, ReviewDecision.APPROVE, operation="delete_group")
     assert isinstance(stale, GroupReview) and stale.status == "stale" and stale.receipt is None

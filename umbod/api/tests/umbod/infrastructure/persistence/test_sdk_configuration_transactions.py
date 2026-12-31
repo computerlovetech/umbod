@@ -11,7 +11,7 @@ import pytest_asyncio
 from pydantic import SecretStr
 
 from tests.persistence_runtime import prepared_sqlite_runtime
-from tests.support.connector_permissions import permission_grants
+from tests.support.connector_permissions import register_group_with_grants
 from tests.support.sdk_configuration import allow_commit, put_binding, save_settings
 from tests.support.sdk_revision_application import AUTHOR, CANDIDATE_SOURCE, SAVED_VALUES, RevisionApplyScenario, RevisionTestRuntime
 from tests.umbod.infrastructure.persistence.postgresql.support import postgresql_namespace
@@ -32,6 +32,7 @@ from umbod.core.connectors.sdk.setup import (
     HttpTargetProposal, NeedsAttention, PrepareSetup, Ready, SetupFailure, WaitingForUser, create_sdk_setup, http_approvals, utc_now,
 )
 from umbod.core.connectors.sdk.source import ConnectorSource
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.identity.sdk import sdk_permission_id
 from umbod.core.invocation.policy import ConnectorInvocationPolicyKey, ConnectorInvocationPolicyUpdate
 from umbod.core.invocation.policy_store import DatabaseConnectorInvocationPolicyStore
@@ -108,8 +109,7 @@ async def _publish(scenario: RevisionApplyScenario, origin: Origin) -> UUID:
     await (await create_connector_publishing_store(database)).publish_connector(identity)
     activation = await create_capability_activation_store(database)
     await activation.set_status(CapabilityRef("sdk", identity, "tool", "greet"), ActivationStatus.ENABLED)
-    grants = await create_group_permission_store(database)
-    await grants.update_group_permissions(permission_grants("members", (), (ConnectorCapabilityRef(identity, "tool", "greet"),)))
+    await register_group_with_grants(database, "members", (), (ConnectorCapabilityRef(identity, "tool", "greet"),))
     policy = ConnectorInvocationPolicyKey("sdk", identity, "greet")
     await DatabaseConnectorInvocationPolicyStore(database).compare_and_set_batch((ConnectorInvocationPolicyUpdate(policy, "ask", 0),))
     return connector_id
@@ -170,7 +170,7 @@ async def _prepare(scenario: RevisionApplyScenario, connector: UUID, before: _Li
         {"tracker": before.bindings.configured["tracker"].version},
         frozenset({"expected_active_revision_id", "expected_revision", "configuration", "http_targets", "expected_http_versions"}),
     )
-    pending = await create_action_reviews(scenario.database).prepare_binding_batch(command, _ACTOR, _service(scenario))
+    pending = await create_action_reviews(scenario.database, registry=DEFAULT_TARGET_REGISTRY).prepare_binding_batch(command, _ACTOR, _service(scenario))
     setup = create_sdk_setup(scenario.database, scenario.http, clock=utc_now)
     proposal = HttpTargetProposal("tracker", _credential("setup").origin, "bearer", "replace")
     key = uuid4()
@@ -191,14 +191,14 @@ async def _approve(scenario: RevisionApplyScenario, reviews: _Reviews, flow: Flo
         )
         assert isinstance(result, Ready | NeedsAttention)
     else:
-        decision = await create_action_reviews(scenario.database).approve_binding_batch(
+        decision = await create_action_reviews(scenario.database, registry=DEFAULT_TARGET_REGISTRY).approve_binding_batch(
             reviews.interaction_id, _ACTOR, reviews.batch, _service(scenario), administration.check_settings, guard=allow_commit,
         )
         assert isinstance(decision, BindingBatchReview)
 
 
 async def _assert_outcome(scenario: RevisionApplyScenario, reviews: _Reviews, winner: Flow, checkpoint: int) -> None:
-    decision = await create_action_reviews(scenario.database).inspect_binding_batch(reviews.interaction_id, _ACTOR)
+    decision = await create_action_reviews(scenario.database, registry=DEFAULT_TARGET_REGISTRY).inspect_binding_batch(reviews.interaction_id, _ACTOR)
     setup = create_sdk_setup(scenario.database, scenario.http, clock=utc_now)
     receipt = await setup.receipt_by_id(reviews.setup_id)
     assert decision

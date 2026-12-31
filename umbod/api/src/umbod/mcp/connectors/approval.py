@@ -1,6 +1,7 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import replace
 from typing import Any, Literal
 
 from fastmcp.server.context import Context
@@ -20,7 +21,10 @@ from umbod.core.invocation import (
     ConnectorInvocationPolicy,
     DirectInvocationDecision,
 )
-from umbod.mcp.auth.agent_tokens import is_agent_access_token
+from umbod.core.permissions.authority import ConnectorGrantSnapshot
+from umbod.core.permissions.domain import ConnectorCapabilityRef
+from umbod.mcp.auth.agent_tokens import is_managed_access_token
+from umbod.mcp.auth.membership import connector_mcp_grants
 from umbod.mcp.connectors.approval_principal import (
     ApprovalCallerBinding,
     ApprovalCallerCapture,
@@ -79,8 +83,8 @@ class McpConnectorInvocationApprovalPolicy(ConnectorInvocationPolicy):
         if not isinstance(decision, AskInvocationDecision):
             return decision
         context = get_context()
-        if is_agent_access_token(context.fastmcp.auth, get_access_token()):
-            raise ConnectorInvocationDenied("Agent credentials cannot approve connector invocations")
+        if is_managed_access_token(context.fastmcp.auth, get_access_token()):
+            raise ConnectorInvocationDenied("Managed credentials cannot approve connector invocations")
         caller = self._caller_capture.capture()
         if require_supported_connector_approval_protocol(context) == "modern":
             return await self._evaluate_modern(context, invocation, decision.policy_revision, caller)
@@ -102,6 +106,12 @@ class McpConnectorInvocationApprovalPolicy(ConnectorInvocationPolicy):
         policy_revision: int,
         caller: ApprovalCallerBinding,
     ) -> ConnectorInvocationDecision:
+        token = get_access_token()
+        if invocation.connector_kind == "downstream_mcp" and token is not None:
+            grants = connector_mcp_grants(context.fastmcp, token)
+            ref = ConnectorCapabilityRef(invocation.connector_id, "tool", invocation.operation_name)
+            grant_ids = sorted(grants.grant_ids(ref)) if isinstance(grants, ConnectorGrantSnapshot) else []
+            invocation = replace(invocation, arguments={"arguments": dict(invocation.arguments), "grant_ids": grant_ids})
         request_state = context.request_state
         responses = context.input_responses
         if (request_state is None) != (responses is None):

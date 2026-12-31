@@ -1,12 +1,22 @@
-from .models import GrantAddition, GrantName, GrantResource, GroupGrant
-from .ports import GroupGrantReader, GroupGrantStore
+from .models import (
+    AgentGrantTarget,
+    Grant,
+    GrantAddition,
+    GrantName,
+    GrantResource,
+    GrantTarget,
+    GroupGrantTarget,
+)
+from .ports import GrantReader
 
 
 __all__ = [
+    "AgentGrantTarget",
+    "Grant",
     "GrantAddition",
     "GrantName",
+    "GrantReader",
     "GrantResource",
-    "GroupGrant",
-    "GroupGrantReader",
-    "GroupGrantStore",
+    "GrantTarget",
+    "GroupGrantTarget",
 ]

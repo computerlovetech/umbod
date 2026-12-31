@@ -1,5 +1,4 @@
 import { describe, expect, test } from 'vitest';
-import { exposureResponseSchema, setToolExposureSchema, ToolExposureConflictError, ToolExposureRejectedError, type Exposure, type SetToolExposure } from './tool-exposure';
 import type { CapabilityPatch, ConnectorCapabilities } from './capability-contract';
 import { CapabilityDescriptionConflictError } from './capability-descriptions';
 import { loadCatalogs } from './capability-views';
@@ -38,82 +37,6 @@ const patch: CapabilityPatch = { operations: [
   { operation: 'set_capability_activation', capability_kind: 'tool', capability_key: 'run', activation_status: 'enabled' },
   { operation: 'set_capability_invocation_policy', capability_kind: 'tool', capability_key: 'run', mode: 'ask', expected_revision: 3 }
 ] };
-
-describe('tool exposure', () => {
-  const groups = Object.fromEntries(['__proto__', 'constructor', 'toString', 'a + b/?'].map((id) =>
-    [id, { mode: 'code_mode' as const }]));
-  const exposure: Exposure = { revision: 3, policy: { mode: 'deferred', groups } };
-  const command: SetToolExposure = { operation: 'set_tool_exposure', expected_revision: 2, policy: exposure.policy };
-  const conflict = new HttpError(409, 'Conflict', { detail: { code: 'tool_exposure_revision_conflict', current: exposure } });
-
-  const provider = {
-    name: 'future+tools', key: 'internal:future+tools', display_name: 'Future tools',
-    modes: ['deferred', 'code_mode'], group_overrides: true
-  };
-
-  test('uses the catalogue name for isolated exposure reads and writes', async (): Promise<void> => {
-    const transport = new CapabilityTransport([{ providers: [provider] }, { exposure }, { exposure }, conflict, { exposure, enabled: true }]);
-    const catalogue = new AdminApi(transport).internalProviders;
-    const { signal } = new AbortController();
-    const providers = await catalogue.list(signal);
-    expect(providers).toEqual([provider]);
-    const api = catalogue.exposure(providers[0]);
-    expect(await api.read(signal)).toEqual(exposure);
-    expect(await api.save(command, signal, 'instance-a')).toEqual(exposure);
-    const base = '/admin/system-settings/internal-providers';
-    const path = base + '/future%2Btools/exposure';
-    expect(transport.requests).toMatchObject([
-      { method: 'GET', path: base, signal },
-      { method: 'GET', path, signal }, { method: 'PATCH', path, body: command, signal, conditionalHeaders: { 'Group-Instance': 'instance-a' } }
-    ]);
-    await expect(api.save(command, signal, 'instance-a')).rejects.toBeInstanceOf(ToolExposureConflictError);
-    await expect(api.read(signal)).rejects.toThrow();
-  });
-
-  test('rejects invalid provider identities and capabilities', async (): Promise<void> => {
-    const invalid = [
-      [provider, provider], [{ ...provider, key: 'internal:other' }], [{ ...provider, name: '..', key: 'internal:..' }],
-      [{ ...provider, modes: [] }], [{ ...provider, modes: ['other'] }], [{ ...provider, modes: ['direct', 'direct'] }],
-      [{ ...provider, display_name: ' ' }], [{ ...provider, group_overrides: 'true' }]
-    ];
-    for (const providers of invalid) {
-      const catalogue = new AdminApi(new CapabilityTransport([{ providers }])).internalProviders;
-      await expect(catalogue.list(new AbortController().signal)).rejects.toThrow();
-    }
-  });
-
-  test('rejects unadvertised modes and group overrides in both directions', async (): Promise<void> => {
-    const transport = new CapabilityTransport([{ providers: [{ ...provider, group_overrides: false }] }, { exposure }]);
-    const catalogue = new AdminApi(transport).internalProviders;
-    const { signal } = new AbortController();
-    const api = catalogue.exposure((await catalogue.list(signal))[0]);
-    await expect(api.read(signal)).rejects.toThrow();
-    await expect(api.save(command, signal, 'instance-a')).rejects.toThrow();
-    await expect(api.save({ ...command, policy: { mode: 'direct', groups: {} } }, signal, 'instance-a')).rejects.toThrow();
-  });
-
-  test('maps built-in provider policy rejections', async (): Promise<void> => {
-    const rejection = new HttpError(422, 'Invalid', { detail: { code: 'direct_tools_required' } });
-    const transport = new CapabilityTransport([{ providers: [provider] }, rejection]);
-    const catalogue = new AdminApi(transport).internalProviders;
-    const { signal } = new AbortController();
-    const api = catalogue.exposure((await catalogue.list(signal))[0]);
-    await expect(api.save(command, signal, 'instance-a')).rejects.toBeInstanceOf(ToolExposureRejectedError);
-  });
-
-  test('rejects invalid built-in exposure rules and revisions in both directions', (): void => {
-    for (const policy of [
-      { ...exposure.policy, extra: true }, { ...exposure.policy, mode: 'hidden' },
-      { discovery: 'direct', code_mode: false, groups: {} }, { ...exposure.policy, code_mode: true },
-      { ...exposure.policy, groups: [] }, { ...exposure.policy, groups: { '': groups.constructor } },
-      { ...exposure.policy, groups: { ['__proto__']: { mode: 'hidden' } } }
-    ]) {
-      expect(exposureResponseSchema.safeParse({ exposure: { ...exposure, policy } }).success).toBe(false);
-      expect(setToolExposureSchema.safeParse({ ...command, policy }).success).toBe(false);
-    }
-    expect(setToolExposureSchema.safeParse({ ...command, expected_revision: -1 }).success).toBe(false);
-  });
-});
 
 describe('shared connector capabilities', () => {
   test('loads downstream metadata, activations and policy without reading configuration', async (): Promise<void> => {

@@ -1,6 +1,7 @@
 from typing import cast
 from uuid import UUID, uuid4
 
+from umbod.core.group_grants.registry import GrantTargetRegistry
 from umbod.core.persistence import (
     AllFields,
     Database,
@@ -27,7 +28,7 @@ from .configuration import (
     SkillSourceDefinition,
     SkillSourceVersionConflict,
 )
-from .grant_cleanup import discard_skill_grants
+from .grant_cleanup import discard_reviewed_grants, prune_skill_grants
 from .schema import (
     SKILL_SOURCE_ID,
     SKILL_SOURCE_TABLE,
@@ -82,7 +83,8 @@ async def create_source_in_session(
 
 
 async def replace_source_in_session(
-    session: DatabaseSession, source_id: UUID, expected_version: int, source: SkillSourceDefinition
+    session: DatabaseSession, source_id: UUID, expected_version: int, source: SkillSourceDefinition,
+    *, registry: GrantTargetRegistry,
 ) -> ConfiguredSkillSource | SkillSourceConfigurationFailure | SkillSourceVersionConflict:
     row = await get_source_in_session(session, source_id)
     if isinstance(row, SkillSourceConfigurationFailure):
@@ -105,14 +107,15 @@ async def replace_source_in_session(
         UpsertCommand(key=SkillSourceKey(id=row.id), row=updated),
     )
     if SOURCE_REGISTRY.invalidates_grants(row.definition.root, source):
-        await discard_skill_grants(session, row.id)
+        await prune_skill_grants(session, row.id, frozenset(), registry=registry)
     await discard_pending_skill_snapshot(session, row.id)
     return _configured(updated)
 
 
 class DatabaseSkillSourceConfigurationStore:
-    def __init__(self, database: Database) -> None:
+    def __init__(self, database: Database, *, registry: GrantTargetRegistry) -> None:
         self._database = database
+        self._registry = registry
 
     async def create(
         self, source: SkillSourceDefinition
@@ -162,17 +165,22 @@ class DatabaseSkillSourceConfigurationStore:
                 mode=TransactionMode.SERIALIZED_WRITE
             ) as session:
                 return await replace_source_in_session(
-                    session, source_id, expected_version, source
+                    session, source_id, expected_version, source, registry=self._registry
                 )
         except _STORAGE_ERRORS:
             return SkillSourceConfigurationFailure.STORAGE_UNAVAILABLE
 
 
-async def delete_source_in_session(session: DatabaseSession, source_id: str) -> None:
-    await discard_skill_snapshots(session, source_id)
+async def delete_source_in_session(
+    session: DatabaseSession,
+    source_id: UUID,
+    expected_grant_count: int,
+    *, registry: GrantTargetRegistry,
+) -> None:
+    await discard_skill_snapshots(session, str(source_id))
     removed = await session.delete(
-        SKILL_SOURCE_TABLE, DeleteQuery(Equals(cast(Field[SkillSourceRow, object], SKILL_SOURCE_ID), source_id))
+        SKILL_SOURCE_TABLE, DeleteQuery(Equals(SKILL_SOURCE_ID, str(source_id)))
     )
     if removed != 1:
         raise PersistenceOperationError("Failed to remove reviewed skill source")
-    await discard_skill_grants(session, source_id)
+    await discard_reviewed_grants(session, source_id, expected_grant_count, registry=registry)

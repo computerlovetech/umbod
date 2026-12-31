@@ -23,6 +23,7 @@ from umbod.core.administrator.action_reviews import (
     SkillSourceReview,
     create_action_reviews,
 )
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.persistence import (
     AllFields,
     Database,
@@ -82,7 +83,7 @@ def clock() -> Clock:
 
 @pytest.fixture
 def setup(database: Database, clock: Clock) -> SkillSourceSetup:
-    return SkillSourceSetup(database, clock)
+    return SkillSourceSetup(database, clock, registry=DEFAULT_TARGET_REGISTRY)
 
 
 _CREATE = CreateSource(action="create", source=skill_source_definition("main"))
@@ -113,7 +114,7 @@ async def test_instance_key_replays_exact_request_across_administrators_and_serv
     pending = await setup.prepare("initiator", key, _CREATE)
     assert isinstance(pending, Pending)
     assert pending.expires_at == clock.now + timedelta(minutes=15)
-    other = SkillSourceSetup(database, clock)
+    other = SkillSourceSetup(database, clock, registry=DEFAULT_TARGET_REGISTRY)
     assert await other.prepare("reviewer", key, _CREATE) == pending
     assert (
         await other.prepare(
@@ -122,7 +123,7 @@ async def test_instance_key_replays_exact_request_across_administrators_and_serv
         is SetupFailure.CONFLICT
     )
     assert await other.recover(key) == pending
-    assert await DatabaseSkillSourceConfigurationStore(database).list_sources() == ()
+    assert await DatabaseSkillSourceConfigurationStore(database, registry=DEFAULT_TARGET_REGISTRY).list_sources() == ()
     assert "initiator" not in pending.model_dump_json()
 
 
@@ -142,7 +143,7 @@ async def test_decision_is_single_use_and_both_actor_identities_stay_internal(
         result = await setup.approve("reviewer", pending.setup_id, _EDITED, checker)
         assert isinstance(result, Saved)
         assert checker.calls == [_EDITED.config]
-        assert await DatabaseSkillSourceConfigurationStore(database).list_sources() == (
+        assert await DatabaseSkillSourceConfigurationStore(database, registry=DEFAULT_TARGET_REGISTRY).list_sources() == (
             ConfiguredSkillSource(
                 id=result.source_id, configuration_version=1, source=_EDITED
             ),
@@ -201,7 +202,7 @@ async def test_access_denial_preserves_pending_review(
         is checker.result
     )
     assert await setup.status(pending.setup_id) == pending
-    assert await DatabaseSkillSourceConfigurationStore(database).list_sources() == ()
+    assert await DatabaseSkillSourceConfigurationStore(database, registry=DEFAULT_TARGET_REGISTRY).list_sources() == ()
 
 
 @pytest.mark.asyncio
@@ -219,10 +220,10 @@ async def test_stale_targets_and_saved_receipts_never_authorize_another_write(
         receipt = await setup.approve("reviewer", pending.setup_id, _EDITED, Checker())
         assert isinstance(receipt, Saved)
         assert receipt.configuration_version == 2
-    store = DatabaseSkillSourceConfigurationStore(database)
+    store = DatabaseSkillSourceConfigurationStore(database, registry=DEFAULT_TARGET_REGISTRY)
     version = 2 if saved else 1
     if deleted:
-        reviews = create_action_reviews(database)
+        reviews = create_action_reviews(database, registry=DEFAULT_TARGET_REGISTRY)
         actor = ReviewActor("reviewer", "issuer")
         review = await reviews.prepare_workspace_skill_source(target.id, version, actor)
         assert isinstance(review, SkillSourceReview)
@@ -258,7 +259,7 @@ async def test_authoritative_recheck_after_access_io(
     checker = Checker()
     checker.resume.clear()
     task = create_task(setup.approve("reviewer", pending.setup_id, _EDITED, checker))
-    store = DatabaseSkillSourceConfigurationStore(database)
+    store = DatabaseSkillSourceConfigurationStore(database, registry=DEFAULT_TARGET_REGISTRY)
     try:
         await wait_for(checker.started.wait(), 2)
         if race == "cancelled":
@@ -296,10 +297,10 @@ async def test_selector_edit_removes_grants_and_pending_preview(
     database: Database, setup: SkillSourceSetup
 ) -> None:
     target = await configure_skill_source(database)
-    snapshots = DatabaseSkillSnapshotStore(database)
+    snapshots = DatabaseSkillSnapshotStore(database, registry=DEFAULT_TARGET_REGISTRY)
     await publish_skills(snapshots, target, "live", "triage")
     group = await register_skill_group(database, "group")
-    grants = DatabaseSkillGrantService(database)
+    grants = DatabaseSkillGrantService(database, registry=DEFAULT_TARGET_REGISTRY)
     assert (
         await grants.grant(group, SkillRef(source_id=target.id, name="triage")) is True
     )
@@ -350,7 +351,7 @@ async def test_uncertain_commit_recovers_receipt_or_rolled_back_review(
     assert result is SetupFailure.UNCONFIRMED
     monkeypatch.undo()
     current = await setup.status(pending.setup_id)
-    sources = await DatabaseSkillSourceConfigurationStore(database).list_sources()
+    sources = await DatabaseSkillSourceConfigurationStore(database, registry=DEFAULT_TARGET_REGISTRY).list_sources()
     if committed:
         assert isinstance(current, Saved)
         assert sources == (

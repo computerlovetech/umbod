@@ -1,6 +1,7 @@
 from tests.support.filesystem.sharing_policy import GROUP_SCOPE, group_commands, group_policies
 import pytest
 
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.filesystem import AccessGrant, NodeKind, Ownership, Permission, Principal, PrincipalType
 from umbod.core.filesystem.authorization import PermissionDenied, VerifiedIdentityResolver
 from umbod.core.filesystem.sharing import GroupPolicy, ReplaceNodePolicy
@@ -13,6 +14,7 @@ from .conftest import SharingContext
 
 @pytest.mark.asyncio
 async def test_group_ownership_is_direct_authority(context: SharingContext) -> None:
+    await context.groups.register_group(RegisterGroup(group_id="owners"))
     owner = Principal(type=PrincipalType.GROUP, issuer="issuer", id="owners")
     await context.policies.set_owner(Ownership(node_id=context.node.id, owner=owner))
     actor = snapshot("bob", "issuer", ("owners",))
@@ -40,7 +42,7 @@ async def test_unowned_nodes_and_unresolved_identity_fail_closed(context: Sharin
 @pytest.mark.asyncio
 async def test_configured_issuer_is_exact_and_independent_of_caller_issuer(context: SharingContext) -> None:
     await context.groups.register_group(RegisterGroup(group_id=" Team "))
-    service = create_filesystem_sharing(database=context.database, resolver=VerifiedIdentityResolver(), issuer=" Exact Issuer ")
+    service = create_filesystem_sharing(database=context.database, resolver=VerifiedIdentityResolver(), issuer=" Exact Issuer ", registry=DEFAULT_TARGET_REGISTRY)
     policy = GroupPolicy(group_id=" Team ", permissions=frozenset({Permission.SHARE, Permission.DISCOVER}))
     before = await service.inspect(caller(), context.node.id, GROUP_SCOPE)
     saved = await service.replace(caller(), context.node.id, ReplaceNodePolicy(recipient_type="group", expected_revision=before.revision, grants=group_commands((policy,))))

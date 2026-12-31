@@ -48,7 +48,8 @@ async def test_invalid_search_never_captures_or_constructs_service(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("scope,types", [
-    ({}, frozenset({"group", "user"})),
+    ({}, frozenset({"group", "user", "managed"})),
+    ({"recipient_type": "managed"}, frozenset({"managed"})),
     ({"recipient_type": "group"}, frozenset({"group"})),
     ({"recipient_type": "user"}, frozenset({"user"})),
 ])
@@ -160,7 +161,7 @@ async def test_directory_authentication_rejects_unverified_or_foreign_callers_be
 
 
 @pytest.mark.asyncio
-async def test_group_only_search_does_not_require_configured_issuer_directory_authority(
+async def test_group_only_search_denies_foreign_issuer_even_with_share(
     filesystem_invocation_mcp: FilesystemMcp, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async with Client(filesystem_invocation_mcp.server) as client:
@@ -175,8 +176,10 @@ async def test_group_only_search_does_not_require_configured_issuer_directory_au
         "foreign", "https://foreign", (), AuthenticationProvenance.UPSTREAM_VERIFIED,
     ))
     async with Client(filesystem_invocation_mcp.server) as client:
-        result = await client.call_tool(LIST, {"node_id": node_id, "query": "writers", "recipient_type": "group"})
-    assert result.structured_content["has_more"] is False
+        result = await client.call_tool(
+            LIST, {"node_id": node_id, "query": "writers", "recipient_type": "group"}, raise_on_error=False,
+        )
+    assert result.content[0].text == DENIED
     search.assert_not_awaited()
 
 

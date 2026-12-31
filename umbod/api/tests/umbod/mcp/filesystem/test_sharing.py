@@ -17,7 +17,7 @@ from umbod.core.filesystem.models import NodeId
 from umbod.core.filesystem.sharing import (
     FilesystemSharing, NodeSharingSummaries, RestrictedNodeSharingSummary,
 )
-from umbod.core.groups import RegisterGroupMetadata, UpdateGroupMetadata
+from umbod.core.groups import RegisterGroup, RegisterGroupMetadata, UpdateGroupMetadata
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.identity_directory.models import IdentityObservation
 from umbod.core.identity_directory.store import DatabaseIdentityDirectory
@@ -152,7 +152,7 @@ async def test_sharing_batch_contains_only_returned_nodes_after_limits_and_visib
         captures = filesystem_invocation_mcp.callers.count
         result = await client.call_tool(tool, arguments)
     assert filesystem_invocation_mcp.callers.count == captures + 1
-    assert recorder.calls == [(filesystem_invocation_mcp.callers.current.get(), (UUID(root), UUID(first)))]
+    assert recorder.calls == [(filesystem_invocation_mcp.callers.current.get(), (UUID(first),))]
     assert [node["sharing"] for node in returned_nodes(variant, result.structured_content)] == [
         {"can_share": False}, {"can_share": True, "grants": []},
     ]
@@ -169,6 +169,7 @@ async def test_read_sharing_projects_current_exact_recipients_and_protects_other
     identifier = ' Team/"\n '
     label = 'Current "label"\nnext'
     groups = create_group_management(database=filesystem_invocation_mcp.database)
+    await groups.register_group(RegisterGroup(group_id="recursive"))
     await groups.register_group_metadata(RegisterGroupMetadata(group_id=identifier, label="Old", description="hidden"))
     await groups.update_group_metadata(identifier, UpdateGroupMetadata(label=label, description="hidden", expected_revision=1))
     directory = DatabaseIdentityDirectory(filesystem_invocation_mcp.database)
@@ -234,29 +235,31 @@ async def test_incomplete_or_failed_sharing_is_sanitized_not_restricted(
     filesystem_invocation_mcp: FilesystemMcp, monkeypatch: pytest.MonkeyPatch, failure: str,
 ) -> None:
     async with Client(filesystem_invocation_mcp.server) as client:
-        root = await root_id(client)
-        summary = RestrictedNodeSharingSummary(node_id=UUID(root) if failure == "duplicate" else uuid4(), can_share=False)
+        owned = await create_node(client, await root_id(client), "owned", "directory")
+        summary = RestrictedNodeSharingSummary(node_id=UUID(owned) if failure == "duplicate" else uuid4(), can_share=False)
         sharing = Mock(spec=FilesystemSharing)
         sharing.summarize_nodes = AsyncMock(
             return_value=NodeSharingSummaries(nodes=() if failure == "missing" else (summary, summary) if failure == "duplicate" else (summary,)),
             side_effect=RuntimeError("secret policy") if failure == "error" else None,
         )
         monkeypatch.setattr(filesystem_invocation_mcp.services, "sharing", lambda: sharing)
-        result = await client.call_tool("filesystem_browse", {"operation": "stat", "target": {"type": "root"}}, raise_on_error=False)
+        tool, arguments = request("stat", owned)
+        result = await client.call_tool(tool, arguments, raise_on_error=False)
+    sharing.summarize_nodes.assert_awaited_once_with(filesystem_invocation_mcp.callers.current.get(), (UUID(owned),))
     assert result.is_error
     assert result.content[0].text == "filesystem_operation_failed: Filesystem operation failed."
     assert result.structured_content is None
 
 
 @pytest.mark.asyncio
-async def test_empty_legacy_children_uses_one_empty_batch(filesystem_invocation_mcp: FilesystemMcp, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_empty_legacy_children_skips_sharing_batch(filesystem_invocation_mcp: FilesystemMcp, monkeypatch: pytest.MonkeyPatch) -> None:
     async with Client(filesystem_invocation_mcp.server) as client:
         root = await root_id(client)
         recorder = RecordingSharing(filesystem_invocation_mcp.services.sharing())
         monkeypatch.setattr(filesystem_invocation_mcp.services, "sharing", lambda: recorder)
         result = await client.call_tool("list_filesystem_children", {"parent_id": root})
     assert result.structured_content == {"nodes": []}
-    assert recorder.calls == [(filesystem_invocation_mcp.callers.current.get(), ())]
+    assert recorder.calls == []
 
 
 @pytest.mark.asyncio

@@ -8,7 +8,7 @@ from fastmcp.server.dependencies import get_access_token
 
 from umbod.core.callers import AuthenticationProvenance, CallerContext, SubjectIdentity
 from umbod.core.usage.models import UsageOwnership
-from umbod.mcp.auth.agent_tokens import effective_oauth_provider, verified_agent_identity
+from umbod.mcp.auth.agent_tokens import effective_oauth_provider, verified_managed_attribution
 from umbod.mcp.auth.caller import authentication_provenance_for_token, caller_context_from_access_token
 from umbod.mcp.logging.audit.event import (
     McpAnonymousAuditActor,
@@ -16,7 +16,7 @@ from umbod.mcp.logging.audit.event import (
     McpAuditClientMetadata,
     McpAuthenticatedAuditActor,
 )
-from umbod.mcp.signals.events import McpInvocationActor
+from umbod.mcp.signals.events import McpInvocationActor, McpManagedInvocationActor
 from umbod.mcp.usage.identity import resolve_mcp_usage_owner
 
 _USER_ID_FALLBACK_FIELDS = ("email", "preferred_username")
@@ -73,10 +73,14 @@ def audit_identity_from_invocation_actor(actor: McpInvocationActor) -> McpAuditI
         if actor.authenticated_user_id is not None
         else _AnonymousUserIdentity()
     )
+    target = (
+        {"target_kind": actor.target_kind, "target_id": actor.target_id}
+        if isinstance(actor, McpManagedInvocationActor) else {}
+    )
     return McpAuditIdentity(
         actor=_audit_actor(identity),
         client=McpAuditClientMetadata(
-            _present_metadata(client_id=actor.agent_client_id, session_id=actor.session_id)
+            _present_metadata(client_id=actor.agent_client_id, session_id=actor.session_id, **target)
         ),
     )
 
@@ -94,11 +98,25 @@ def _request_identity_snapshot(fastmcp_context: object) -> _RequestIdentitySnaps
     server = getattr(fastmcp_context, "fastmcp", None)
     provider = getattr(server, "auth", None)
     token = get_access_token()
+    context = _framework_context_snapshot(fastmcp_context)
+    managed = verified_managed_attribution(provider, token)
+    if managed is not None:
+        actor = McpManagedInvocationActor(
+            target_kind=managed.target_kind,
+            target_id=managed.target_id,
+            agent_client_id=managed.target_id if managed.legacy_client_id else None,
+            session_id=context.session_id,
+        )
+        identity = audit_identity_from_invocation_actor(actor)
+        client = McpAuditClientMetadata(
+            _present_metadata(**identity.client.attributes, request_id=context.request_id)
+        )
+        return _RequestIdentitySnapshot(identity.actor, client, actor)
     oauth_provider = effective_oauth_provider(provider, token)
     snapshot = _access_token_snapshot(provider, token, oauth_provider)
     configured_issuer = getattr(server, 'usage_identity_issuer', '')
     return _normalize_request_identity(
-        snapshot, _framework_context_snapshot(fastmcp_context),
+        snapshot, context,
         resolve_mcp_usage_owner(
             snapshot.caller, oauth_provider,
             configured_issuer if isinstance(configured_issuer, str) else '',
@@ -147,9 +165,8 @@ def _access_token_snapshot(
 ) -> _AccessTokenSnapshot:
     authentication = authentication_provenance_for_token(provider, token)
     caller = caller_context_from_access_token(token, authentication)
-    if authentication in {AuthenticationProvenance.AGENT_CREDENTIAL, AuthenticationProvenance.UNAVAILABLE}:
-        identity = verified_agent_identity(provider, token)
-        return _AccessTokenSnapshot(caller, {}, identity.agent_id if identity is not None else None)
+    if authentication in {AuthenticationProvenance.MANAGED_CREDENTIAL, AuthenticationProvenance.UNAVAILABLE}:
+        return _AccessTokenSnapshot(caller, {}, None)
     claims = getattr(token, "claims", None)
     client_field = "original_client_id" if oauth_provider is not provider else "client_id"
     client_id = getattr(token, client_field, None)

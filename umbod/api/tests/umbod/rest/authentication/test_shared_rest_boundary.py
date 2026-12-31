@@ -1,12 +1,16 @@
 import json
 from typing import Annotated
+from unittest.mock import Mock
 
 import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 from starlette.routing import Mount
 
+from tests.umbod.core.permissions.connector_grants.service_target import ServiceAdapter
 from umbod.config import AppConfig
+from umbod.core.group_grants.registry import BearerBinding, IdentityRegistration, IdentityRegistrations
+from umbod.core.identity.agent_target import AGENT_IDENTITY
 from umbod.core.callers import CallerContext
 from umbod.rest.authentication.authorization import JwtClaims, JwtVerificationError
 from umbod.rest.authentication.deps import get_caller_context, get_verified_access_claims
@@ -68,6 +72,60 @@ def test_default_local_caller_is_identical_across_every_rest_area(
         assert observations[0]["claims"]["iss"] == "urn:umbod:local"
         assert observations[0]["claims"]["groups"] == ["admin"]
         assert client.get("/api/probe", headers={"Authorization": "Bearer " + forged}).json() == observations[0]
+
+
+def test_reserved_bearers_never_enter_simulated_rest_authentication(local_settings: AppConfig) -> None:
+    binding = BearerBinding(
+        "service", lambda raw: raw.startswith("service-") or raw == "umbod_agent_v1_invalid",
+        Mock(side_effect=AssertionError), False,
+    )
+    identities = IdentityRegistrations((
+        AGENT_IDENTITY, IdentityRegistration(ServiceAdapter().registration(), binding),
+    ))
+    settings = local_settings.model_copy(update={
+        "admin_authentication": local_settings.admin_authentication.model_copy(
+            update={"jwt_header_name": "X-Workspace-Token"},
+        ),
+    })
+    app = create_app(settings, identities=identities)
+    install_probes(app)
+    with TestClient(app) as client:
+        control = client.get("/api/me/probe", headers={"Authorization": "Bearer ordinary"})
+        assert control.json()["caller"]["authentication"] == "local_simulation"
+        catalogue = client.get("/api/admin/permissions/targets")
+        assert catalogue.status_code == 200
+        assert {entry["kind"] for entry in catalogue.json()["targets"]} == {
+            entry.target.kind for entry in identities.entries
+        }
+        for path, token in (
+            ("/api/me/probe", "service-invalid"),
+            ("/api/admin/probe", "umbod_agent_v1_invalid"),
+            ("/api/probe", "umbod_agent_v1_"),
+        ):
+            reserved = f"Bearer {token}"
+            for headers in (
+                [("Authorization", reserved)],
+                [("X-Workspace-Token", reserved), ("Authorization", "ordinary")],
+                [("X-Workspace-Token", "ordinary"), ("X-Workspace-Token", reserved)],
+            ):
+                denied = client.get(path, headers=headers)
+                assert denied.status_code == 401
+                assert denied.headers["cache-control"] == "no-store"
+                assert denied.json() == {"detail": "Unauthorized"}
+
+
+def test_simulated_non_admin_cannot_replace_managed_permissions(local_settings: AppConfig) -> None:
+    settings = local_settings.model_copy(update={
+        "admin_authentication": local_settings.admin_authentication.model_copy(
+            update={"simulated_admin": False},
+        ),
+    })
+    path = f"/api/admin/permissions/targets/agent/{'0' * 32}/connector-grants"
+    with TestClient(create_app(settings)) as client:
+        denied = client.put(path, json={"expected_revision": 0, "direct": []})
+    assert denied.status_code == 403
+    assert denied.json() == {"detail": "Forbidden"}
+    assert denied.headers["cache-control"] == "no-store"
 
 
 class CountingVerifier:

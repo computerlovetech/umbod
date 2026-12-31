@@ -26,6 +26,7 @@ from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from tests.persistence_runtime import create_inmemory_runtime
 from umbod.config import AppConfig, load_app_config_without_env_file
 from umbod.config.group_membership import ConfiguredGroupMembershipSource
+from tests.support.filesystem.namespaces import namespace_access
 from umbod.core.activation import ActivationStatus, CapabilityRef
 from umbod.core.callers import GroupMembership
 from umbod.core.callers.membership import GroupMembershipResolver
@@ -33,16 +34,17 @@ from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.core.connectors.downstream_mcp.models import DiscoveredToolWithoutOutputSchema, NoAuthConnectorDefinition, NoAuthCredentialState, ToolCatalogSnapshot, ToolIdentity
 from umbod.core.connectors.downstream_mcp.stores import create_downstream_mcp_stores
 from umbod.core.connectors.downstream_mcp.stores import ReplaceToolCatalog, SaveConnectorDefinition, SaveCredential
-from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceGroupAccess
+from umbod.core.filesystem.namespaces import CreateSharedNamespace
 from umbod.infrastructure import create_filesystem_namespace_management
 from umbod.core.capabilities.tools.refs import ConnectorToolRef
 from umbod.core.connectors.downstream_mcp.personal.connections import PersonalCaller
 from umbod.core.groups import RegisterGroup
 from umbod.core.groups.stores.composition import create_group_management
-from tests.support.connector_permissions import permission_grants
+from tests.support.connector_permissions import register_group_with_grants
+from tests.support.persistence_reads import RecordingReadSession
 from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from umbod.core.permissions.domain import ConnectorCapabilityRef
-from umbod.core.permissions.factories import create_group_permission_store
+from umbod.core.permissions.stores.reads import PERMISSION_READ_BATCH_SIZE
 from umbod.mcp.auth.capability_permissions import PersistedCapabilityAuthority
 from umbod.core.persistence import PersistenceRuntime
 from tests.support.provider_group_mappings import reset_mappings, set_mappings
@@ -105,16 +107,37 @@ async def build_test_server(
 
 
 @pytest.mark.asyncio
+async def test_legacy_claim_grant_evidence_is_batched_and_uses_only_exact_sources(
+    persistence: PersistenceRuntime, entra_settings: AppConfig,
+) -> None:
+    authority = PersistedCapabilityAuthority(
+        FastMCP("legacy"), ConfiguredGroupMembershipSource(entra_settings, persistence.database), ("groups",),
+    )
+    groups = [f"member-{index:04}" for index in range(PERMISSION_READ_BATCH_SIZE + 1)]
+    token = AccessToken(token="accepted", client_id="local", scopes=[], claims={"groups": groups})
+    ref = ConnectorCapabilityRef("weather", "tool", "forecast")
+    for group in (groups[0], groups[-1]):
+        await register_group_with_grants(persistence.database, group, (), (ref,))
+    sibling = ConnectorCapabilityRef("weather", "prompt", "forecast")
+    await register_group_with_grants(persistence.database, groups[1], (), (sibling,))
+    async with persistence.database.read_session() as session:
+        recorded = RecordingReadSession(session)
+        grants = await authority.exact_grants(recorded, token, ref)
+    assert grants is not None
+    assert grants.groups == {groups[0], groups[-1]}
+    assert len(grants.grant_ids) == 2
+    assert (recorded.find_many_calls, recorded.find_one_calls) == (2, 0)
+
+
+@pytest.mark.asyncio
 async def test_persisted_authority_rechecks_oidc_mapping_for_the_same_token(
     persistence: PersistenceRuntime, entra_settings: AppConfig,
 ) -> None:
-    await create_group_management(persistence.database).register_group(RegisterGroup(group_id="internal"))
-    mapping = create_provider_group_mappings_service(persistence.database)
-    saved = await set_mappings(mapping, (_GROUP_RULE,))
     await _publish_shared_connector(entra_settings, persistence)
     ref = ConnectorCapabilityRef("weather", "tool", "forecast")
-    store = await create_group_permission_store(persistence.database)
-    await store.update_group_permissions(permission_grants("internal", ("weather",), (ref,)))
+    await register_group_with_grants(persistence.database, "internal", ("weather",), (ref,))
+    mapping = create_provider_group_mappings_service(persistence.database)
+    saved = await set_mappings(mapping, (_GROUP_RULE,))
     permissions = InMemoryGroupConnectorToolPermissions(group_claim_fields=(_PERMISSION_CLAIM,))
     server = await build_test_server(entra_settings, persistence, permissions)
     authority = PersistedCapabilityAuthority(
@@ -126,10 +149,10 @@ async def test_persisted_authority_rechecks_oidc_mapping_for_the_same_token(
         claims={"iss": _ISSUER, "sub": "member", _PERMISSION_CLAIM: ["external"]},
     )
     async with persistence.database.read_session() as session:
-        assert await authority.allows(session, token, ref)
+        assert await authority.exact_grants(session, token, ref) is not None
     await reset_mappings(persistence.database, saved)
     async with persistence.database.read_session() as session:
-        assert not await authority.allows(session, token, ref)
+        assert await authority.exact_grants(session, token, ref) is None
 
 
 def _wire_token_transport(app: ASGIApp, path: str, bearer: str) -> StreamableHttpTransport:
@@ -227,7 +250,7 @@ async def test_public_http_messages_resolve_once_and_revocation_applies_on_open_
     await create_group_management(persistence.database).register_group(RegisterGroup(group_id="internal"))
     filesystems = create_filesystem_namespace_management(database=persistence.database, issuer=_ISSUER)
     namespace = await filesystems.create(CreateSharedNamespace(
-        name="Shared reference", groups=[NamespaceGroupAccess(group_id="internal", access="read")],
+        name="Shared reference", access_changes=[await namespace_access(persistence.database, "internal", "read")],
     ))
     mapping = create_provider_group_mappings_service(persistence.database)
     saved = await set_mappings(mapping, (_GROUP_RULE,))

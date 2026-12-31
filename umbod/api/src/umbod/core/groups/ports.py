@@ -6,6 +6,7 @@ from umbod.core.persistence import ReadSession
 from .models import (
     Group,
     GroupAlreadyExists,
+    GroupCatalogueEntry,
     GroupDeletionAllowed,
     GroupDeletionPolicyRejection,
     GroupInstance,
@@ -55,6 +56,10 @@ class GroupCatalogueSession(Protocol):
     async def is_in_use(self, group_id: str) -> bool: ...
 
     async def remove(self, target: PreparedGroupDeletion) -> GroupDeleted | GroupNotFound: ...
+
+
+class GroupCatalogueReader(Protocol):
+    async def list_catalogue(self) -> tuple[GroupCatalogueEntry, ...]: ...
 
 
 class GroupCatalogue(Protocol):

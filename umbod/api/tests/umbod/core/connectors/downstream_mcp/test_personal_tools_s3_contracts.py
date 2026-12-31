@@ -32,7 +32,9 @@ from umbod.core.connectors.downstream_mcp.personal.tools import (
 from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test as create_downstream_mcp_stores
 from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery
 from umbod.core.connectors.downstream_mcp.stores.personal.tools.policies import PersonalToolPolicyStoreService
-from umbod.core.permissions.stores.schema import CAPABILITY_PERMISSION_TABLE, CONNECTOR_PERMISSION_TABLE, GroupCapabilityPermissionKey, GroupCapabilityPermissionRecord
+from umbod.core.permissions.domain import CapabilityPermissionUpdate, ConnectorCapabilityRef
+from umbod.core.permissions.stores.capability_grants import apply_capability_updates
+from umbod.core.permissions.stores.schema import CAPABILITY_PERMISSION_TABLE, CONNECTOR_PERMISSION_TABLE, CapabilityRecipient
 from umbod.core.persistence import AllFields, DeleteQuery, NoFilter, Query, TransactionMode, Unordered, UpsertCommand
 
 __all__ = ["runtime_case"]
@@ -51,7 +53,10 @@ async def replace_policy(case: RuntimeCase, tools: tuple[DiscoveredTool, ...]) -
 async def enable_tool(case: RuntimeCase, name: str) -> None:
     await case.bundle.activations.set_status(CapabilityRef(connector_kind="downstream_mcp", connector_id="personal", capability_kind="tool", capability_key=name), ActivationStatus.ENABLED)
     async with case.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-        await session.upsert(CAPABILITY_PERMISSION_TABLE, UpsertCommand(key=GroupCapabilityPermissionKey(group_id="team", connector_id="personal", capability_kind="tool", capability_key=name), row=GroupCapabilityPermissionRecord(grant_id=uuid4().hex, group_id="team", connector_id="personal", capability_kind="tool", capability_key=name)))
+        await apply_capability_updates(
+            session, CapabilityRecipient(target_kind="group", target_id="team"),
+            (CapabilityPermissionUpdate(ConnectorCapabilityRef("personal", "tool", name), "enabled"),),
+        )
 
 
 async def save_matches(case: RuntimeCase, policy: PersonalToolPolicy) -> SavePersonalToolObservation:
@@ -204,6 +209,32 @@ async def test_owner_inventory_reader_defers_connector_grant_filtering_to_mcp(ru
     async with runtime_case.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
         await session.delete(CONNECTOR_PERMISSION_TABLE, DeleteQuery(NoFilter()))
     assert len(await read_available(runtime_case.bundle, runtime_case.query)) == 1
+
+
+@pytest.mark.asyncio
+async def test_personal_admission_cannot_use_an_agent_grant_for_a_matching_group_id(runtime_case: RuntimeCase) -> None:
+    policy = await replace_policy(runtime_case, (approved_tool("read"),))
+    await enable_tool(runtime_case, "read")
+    await save_matches(runtime_case, policy)
+    agent_id = uuid4().hex
+    command = AdmitPersonalTool(
+        query=runtime_case.query.model_copy(update={"group_ids": ("team", agent_id)}),
+        identity=CapabilityIdentity(connector_kind="downstream_mcp", connector_id="personal", capability_kind="tool", capability_key="read"),
+        inventory_revision=(await read_available(runtime_case.bundle, runtime_case.query))[0].inventory_revision,
+        fingerprint=contract_fingerprint(policy.tools[0]),
+    )
+    access = runtime_case.bundle.personal_tool_access
+    assert (await access.admit(command)).tool == policy.tools[0]
+    ref = ConnectorCapabilityRef("personal", "tool", "read")
+    async with runtime_case.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        await apply_capability_updates(
+            session, CapabilityRecipient(target_kind="group", target_id="team"), (CapabilityPermissionUpdate(ref, "disabled"),),
+        )
+        await apply_capability_updates(
+            session, CapabilityRecipient(target_kind="agent", target_id=agent_id), (CapabilityPermissionUpdate(ref, "enabled"),),
+        )
+    with pytest.raises(PersonalRuntimeUnavailable):
+        await access.admit(command)
 
 
 @pytest.mark.asyncio

@@ -15,7 +15,7 @@ description: "Operator settings, validation and conversion into runtime applicat
 - [defaults.py](./defaults.py) — Configuration defaults.
 - [derive.py](./derive.py) — Configuration loading and durable storage checks for API and MCP startup.
 - [group_membership.py](./group_membership.py) — Loads provider mapping rules and registered Umbod group IDs for caller resolution.
-- [identity_policy.py](./identity_policy.py) — Shared local identity eligibility and filesystem managed-issuer selection.
+- [identity_policy.py](./identity_policy.py) — Issuer-bound identity registrations, local identity eligibility and filesystem managed-issuer selection.
 - [inspection.py](./inspection.py) — Redacted inspection.
 - [mcp_administrator.py](./mcp_administrator.py) — Administrator listener settings and reserved port validation.
 - [operator.py](./operator.py) — Deployment storage (SQLite by default or PostgreSQL), validated preview byte limits, public collector URLs and fail-closed filesystem backend combinations.

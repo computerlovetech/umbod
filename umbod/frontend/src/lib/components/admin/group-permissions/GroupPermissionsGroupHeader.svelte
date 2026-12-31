@@ -1,14 +1,14 @@
 <script lang="ts">
+  import { initials } from './permission-presentation.js';
   import type { Snippet } from 'svelte';
 
-  let { groupId, label, description, badge }: {
+  let { groupId, label, description, badge, identityLabel = 'Group' }: {
     groupId: string;
+    identityLabel?: string;
     label: string;
     description: string;
     badge?: Snippet;
   } = $props();
-
-  const initials = (value: string): string => value.trim().split(/\s+/).slice(0, 2).map((word) => word.slice(0, 1)).join('').toUpperCase() || '?';
 </script>
 
 <header class="group-header">
@@ -16,7 +16,7 @@
   <div>
     <h3>{label}</h3>
     {#if description}<p>{description}</p>{/if}
-    <p>Group ID: <code>{groupId}</code></p>
+    <p>{identityLabel} ID: <code>{groupId}</code></p>
   </div>
   {#if badge}{@render badge()}{/if}
 </header>

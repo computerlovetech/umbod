@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+
 from fastmcp import FastMCP
 from fastmcp.server.dependencies import get_access_token
 
@@ -11,10 +13,50 @@ from umbod.core.filesystem import Principal, PrincipalType
 from umbod.core.filesystem.authorization import (
     FilesystemIdentityResolver, LocalDevelopmentIdentityResolver, VerifiedIdentityResolver,
 )
+from umbod.core.filesystem.authorization.errors import PermissionDenied
+from umbod.core.filesystem.authorization.managed import FilesystemCaller, ManagedFilesystemCaller
+from umbod.core.filesystem.activation import filesystem_activation
+from umbod.core.group_grants.registry import GrantTargetNotFound, GrantTargetRegistry
+from umbod.core.persistence import Database, PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError
+from umbod.core.system_settings.store import read_settings_in_session
+from umbod.mcp.auth.agent_tokens import PublicManagedMultiAuth, is_managed_access_token
 from umbod.mcp.auth.local_test_auth import SingleTestUserOAuthProvider
-from umbod.mcp.auth.membership import McpAccessTokenAvailability, capture_mcp_caller
+from umbod.mcp.auth.membership import McpAccessTokenAvailability, capture_mcp_caller, verified_grant_context
+from umbod.mcp.connector_scope import current_request_connector_scope
 
 from .ports import FilesystemCallerCapture, FilesystemGroupClaimFields
+
+
+@dataclass(frozen=True, slots=True)
+class PublicFilesystemCallers:
+    server: FastMCP
+    auth: PublicManagedMultiAuth
+    issuer: str
+    humans: FilesystemCallerCapture
+    database: Database
+
+    def capture(self) -> FilesystemCaller:
+        token = get_access_token()
+        if self.server.auth is not self.auth:
+            raise PermissionDenied()
+        if token is None or not is_managed_access_token(self.auth, token):
+            return self.humans.capture()
+        context = verified_grant_context(self.server, token)
+        if context is None or not self.issuer.strip() or current_request_connector_scope():
+            raise PermissionDenied()
+        return ManagedFilesystemCaller(context.credential, self.auth.registry, self.issuer)
+
+    async def enabled(self, caller: ManagedFilesystemCaller) -> bool:
+        target = caller.credential.target
+        try:
+            caller.registry.require_recipient(target, "filesystem")
+            async with self.database.read_session() as session:
+                return (
+                    (await read_settings_in_session(session)).mcp_filesystem_enabled
+                    and (await filesystem_activation(session, target, registry=caller.registry))[0]
+                )
+        except (GrantTargetNotFound, PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError, ValueError):
+            return False
 
 
 class CurrentFilesystemCallerCapture:
@@ -54,7 +96,7 @@ class PackagedLocalFilesystemCallerCapture:
 
 
 def configure_filesystem_identity(
-    settings: AppConfig, server: FastMCP, claim_fields: FilesystemGroupClaimFields,
+    settings: AppConfig, server: FastMCP, claim_fields: FilesystemGroupClaimFields, *, registry: GrantTargetRegistry,
 ) -> tuple[FilesystemCallerCapture, FilesystemIdentityResolver]:
     callers = CurrentFilesystemCallerCapture(server, claim_fields)
     if not (
@@ -63,7 +105,7 @@ def configure_filesystem_identity(
         and settings.mcp.auth_mode == "single_test_user"
         and type(server.auth) is SingleTestUserOAuthProvider
     ):
-        return callers, VerifiedIdentityResolver()
+        return callers, VerifiedIdentityResolver(registry=registry)
     auth = settings.admin_authentication
     subject = SubjectIdentity(issuer=DeclaredIssuer(value=LOCAL_DEVELOPMENT_ISSUER), subject=auth.simulated_user_id)
     groups = GroupMembership(group_ids=(auth.required_membership,) if (

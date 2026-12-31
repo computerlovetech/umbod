@@ -3,8 +3,9 @@
   import { getGroupPermissionsWorkspace } from '#lib/components/admin/group-permissions/group-permissions-context.js';
 
   const workspace = getGroupPermissionsWorkspace();
+  const state = $derived(workspace.managed?.namespaces ?? workspace.group?.namespaces);
 </script>
 
 <svelte:head><title>Shared namespaces · Permissions</title></svelte:head>
 
-<NamespacePermissions state={workspace.namespaces} />
+{#if state}<NamespacePermissions {state} />{/if}

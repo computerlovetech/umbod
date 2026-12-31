@@ -4,7 +4,13 @@ import type { CatalogueGroup } from '#lib/admin/groups/domain/schemas.js';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
 import { GroupsState } from './groups-state.svelte';
 
-const group: CatalogueGroup = { group_id: ' exact /../ provider ', label: 'Operators', description: 'Manage reports', revision: 1 };
+const group: CatalogueGroup = { instance_id: 'a'.repeat(32), group_id: ' exact /../ provider ', label: 'Operators', description: 'Manage reports', revision: 1 };
+
+function expectCreated(groups: readonly CatalogueGroup[]): void {
+  expect(groups).toHaveLength(1);
+  expect(groups[0].instance_id).toMatch(/^[0-9a-f]{32}$/);
+  expect(groups[0]).toEqual({ ...group, instance_id: groups[0].instance_id });
+}
 
 describe('central group management', () => {
   it('creates groups with exact IDs and trimmed labels', async (): Promise<void> => {
@@ -15,8 +21,8 @@ describe('central group management', () => {
     state.setLabel('  Operators  ');
     state.setDescription(group.description);
     await state.save();
-    expect(await api.list()).toEqual([group]);
-    expect(state.groups).toEqual([group]);
+    expectCreated(state.groups);
+    expect(state.groups).toEqual(await api.list());
     expect(state.formOpen).toBe(false);
   });
   it('validates and detects duplicates before dispatch and preserves the draft', async (): Promise<void> => {
@@ -47,13 +53,13 @@ describe('central group management', () => {
     state.setDescription('My draft description');
     await api.create({ group_id: group.group_id, label: group.label, description: group.description });
     await state.save();
-    expect(state.groups).toEqual([group]);
+    expectCreated(state.groups);
     expect(state.formOpen).toBe(true);
     expect(state.label).toBe('My draft');
     expect(state.description).toBe('My draft description');
     expect(state.error).toContain('This Group ID now exists with different metadata.');
     expect(state.message).toBe('');
-    expect(await api.list()).toEqual([group]);
+    expect(await api.list()).toEqual(state.groups);
   });
   it('reconciles a same-metadata concurrent idempotent registration', async (): Promise<void> => {
     const api = new InMemoryGroupCatalogue();
@@ -64,7 +70,7 @@ describe('central group management', () => {
     state.setDescription(group.description);
     await api.create({ group_id: group.group_id, label: group.label, description: group.description });
     await state.save();
-    expect(state.groups).toEqual([group]);
+    expectCreated(state.groups);
     expect(state.formOpen).toBe(false);
     expect(state.message).toContain('Group saved');
   });
@@ -95,6 +101,20 @@ describe('central group management', () => {
     expect(state.conflict).toBe(false);
     await state.save();
     expect(state.groups[0]).toEqual({ ...group, label: 'My draft', description: 'My description', revision: 3 });
+  });
+  it('does not rebind a conflicting draft to a recreated group', async (): Promise<void> => {
+    const replacement = { ...group, instance_id: 'b'.repeat(32), revision: 2 };
+    const api = new InMemoryGroupCatalogue([replacement]);
+    const state = new GroupsState(api, [group]);
+    state.edit(group);
+    state.setLabel('Draft');
+    await state.save();
+    expect(state.conflict).toBe(true);
+    await state.reloadRevision();
+    expect(state.missing).toBe(true);
+    expect(state.canSave).toBe(false);
+    expect(state.label).toBe('Draft');
+    expect(state.groups).toEqual([replacement]);
   });
   it.each([404, 500])('preserves the draft on save failure %s', async (status): Promise<void> => {
     const api = new InMemoryGroupCatalogue([group]);

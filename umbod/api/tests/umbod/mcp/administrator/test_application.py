@@ -12,6 +12,7 @@ from jsonschema import Draft202012Validator
 from mcp.types import Tool
 
 from tests.support.sdk_revision_application import AUTHOR, BASELINE_SOURCE, RevisionApplyScenario, RevisionTestRuntime, mixed_revision
+from umbod.config.identity_policy import application_identities
 from umbod.core.connectors.sdk.managed.models import ManagedConnectorReceipt
 from umbod.core.administrator.connector_configuration.service import AdministratorConnectorConfigurationService
 from umbod.core.connectors.sdk.managed.ports import ManagedCatalogUnavailable
@@ -64,7 +65,7 @@ async def test_admin_server_registers_distinct_tool_owners(telemetry: McpTelemet
     settings = application_settings()
     persistence = ConfiguredPersistenceRuntimeProvider(settings.connector_store).create()
     try:
-        server = await build_administrator_mcp(settings, persistence, telemetry=telemetry)
+        server = await build_administrator_mcp(settings, persistence, telemetry=telemetry, registry=application_identities(settings).registry)
         tools = await server.local_provider.list_tools()
         owners = {tool.name: tool.owner for tool in tools if isinstance(tool, ObservedFunctionTool)}
         assert owners == {
@@ -100,7 +101,6 @@ async def test_managed_exposure_respects_uploaded_file_constraints(
     inspect = {"request": {"operation": "read_connector_configuration", "connector": connector}}
     mode = "direct" if direct_only else "deferred"
     policy = {"mode": mode, "groups": {"team": {"mode": "code_mode"}}}
-    change = {"operation": "set_tool_exposure", "expected_revision": 0, "policy": policy}
 
     async def provision(database: Database) -> None:
         connector.update(await submit_connector(database, direct_only=direct_only))
@@ -114,6 +114,13 @@ async def test_managed_exposure_respects_uploaded_file_constraints(
     ) as client:
         before = (await client.call_tool("admin_inspect", inspect)).structured_content["result"]["result"]
         assert before["exposure"] == {"revision": 0, "policy": {"mode": mode, "groups": {}}}
+        group = await client.call_tool("admin_inspect", {"request": {"operation": "read_group_grants", "group_id": "team"}})
+        change = {
+            "operation": "patch_group_grant", "group_id": "team", "instance_id": group.structured_content["result"]["result"]["instance_id"],
+            "patch": {"operation": "patch_connectors", "exposures": [
+                {"connector_id": connector["connector_id"], "mode": "code_mode", "expected_revision": 0},
+            ]},
+        }
         updated = await client.call_tool("admin_apply", {"request": {
             **update_connector([change]), "connector": connector,
         }}, raise_on_error=False)
@@ -200,7 +207,12 @@ async def test_dedicated_sdk_actions_reject_missing_connectors_and_unsupported_p
     policy = policy_operation("tool")
     description = {"operation": "set_capability_description", "description": "Find records", "expected_revision": 0}
     restore = {"operation": "use_system_capability_description", "expected_revision": 1}
-    exposure = {"operation": "set_tool_exposure", "policy": {"mode": "direct", "groups": {}}, "expected_revision": 0}
+    exposure = {
+        "operation": "patch_group_grant", "group_id": "team", "instance_id": "a" * 32,
+        "patch": {"operation": "patch_connectors", "exposures": [
+            {"connector_id": connector["connector_id"], "mode": "inherit", "expected_revision": 0},
+        ]},
+    }
     async with application(settings, telemetry) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
         schema = next(tool.input_schema for tool in await client.list_tools() if tool.name == "admin_apply")
         validator = Draft202012Validator(schema)
@@ -227,7 +239,10 @@ async def test_dedicated_sdk_actions_reject_missing_connectors_and_unsupported_p
             policy_operation("prompt"), {**policy, "mode": "automatic"}, {**description, "description": "x" * 301},
             {"operation": "update_group_permissions", "group_id": "team", "connector_status": "enabled"},
             *({key: value for key, value in item.items() if key != "expected_revision"}
-              for item in (policy, description, restore, exposure)),
+              for item in (policy, description, restore)),
+            {**exposure, "patch": {"operation": "patch_connectors", "exposures": [
+                {"connector_id": connector["connector_id"], "mode": "inherit"},
+            ]}},
         ):
             request = {**update_connector([activation, operation]), "connector": connector}
             assert not validator.is_valid({"request": request})
@@ -299,21 +314,22 @@ async def test_dedicated_application_exposes_only_administrator_tools(telemetry:
 @pytest.mark.asyncio
 @pytest.mark.parametrize("operation", ["create_namespace", "update_namespace"])
 async def test_unknown_namespace_group_preserves_mcp_guidance_and_state(
-    operation: str, telemetry: McpTelemetryDependencies,
+    operation: str, telemetry: McpTelemetryDependencies, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr("umbod.mcp.administrator.operations.namespaces.current_administrator_is_verified", lambda: True)
     settings = application_settings()
     settings = settings.model_copy(update={
         "oidc": settings.oidc.model_copy(update={"issuer_url": "https://issuer.example.test"}),
     })
     request: dict[str, Any] = {
         "operation": operation,
-        "namespace": {"name": "Changed", "groups": [{"group_id": "unregistered", "access": "read"}]},
+        "namespace": {"name": "Changed", "access_changes": [{"group_id": "unregistered", "instance_id": "a" * 32, "access": "read"}]},
     }
     expected_namespaces = []
     async with application(settings, telemetry) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
         if operation == "update_namespace":
             created = await client.call_tool("admin_apply", {"request": {
-                "operation": "create_namespace", "namespace": {"name": "Shared", "groups": []},
+                "operation": "create_namespace", "namespace": {"name": "Shared", "access_changes": []},
             }})
             original = created.structured_content["result"]["result"]
             expected_namespaces.append(original)
@@ -325,12 +341,12 @@ async def test_unknown_namespace_group_preserves_mcp_guidance_and_state(
     assert result.is_error
     guidance = result.meta["computerlove.tech/umbod"]["guidance"]
     assert guidance["error"] == {
-        "code": "namespace_invalid",
-        "message": "Check the namespace name and registered group assignments.",
+        "code": "group_instance_changed",
+        "message": "The group registration changed or no longer exists. Review read_group_grants and list_namespaces before editing.",
         "issues": [],
     }
-    assert guidance["operation_state"] == "unknown"
-    assert guidance["recovery"]["retry"] == "inspect_before_retry"
+    assert guidance["operation_state"] == "not_started"
+    assert guidance["recovery"]["retry"] == "after_correction"
     assert listed.structured_content["result"]["result"] == expected_namespaces
 
 
@@ -408,7 +424,6 @@ async def descriptors(descriptor_snapshot: tuple[str, ...] | None) -> dict[str, 
             {"operation": "read_connector_configuration", "connector": {"connector_kind": "sdk", "connector_id": f"sdk:{NAMESPACE_ID}"}},
             {"operation": "read_sdk_revision_status", "connector": {"connector_kind": "sdk", "connector_id": f"sdk:{NAMESPACE_ID}"}},
             {"operation": "read_personal_tools", "connector_id": "personal"},
-            {"operation": "read_group_permissions", "group_id": " Team "},
             {"operation": "read_group_grants", "group_id": " Team "},
             {"operation": "read_provider_group_mappings"},
             {"operation": "validate_skill_source", "source": {
@@ -447,16 +462,15 @@ async def descriptors(descriptor_snapshot: tuple[str, ...] | None) -> dict[str, 
             {"operation": "update_connector_configuration", "connector": {
                 "connector_kind": "sdk", "connector_id": f"sdk:{NAMESPACE_ID}",
             }, "desired_state": {"operations": [{
-                "operation": "set_tool_exposure", "expected_revision": 0,
-                "policy": {"mode": "deferred", "groups": {"team": {"mode": "code_mode"}}},
+                "operation": "patch_group_grant", "group_id": "team", "instance_id": "a" * 32,
+                "patch": {"operation": "patch_connectors", "exposures": [
+                    {"connector_id": f"sdk:{NAMESPACE_ID}", "mode": "code_mode", "expected_revision": 0},
+                ]},
             }]}},
-            {"operation": "update_internal_tool_exposure", "provider": "agent-behaviour", "expected_revision": 0,
-             "policy": {"mode": "code_mode", "groups": {}}},
+            {"operation": "patch_group_grant", "group_id": "ops", "instance_id": "a" * 32,
+             "patch": {"operation": "set_internal_exposure", "provider_key": "internal:agent-behaviour", "expected_revision": 0, "mode": "code_mode"}},
             {"operation": "update_personal_tools", "connector_id": "personal", "expected_revision": "unconfigured",
              "operations": [{"capability_key": "lookup", "fingerprint": "a" * 64, "activation_status": "enabled"}]},
-            {"operation": "update_group_permissions", "group_id": "engineering", "connectors": [
-                {"connector_id": "existing", "permission_status": "enabled"},
-            ]},
             {"operation": "create_group", "group_id": "ops", "label": "Operations", "description": "Read-only operational insight"},
             {"operation": "update_group", "group_id": "ops", "label": "Operations", "description": "", "expected_revision": 1},
             {"operation": "delete_group", "group_id": "ops", "expected_revision": 1},
@@ -471,7 +485,7 @@ async def descriptors(descriptor_snapshot: tuple[str, ...] | None) -> dict[str, 
                 "operation": "reset", "expected_revision": "a" * 64,
             }},
             {"operation": "patch_group_grant", "group_id": "ops", "instance_id": "a" * 32,
-             "patch": {"operation": "grant", "resource": {"kind": "connector", "connector_id": "operations"}, "action": "access"}},
+             "patch": {"operation": "patch_connectors", "connectors": [{"connector_id": "operations", "permission_status": "enabled"}]}},
             {"operation": "update_connector_configuration", "connector": {"connector_kind": "sdk", "connector_id": f"sdk:{NAMESPACE_ID}"},
              "delete_sdk_target_binding": {
                  "target": {"kind": "http", "target_id": "api"}, "expected_active_revision_id": NAMESPACE_ID, "expected_binding_version": NAMESPACE_ID,
@@ -479,9 +493,9 @@ async def descriptors(descriptor_snapshot: tuple[str, ...] | None) -> dict[str, 
             {"operation": "delete_namespace", "namespace_id": NAMESPACE_ID, "expected_revision": 1, "expected_root_revision": 2},
             {"operation": "delete_connector", "connector": {"connector_kind": "downstream_mcp", "connector_id": "operations"}},
             {"operation": "delete_connector", "connector": {"connector_kind": "sdk", "connector_id": f"sdk:{NAMESPACE_ID}"}},
-            {"operation": "create_namespace", "namespace": {"name": "Shared", "groups": []}},
+            {"operation": "create_namespace", "namespace": {"name": "Shared", "access_changes": []}},
             {"operation": "update_namespace", "namespace_id": NAMESPACE_ID,
-             "namespace": {"name": "Shared", "groups": [], "expected_revision": 1}},
+             "namespace": {"name": "Shared", "access_changes": [], "expected_revision": 1}},
         )),
     ],
 )
@@ -537,14 +551,17 @@ def test_permission_patch_schema_keeps_grant_fields_visible_to_clients(descripto
     schema = descriptors["admin_apply"].input_schema
     patch = next(
         branch for branch in request_branches(schema)
-        if branch["properties"]["operation"]["const"] == "update_group_permissions"
+        if branch["properties"]["operation"]["const"] == "patch_group_grant"
     )
-    assert "anyOf" not in patch
-    assert set(patch["properties"]["capabilities"]["items"]["properties"]) == {"capability", "permission_status"}
+    variants = patch["properties"]["patch"]["oneOf"]
+    batch = next(item for item in variants if item["properties"]["operation"].get("const") == "patch_connectors")
+    assert set(batch["properties"]["capabilities"]["items"]["properties"]) == {
+        "connector_id", "capability_kind", "capability_key", "permission_status",
+    }
     validator = Draft202012Validator(schema)
-    empty = {"operation": "update_group_permissions", "group_id": "ops"}
-    assert not validator.is_valid({"request": empty})
-    assert not validator.is_valid({"request": {**empty, "connectors": [], "capabilities": []}})
+    empty = {"operation": "patch_group_grant", "group_id": "ops", "instance_id": "a" * 32}
+    for fields in ({}, {"connectors": [], "capabilities": []}):
+        assert not validator.is_valid({"request": {**empty, "patch": {"operation": "patch_connectors", **fields}}})
 
 
 def test_group_metadata_schema_describes_label_and_description_rules(descriptors: dict[str, Tool]) -> None:
@@ -584,8 +601,11 @@ def test_tools_list_limits_policy_to_tools_without_narrowing_other_capability_ki
         "capability_key": "lookup", "activation_status": "enabled",
     }
     permission = {
-        "operation": "update_group_permissions", "group_id": "engineering",
-        "capabilities": [{"capability_kind": kind, "capability_key": "lookup", "status": "enabled"}],
+        "operation": "patch_group_grant", "group_id": "engineering", "instance_id": "a" * 32,
+        "patch": {"operation": "patch_connectors", "capabilities": [{
+            "connector_id": CONNECTOR["connector_id"], "capability_kind": kind,
+            "capability_key": "lookup", "permission_status": "enabled",
+        }]},
     }
     assert validator.is_valid({"request": update_connector([policy])}) == (kind == "tool")
     validator.validate({"request": update_connector([activation, permission])})
@@ -599,7 +619,9 @@ def test_tools_list_limits_policy_to_tools_without_narrowing_other_capability_ki
         ({"description": ""}, False),
         ({"expected_root_revision": 2}, False),
         ({"description": "", "expected_root_revision": 0}, False),
-        ({"groups": [{"group_id": "engineering", "access": "write"}]}, False),
+        ({"groups": []}, False),
+        ({"access_changes": [{"group_id": " ops +/", "instance_id": "a" * 32, "access": "none"}]}, True),
+        ({"access_changes": [{"group_id": "engineering", "instance_id": "a" * 32, "access": "write"}]}, False),
     ],
 )
 def test_tools_list_publishes_both_namespace_update_shapes(
@@ -607,7 +629,7 @@ def test_tools_list_publishes_both_namespace_update_shapes(
 ) -> None:
     request = {
         "operation": "update_namespace", "namespace_id": NAMESPACE_ID,
-        "namespace": {"name": "Shared", "groups": [], "expected_revision": 1, **changes},
+        "namespace": {"name": "Shared", "access_changes": [], "expected_revision": 1, **changes},
     }
     assert Draft202012Validator(descriptors["admin_apply"].input_schema).is_valid({"request": request}) == valid
 
@@ -616,16 +638,16 @@ def test_tools_list_explains_update_semantics(descriptors: dict[str, Tool]) -> N
     descriptor = descriptors["admin_apply"]
     guidance = json.dumps(descriptor.input_schema) + descriptor.description
     for instruction in (
-        "omitted or empty operations read the current configuration without changes",
-        "Do not repeat a target within an operation type",
+        "Empty operations read configuration without changes",
+        "Do not repeat targets",
         "combine description override and restore",
         "set_capability_description requires plain text of at most 300 characters as supplied",
         "Surrounding whitespace is trimmed",
         "must be nonblank and contain no Unicode control characters (Cc)",
         "embedded tabs or newlines",
-        "one permission patch per group",
-        "at least one connector or capability change",
-        "full replacement list of group grants",
+        "one patch_group_grant per group",
+        "at least one grant or exposure change",
+        "Unlisted grants are preserved",
         "empty string clears it",
         "inspect current state before retrying",
     ):
@@ -736,7 +758,7 @@ async def test_administrator_lifespan_does_not_close_caller_persistence(
     shutdown = AsyncMock(wraps=persistence.shutdown)
     monkeypatch.setattr(type(persistence), 'shutdown', shutdown)
     try:
-        app = await build_administrator_app(settings, persistence, telemetry=telemetry, api_base_url="")
+        app = await build_administrator_app(settings, persistence, telemetry=telemetry, api_base_url="", registry=application_identities(settings).registry)
         async with app.router.lifespan_context(app):
             pass
         shutdown.assert_not_awaited()

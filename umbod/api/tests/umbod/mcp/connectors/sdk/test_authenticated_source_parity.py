@@ -18,7 +18,9 @@ from pydantic import SecretStr
 from umbod_sdk.connector_init import InitRequest, create_initializer
 
 from tests.persistence_runtime import prepared_inmemory_runtime
-from tests.support.connector_permissions import permission_grants
+from tests.support.connector_permissions import patch_group_permissions
+from tests.support.explicit_group_grants import register_group_instance
+from umbod.core.groups import GroupInstance
 from tests.support.sdk_configuration import allow_commit
 from tests.support.sdk_https import ControlledNetwork
 from tests.umbod.mcp.agent_session_support import transport
@@ -45,14 +47,15 @@ from umbod.core.identity.sdk import managed_id_from_permission_id, sdk_permissio
 from umbod.core.invocation.policy import ConnectorInvocationPolicyKey, ConnectorInvocationPolicyUpdate
 from umbod.core.invocation.policy_store import DatabaseConnectorInvocationPolicyStore
 from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
-from umbod.core.permissions.domain import CapabilityPermissionUpdate, ConnectorCapabilityRef, UpdateGroupPermissionsRequest
+from umbod.core.permissions.domain import CapabilityPermissionUpdate, ConnectorCapabilityRef, ConnectorPermissionPatch
 from umbod.core.permissions.factories import create_group_permission_store
+from umbod.core.permissions.stores.service import GroupPermissionStoreService
 from umbod.core.persistence import Database
 from umbod.core.system_settings import create_system_settings_service
 from umbod.core.system_settings.models import UpdateSdkConnectorSettings
 from umbod.infrastructure import create_installed_connector_input, open_sdk_draft_validator, open_sdk_tool_runtime
 from umbod.mcp.http_transport import MAX_MCP_REQUEST_BODY_BYTES, create_mcp_http_app
-from umbod.mcp.live_permission_updates import DatabaseGroupPermissionReader, GroupPermissionStateReloader
+from umbod.mcp.live_permission_updates import GroupPermissionStateReloader
 from umbod.mcp.public_app import build_mcp
 from umbod.mcp.responses.adapter import RESPONSE_METADATA_KEY
 from umbod.mcp.settings import MCPAppSettings, MCPSettings
@@ -217,10 +220,13 @@ class _Session:
     reloader: GroupPermissionStateReloader
     network: ControlledNetwork
     connectors: tuple[_Connector, _Connector]
+    group: GroupInstance
 
     async def grant(self, references: tuple[ConnectorCapabilityRef, ...]) -> None:
         grants = await create_group_permission_store(self.database)
-        await grants.update_group_permissions(permission_grants("members", (), references))
+        await patch_group_permissions(self.database, self.group, ConnectorPermissionPatch(
+            connectors=(), capabilities=tuple(CapabilityPermissionUpdate(ref, "enabled") for ref in references),
+        ))
         assert set((await grants.list_group_permissions("members")).capabilities) == set(references)
         await self.reloader.reload_group_permissions()
         await self.server.managed_sdk_provider.reconcile()
@@ -290,7 +296,8 @@ async def _paired(
             "administrator", UpdateSdkConnectorSettings(sdk_connectors_enabled=True),
         )
         permissions = InMemoryGroupConnectorToolPermissions(group_claim_fields=("groups",))
-        reloader = GroupPermissionStateReloader(permission_reader=DatabaseGroupPermissionReader(database), runtime_permissions=permissions)
+        group = await register_group_instance(database, "members")
+        reloader = GroupPermissionStateReloader(permission_reader=GroupPermissionStoreService(database), runtime_permissions=permissions)
         server = await build_mcp(settings, verifier, persistence, permissions)
         app = create_mcp_http_app(server, path="/mcp", max_request_body_bytes=MAX_MCP_REQUEST_BODY_BYTES)
         store = create_sdk_http_store(database, ConnectorCiphers.from_settings(settings.connector_security))
@@ -302,7 +309,7 @@ async def _paired(
         ):
             pair = await _deliver(database, admin, directory, distribution)
             administration = await create_managed_sdk_administration(database, runtime, store, supported_deployment=True)
-            yield _Session(member, server, database, create_sdk_setup(database, store, clock=utc_now), administration, reloader, network, pair)
+            yield _Session(member, server, database, create_sdk_setup(database, store, clock=utc_now), administration, reloader, network, pair, group)
     finally:
         await persistence.shutdown()
 
@@ -359,9 +366,8 @@ async def test_standalone_reads_require_the_exact_grant_on_each_origin(
         assert routes <= await _visible_reads(paired.client, kind)
         for route in routes:
             assert await _read(paired.client, kind, route) == "Welcome to Copenhagen"
-        grants = await create_group_permission_store(paired.database)
-        await grants.update_group_permissions(UpdateGroupPermissionsRequest(
-            "members", (), tuple(CapabilityPermissionUpdate(ref, "disabled") for ref in refs),
+        await patch_group_permissions(paired.database, paired.group, ConnectorPermissionPatch(
+            (), tuple(CapabilityPermissionUpdate(ref, "disabled") for ref in refs),
         ))
         for route in routes:
             with pytest.raises(MCPError):

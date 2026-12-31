@@ -7,7 +7,7 @@ from umbod.core.filesystem import (
     AccessGrant, NodeKind, Ownership, Permission, Principal, PrincipalType, SYSTEM_ROOT_OWNER,
 )
 from umbod.core.filesystem.sharing import RestrictedNodeSharingSummary, ShareableNodeSharingSummary
-from umbod.core.filesystem.stores.access_control import SessionAccessControl
+from tests.support.filesystem.sharing_policy import seed_legacy_grant
 from umbod.core.groups import RegisterGroup, UpdateGroupMetadata
 from umbod.core.persistence import TransactionMode
 from tests.umbod.core.filesystem.test_authorized_content import alice, caller, metadata
@@ -50,13 +50,14 @@ async def test_summary_matches_inspect_protected_scope_and_current_exact_labels(
             permissions=set() if identifier == "empty" else {Permission.READ, Permission.DISCOVER},
             recursive=identifier == "recursive",
         ))
-    for target in (alice(), SYSTEM_ROOT_OWNER, Principal(type=PrincipalType.GROUP, issuer="foreign", id="Team"), Principal(type=PrincipalType.GROUP, issuer="issuer", id="  ")):
+    for target in (alice(), SYSTEM_ROOT_OWNER, Principal(type=PrincipalType.GROUP, issuer="foreign", id="Team")):
         await context.policies.add_grant(AccessGrant(node_id=context.node.id, principal=target, permissions={Permission.READ}, recursive=False))
     async with context.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-        await SessionAccessControl(session).upsert_registered_grant(AccessGrant(
-            node_id=context.node.id, principal=Principal(type=PrincipalType.GROUP, issuer="issuer", id="orphan"),
-            permissions={Permission.READ}, recursive=False,
-        ))
+        for identifier in ("orphan", "  "):
+            await seed_legacy_grant(session, AccessGrant(
+                node_id=context.node.id, principal=Principal(type=PrincipalType.GROUP, issuer="issuer", id=identifier),
+                permissions={Permission.READ}, recursive=False,
+            ))
     await context.groups.update_group_metadata(" Team ", UpdateGroupMetadata(expected_revision=1, label="Current label", description="hidden description"))
     view = await context.service.inspect(caller(), context.node.id, GROUP_SCOPE)
     summary = (await context.service.summarize_nodes(caller(), (context.node.id,))).nodes[0]
@@ -72,6 +73,7 @@ async def test_summary_matches_inspect_protected_scope_and_current_exact_labels(
 async def test_summary_direct_only_grants_and_authority_do_not_inherit(context: SharingContext) -> None:
     child = await context.namespace.create_node(context.node.id, "child", NodeKind.FILE, metadata())
     await context.policies.set_owner(Ownership(node_id=child.id, owner=alice()))
+    await context.groups.register_group(RegisterGroup(group_id="team"))
     await context.policies.add_grant(AccessGrant(
         node_id=context.node.id, principal=Principal(type=PrincipalType.GROUP, issuer="issuer", id="team"),
         permissions={Permission.DISCOVER, Permission.SHARE}, recursive=False,

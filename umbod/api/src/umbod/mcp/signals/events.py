@@ -49,6 +49,12 @@ class McpInvocationActor:
     )
 
 
+@dataclass(frozen=True, kw_only=True)
+class McpManagedInvocationActor(McpInvocationActor):
+    target_kind: str
+    target_id: str
+
+
 @dataclass(frozen=True)
 class McpInvocationCorrelation:
     trace_id: str

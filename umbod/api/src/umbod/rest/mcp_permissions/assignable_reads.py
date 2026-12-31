@@ -1,8 +1,8 @@
 from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Annotated, Literal
+from typing import Annotated
 
-from fastapi import Depends, Query
+from fastapi import Depends
 
 from umbod.core.capabilities import (
     CachedCapabilityCatalog,
@@ -16,38 +16,19 @@ from umbod.core.connectors.downstream_mcp.stores.ports import ConnectorDefinitio
 from umbod.core.connectors.sdk.managed.catalog_store import DatabaseManagedConnectorCatalogStore, ManagedPermissionInventory
 from umbod.core.identity.sdk import sdk_permission_id
 from umbod.core.permissions.read_state import AssignableReadState, plan_assignable_state
-from umbod.core.persistence import ReadPlan, TransactionMode
+from umbod.core.persistence import ReadPlan
 from umbod.core.system_settings.store import read_settings_in_session
-from umbod.core.tool_exposure import ExposureMode, ExposureState
+from umbod.core.tool_exposure import ExposureMode
 from umbod.infrastructure import create_request_cache
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
 
 
 @dataclass(frozen=True)
-class AssignableExposure:
-    states: Mapping[str, ExposureState]
+class PreparedAssignableState:
+    permissions: AssignableReadState
+    revisions: Mapping[str, int]
     default_mode: ExposureMode
-
-
-type ExposureProjection = AssignableExposure | Literal["omitted"]
-
-
-async def get_assignable_exposure(
-    factories: Annotated[
-        ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories),
-    ],
-    include: Annotated[list[Literal["exposure"]], Query(default_factory=list)],
-) -> ExposureProjection:
-    if not include:
-        return "omitted"
-    runtime = factories.persistence_runtime
-    await runtime.readiness.ensure_ready()
-    async with runtime.database.read_session() as session:
-        settings = await read_settings_in_session(session)
-    return AssignableExposure(
-        settings.provider_exposure, factories.settings.mcp.tool_exposure_default_mode,
-    )
 
 
 @dataclass(frozen=True)
@@ -107,13 +88,19 @@ async def get_assignable_read_state(
     factories: Annotated[
         ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories),
     ],
-) -> AssignableReadState:
-    if not prepared.publication_connector_ids and not prepared.activation_connector_ids:
-        return AssignableReadState.empty()
+) -> PreparedAssignableState:
+    default_mode = factories.settings.mcp.tool_exposure_default_mode
+    if not prepared.publication_connector_ids and not prepared.sdk.targets:
+        return PreparedAssignableState(AssignableReadState.empty(), {}, default_mode)
     plan = ReadPlan()
     reads = plan_assignable_state(
         plan, prepared.publication_connector_ids, prepared.activation_connector_ids,
     )
-    async with factories.persistence_runtime.database.session(mode=TransactionMode.READ_WRITE) as session:
+    async with factories.persistence_runtime.database.read_session() as session:
         results = await plan.execute(session)
-    return reads.resolve(results)
+        settings = await read_settings_in_session(session)
+    return PreparedAssignableState(
+        reads.resolve(results),
+        {key: state.revision for key, state in settings.provider_exposure.items()},
+        default_mode,
+    )

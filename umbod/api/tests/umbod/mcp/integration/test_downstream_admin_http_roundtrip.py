@@ -1,6 +1,5 @@
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory
-from umbod.core.permissions.factories import create_group_permission_store
 from umbod.infrastructure import AppPersistenceRuntime
 from umbod.core.persistence import Database
 from umbod.rest.factories import ConnectorApiDependencyFactories
@@ -21,9 +20,10 @@ from starlette.applications import Starlette
 from umbod.config import AppConfig, McpConfig
 from umbod.core.connectors.downstream_mcp.probe import DiscoveredCapabilities, DiscoveredCapabilityTool, ProbeCapabilities, ScriptedDownstreamMcpProbe
 from umbod.core.permissions import ConnectorToolRef
-from umbod.core.permissions.domain import CapabilityPermissionUpdate, UpdateGroupPermissionsRequest
+from umbod.core.permissions.domain import CapabilityPermissionUpdate, ConnectorPermissionPatch
 from tests.support.capability_operations import activate, invocation_policy
-from tests.support.connector_permissions import permission_grants
+from tests.support.connector_permissions import patch_group_permissions, register_group_with_grants
+from umbod.core.groups import GroupInstance
 from umbod.mcp import public_app
 from umbod.mcp.context import PublicAppRuntimeContext
 from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_connector_probe
@@ -63,13 +63,14 @@ class DeterministicDownstream:
 
 class DownstreamHttpJourney:
 
-    def __init__(self, app: Starlette, token: str, admin: httpx2.AsyncClient, connector_id: str, downstream: DeterministicDownstream, context: PublicAppRuntimeContext) -> None:
+    def __init__(self, app: Starlette, token: str, admin: httpx2.AsyncClient, connector_id: str, downstream: DeterministicDownstream, context: PublicAppRuntimeContext, group: GroupInstance) -> None:
         self.app = app
         self.token = token
         self.admin = admin
         self.connector_id = connector_id
         self.downstream = downstream
         self.context = context
+        self.group = group
 
     def transport(self) -> StreamableHttpTransport:
         asgi_transport = httpx2.ASGITransport(app=self.app)
@@ -81,9 +82,10 @@ class DownstreamHttpJourney:
 def _settings(token: str) -> AppConfig:
     return AppConfig(rest={'metrics_enabled': False}, connector_store={'type': 'inmemory'}, mcp=McpConfig(metrics_enabled=False, auth_mode='single_test_user', test_bearer_token=token, permission_group_claim='groups', downstream_discovery_enabled=False), endpoints={'mcp_base_url': 'http://localhost'}, admin_authentication={'mode': 'simulation', 'simulated_admin': True}, connector_security={'configuration_secret': 'integration-configuration-secret', 'approval_state_key': 'integration-approval-state-key-with-sufficient-entropy'})
 
-async def _grant_permission(database: Database, connector_id: str) -> None:
-    store = await create_group_permission_store(database)
-    await store.update_group_permissions(permission_grants(group_id='engineering', connector_ids=(connector_id,), capabilities=(ConnectorToolRef(connector_id, TOOL_NAME).as_capability(),)))
+async def _grant_permission(database: Database, connector_id: str) -> GroupInstance:
+    return await register_group_with_grants(
+        database, "engineering", (connector_id,), (ConnectorToolRef(connector_id, TOOL_NAME).as_capability(),),
+    )
 
 async def _build_journey(monkeypatch: pytest.MonkeyPatch, runtime_resources: AsyncExitStack) -> DownstreamHttpJourney:
     token = jwt.encode({'sub': 'engineer@example.test', 'email': 'engineer@example.test', 'groups': ['engineering']}, key='', algorithm='none')
@@ -120,7 +122,7 @@ async def _build_journey(monkeypatch: pytest.MonkeyPatch, runtime_resources: Asy
     enabled = await admin.patch(f'/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=tools', json={"operations": [activate("tool", TOOL_NAME, "enabled")]})
     assert published.status_code == 200
     assert enabled.status_code == 200
-    await _grant_permission(base.database, connector_id)
+    group = await _grant_permission(base.database, connector_id)
     downstream = DeterministicDownstream()
     monkeypatch.setattr('umbod.infrastructure.mcp.client.shared_connection.create_shared_mcp_client', downstream.connect)
     ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
@@ -128,7 +130,7 @@ async def _build_journey(monkeypatch: pytest.MonkeyPatch, runtime_resources: Asy
         settings, base.database, ciphers=ciphers,
     )
     context = await public_app.create_runtime_context(config, downstream_client_factory=downstream_client_factory, ciphers=ciphers)
-    return DownstreamHttpJourney(await public_app.build_starlette_app(context), token, admin, connector_id, downstream, context)
+    return DownstreamHttpJourney(await public_app.build_starlette_app(context), token, admin, connector_id, downstream, context, group)
 
 @pytest.mark.asyncio
 async def test_admin_registered_downstream_tool_roundtrips_through_public_mcp_http(runtime_resources: AsyncExitStack, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -174,10 +176,9 @@ async def test_downstream_grant_revoked_during_approval_blocks_dispatch(
     approvals: list[str] = []
 
     async def revoke_and_approve(message: str, *_args: object) -> dict[str, bool]:
-        store = await create_group_permission_store(journey.context.persistence_runtime.database)
         ref = ConnectorToolRef(journey.connector_id, TOOL_NAME).as_capability()
-        await store.update_group_permissions(UpdateGroupPermissionsRequest(
-            group_id='engineering', connectors=(), capabilities=(CapabilityPermissionUpdate(ref, 'disabled'),),
+        await patch_group_permissions(journey.context.persistence_runtime.database, journey.group, ConnectorPermissionPatch(
+            connectors=(), capabilities=(CapabilityPermissionUpdate(ref, "disabled"),),
         ))
         approvals.append(message)
         return {'value': True}

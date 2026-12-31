@@ -12,14 +12,15 @@ from umbod.core.filesystem.authorization.discovery import EffectivePermissionEva
 from umbod.core.filesystem.errors import InvalidMove, RootMutation
 from umbod.core.filesystem.homes import HomeBinding
 from umbod.core.filesystem.namespace import ROOT_ID
-from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceGroupAccess, NamespacePolicy, SaveSharedNamespace, SharedNamespaceView, UnknownNamespaceGroup
+from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceAccessChange, NamespacePolicy, SaveSharedNamespace, SharedNamespaceView, UnknownNamespaceGroup
 from umbod.core.filesystem.stores.discovery import DatabaseFilesystemAuthorizationReader
 from umbod.core.filesystem.stores.homes import DatabaseHomeTransactions
 from umbod.core.filesystem.stores.namespaces import DatabaseNamespaceRegistry, persist_policy
 from umbod.core.filesystem.updates import NodeChanges, NodeUpdateService
 from umbod.core.filesystem.uploads import SystemUploadClock
-from umbod.core.groups.models import GroupInUse, RegisterGroup
-from umbod.core.groups.stores.composition import create_group_management
+from umbod.core.groups.models import GroupInUse
+from tests.support.filesystem.namespaces import namespace_access
+from tests.support.explicit_group_grants import register_group_instance
 from umbod.core.persistence import Database, PersistenceRuntime, TransactionMode
 from umbod.infrastructure import InMemoryContentConfig, create_access_control_driver, create_content_driver, create_filesystem_access, create_filesystem_browsing, create_filesystem_creation, create_filesystem_explorer, create_filesystem_namespace_management, create_filesystem_namespaces, create_filesystem_transactions, create_filesystem_uploads, create_namespace_driver
 from tests.umbod.core.filesystem.test_database_persistence import FailingCommitDatabase
@@ -27,8 +28,8 @@ from tests.umbod.core.filesystem.test_verified_identity import snapshot
 
 
 async def shared(database: Database, name: str = "Shared") -> SharedNamespaceView:
-    await create_group_management(database).register_group(RegisterGroup(group_id="team"))
-    view = await create_filesystem_namespace_management(database=database, issuer="issuer").create(CreateSharedNamespace(name=name, groups=[NamespaceGroupAccess(group_id="team", access="read_write")]))
+    team = await register_group_instance(database, "team")
+    view = await create_filesystem_namespace_management(database=database, issuer="issuer").create(CreateSharedNamespace(name=name, access_changes=[NamespaceAccessChange(**team.model_dump(), access="read_write")]))
     assert isinstance(view, SharedNamespaceView)
     return view
 
@@ -136,7 +137,7 @@ async def test_namespace_revocation_preserves_independent_creator_rights_and_pen
 
     await uploads.put(writer, upload.id, "text/plain", data())
     management = create_filesystem_namespace_management(database=database, issuer="issuer")
-    await management.save(view.id, SaveSharedNamespace(expected_revision=view.revision, name=view.name, groups=[]))
+    await management.save(view.id, SaveSharedNamespace(expected_revision=view.revision, name=view.name, access_changes=[await namespace_access(database, "team", "none")]))
     assert (await uploads.complete(writer, upload.id)).node.parent_id == node.id
     assert (await create_filesystem_browsing(database=database, resolver=VerifiedIdentityResolver()).get_node(writer, node.id)).id == node.id
     assert (await creation.create_directory(writer, node.id, "owned-child", metadata())).parent_id == node.id
@@ -175,9 +176,9 @@ async def test_management_conflicts_and_management_is_not_content_access(filesys
     with pytest.raises(PolicyUnavailable):
         create_filesystem_namespace_management(database=database, issuer="")
     with pytest.raises(PolicyConflict):
-        await management.create(CreateSharedNamespace(name=view.name, groups=[]))
+        await management.create(CreateSharedNamespace(name=view.name))
     assert await delete_group(database, "team") == GroupInUse()
-    command = SaveSharedNamespace(expected_revision=1, name="Changed", groups=[])
+    command = SaveSharedNamespace(expected_revision=1, name="Changed")
     results = await asyncio.gather(management.save(view.id, command), management.save(view.id, command), return_exceptions=True)
     assert sum(isinstance(result, PolicyRevisionConflict) for result in results) == 1
     assert (await management.list())[0].revision == 2
@@ -197,7 +198,12 @@ async def test_create_returns_unknown_group_without_creating_namespace_or_contai
     namespace = create_namespace_driver(database=database)
     anchors = await namespace.list_children(ROOT_ID)
     management = create_filesystem_namespace_management(database=database, issuer="issuer")
-    command = CreateSharedNamespace.model_validate({"name": "Shared", "groups": groups})
+    changes = [
+        await namespace_access(database, "team", "read") if item["group_id"] == "team"
+        else NamespaceAccessChange(**item, instance_id="f" * 32)
+        for item in groups
+    ]
+    command = CreateSharedNamespace(name="Shared", access_changes=changes)
 
     assert await management.create(command) == UnknownNamespaceGroup()
     assert await management.list() == [view]
@@ -214,9 +220,9 @@ async def test_namespace_writes_do_not_report_success_when_commit_fails(filesyst
     management = create_filesystem_namespace_management(database=FailingCommitDatabase(database, False), issuer="issuer")
 
     with pytest.raises(StorageFailure):
-        await management.create(CreateSharedNamespace(name="New", groups=[]))
+        await management.create(CreateSharedNamespace(name="New"))
     with pytest.raises(StorageFailure):
-        await management.save(view.id, SaveSharedNamespace(name="Changed", groups=[], expected_revision=view.revision))
+        await management.save(view.id, SaveSharedNamespace(name="Changed", expected_revision=view.revision))
 
     assert await management.list() == [view]
     assert await namespace.list_children(ROOT_ID) == anchors
@@ -231,7 +237,7 @@ async def test_managed_issuer_change_cannot_transfer_policy_or_reuse_revision(fi
     with pytest.raises(PolicyUnavailable):
         await changed_issuer.list()
     with pytest.raises(PolicyUnavailable):
-        await changed_issuer.save(original.id, SaveSharedNamespace(expected_revision=original.revision, name="Rename", groups=[NamespaceGroupAccess(group_id="team", access="read_write")]))
+        await changed_issuer.save(original.id, SaveSharedNamespace(expected_revision=original.revision, name="Rename"))
     assert await create_filesystem_namespace_management(database=database, issuer="issuer").list() == [original]
     listing = await create_filesystem_namespaces(database=database, resolver=VerifiedIdentityResolver()).list(snapshot("other", "different", ("team",)))
     assert len(listing) == 1 and listing[0].kind == "personal"
@@ -243,7 +249,7 @@ async def test_read_only_membership_disallows_mutations_sharing_and_anchor_autho
     view = await shared(database)
     writer = snapshot("alice", "issuer", ("team",))
     node = await create_filesystem_creation(database=database, resolver=VerifiedIdentityResolver()).create_directory(writer, view.root_node_id, "child", metadata())
-    await create_filesystem_namespace_management(database=database, issuer="issuer").save(view.id, SaveSharedNamespace(expected_revision=1, name=view.name, groups=[NamespaceGroupAccess(group_id="team", access="read")]))
+    await create_filesystem_namespace_management(database=database, issuer="issuer").save(view.id, SaveSharedNamespace(expected_revision=1, name=view.name, access_changes=[await namespace_access(database, "team", "read")]))
     reader = snapshot("bob", "issuer", ("team",))
     access = (await create_filesystem_access(database=database, resolver=VerifiedIdentityResolver()).enrich_nodes(reader, [node]))[0]
     assert access.permissions.can_read is True
@@ -252,6 +258,7 @@ async def test_read_only_membership_disallows_mutations_sharing_and_anchor_autho
         await create_filesystem_creation(database=database, resolver=VerifiedIdentityResolver()).create_directory(reader, node.id, "denied", metadata())
     root = await create_namespace_driver(database=database).get_node(view.root_node_id)
     assert isinstance(root.parent_id, UUID)
+    await register_group_instance(database, "outsiders")
     for ancestor_id in (ROOT_ID, root.parent_id):
         await create_access_control_driver(database=database).add_grant(AccessGrant(node_id=ancestor_id, principal=Principal(type=PrincipalType.GROUP, issuer="issuer", id="outsiders"), permissions=set(Permission), recursive=True))
     browsing = create_filesystem_browsing(database=database, resolver=VerifiedIdentityResolver())
@@ -324,7 +331,7 @@ async def test_unmanaged_anchor_name_does_not_reserve_shared_name(filesystem_run
     file = await namespace.update_node(file.id, content=reference, expected_revision=file.revision)
     dormant = await namespace.get_node(dormant.id)
     management = create_filesystem_namespace_management(database=database, issuer="issuer")
-    created = await management.create(CreateSharedNamespace(name="test", groups=[]))
+    created = await management.create(CreateSharedNamespace(name="test"))
     root = await namespace.get_node(created.root_node_id)
     assert isinstance(root.parent_id, UUID)
     container = await namespace.get_node(root.parent_id)
@@ -340,7 +347,7 @@ async def test_unmanaged_anchor_name_does_not_reserve_shared_name(filesystem_run
     assert b"".join([chunk async for chunk in content.get(reference.key)]) == b"original bytes"
     anchors = await namespace.list_children(ROOT_ID)
     with pytest.raises(PolicyConflict):
-        await management.create(CreateSharedNamespace(name="test", groups=[]))
+        await management.create(CreateSharedNamespace(name="test"))
     assert await namespace.list_children(ROOT_ID) == anchors
     browsing = create_filesystem_browsing(database=database, resolver=VerifiedIdentityResolver())
     for node_id in (ROOT_ID, container.id, root.id, dormant.id, file.id):
@@ -367,7 +374,7 @@ async def test_legacy_rename_relocates_only_root_and_repeated_rename_keeps_conta
     root_grant = grant.model_copy(update={"node_id": previous.id, "recursive": True})
     await access.add_grant(root_grant)
     management = create_filesystem_namespace_management(database=database, issuer="issuer")
-    renamed = await management.save(policy.id, SaveSharedNamespace(name="Occupied", expected_revision=1, groups=[]))
+    renamed = await management.save(policy.id, SaveSharedNamespace(name="Occupied", expected_revision=1))
     root = await namespace.get_node(policy.root_node_id)
     assert renamed.id == policy.id and renamed.root_node_id == previous.id and renamed.revision == 2
     assert root.name == renamed.name and root.revision == previous.revision + 1
@@ -382,7 +389,7 @@ async def test_legacy_rename_relocates_only_root_and_repeated_rename_keeps_conta
     assert b"".join([chunk async for chunk in content.get(reference.key)]) == b"original bytes"
     assert (await create_filesystem_browsing(database=database, resolver=VerifiedIdentityResolver()).get_node(snapshot("bob", "issuer", ()), child.id)).id == child.id
     anchors = await namespace.list_children(ROOT_ID)
-    await management.save(policy.id, SaveSharedNamespace(name="Legacy", expected_revision=2, groups=[]))
+    await management.save(policy.id, SaveSharedNamespace(name="Legacy", expected_revision=2))
     again = await namespace.get_node(root.id)
     assert again.parent_id == root.parent_id and again.revision == root.revision + 1 and again.name == "Legacy"
     assert await namespace.list_children(ROOT_ID) == anchors
@@ -393,13 +400,15 @@ async def test_legacy_rename_relocates_only_root_and_repeated_rename_keeps_conta
 async def test_grant_only_save_keeps_placement_and_multiple_groups_share_root(filesystem_runtime: PersistenceRuntime, legacy: bool) -> None:
     database = filesystem_runtime.database
     management = create_filesystem_namespace_management(database=database, issuer="issuer")
-    policy = await legacy_shared(database) if legacy else await management.create(CreateSharedNamespace(name="Contained", groups=[]))
+    policy = await legacy_shared(database) if legacy else await management.create(CreateSharedNamespace(name="Contained"))
     namespace = create_namespace_driver(database=database)
     root = await namespace.get_node(policy.root_node_id)
     anchors = await namespace.list_children(ROOT_ID)
-    for group in ("first", "second"):
-        await create_group_management(database).register_group(RegisterGroup(group_id=group))
-    saved = await management.save(policy.id, SaveSharedNamespace(name=policy.name, expected_revision=1, groups=[NamespaceGroupAccess(group_id=group, access="read") for group in ("first", "second")]))
+    registered = [await register_group_instance(database, identifier) for identifier in ("first", "second")]
+    saved = await management.save(policy.id, SaveSharedNamespace(
+        name=policy.name, expected_revision=1,
+        access_changes=[NamespaceAccessChange(**group.model_dump(), access="read") for group in registered],
+    ))
     assert saved.id == policy.id and saved.root_node_id == root.id and saved.revision == 2
     assert await namespace.get_node(root.id) == root
     assert await namespace.list_children(ROOT_ID) == anchors
@@ -408,7 +417,8 @@ async def test_grant_only_save_keeps_placement_and_multiple_groups_share_root(fi
         namespaces = await listing.list(snapshot(group, "issuer", (group,)))
         assert [(entry.id, entry.root_node_id) for entry in namespaces if entry.kind == "shared"] == [(policy.id, root.id)]
     cleared = await management.save(saved.id, SaveSharedNamespace(
-        name=saved.name, expected_revision=saved.revision, groups=[],
+        name=saved.name, expected_revision=saved.revision,
+        access_changes=[NamespaceAccessChange(**group.model_dump(), access="none") for group in registered],
     ))
     assert not cleared.groups
     assert await management.list() == [cleared]
@@ -424,11 +434,11 @@ async def test_contained_rename_validates_actual_siblings_and_rolls_back_conflic
     sibling = await namespace.create_node(root.parent_id, "Occupied", NodeKind.FILE, metadata())
     management = create_filesystem_namespace_management(database=database, issuer="issuer")
     with pytest.raises(PolicyConflict):
-        await management.save(view.id, SaveSharedNamespace(name=sibling.name, expected_revision=1, groups=[]))
+        await management.save(view.id, SaveSharedNamespace(name=sibling.name, expected_revision=1))
     assert await namespace.get_node(root.id) == root
     assert await management.list() == [view]
     await namespace.create_node(ROOT_ID, "Available", NodeKind.FILE, metadata())
-    saved = await management.save(view.id, SaveSharedNamespace(name="Available", expected_revision=1, groups=[]))
+    saved = await management.save(view.id, SaveSharedNamespace(name="Available", expected_revision=1))
     renamed = await namespace.get_node(root.id)
     assert renamed.parent_id == root.parent_id and renamed.name == saved.name
 
@@ -446,9 +456,9 @@ async def test_container_collision_never_adopts_existing_node(filesystem_runtime
     original = await management.list()
     monkeypatch.setattr("umbod.core.filesystem.stores.namespaces.uuid4", lambda: candidate)
     if policy is None:
-        attempt = management.create(CreateSharedNamespace(name="New", groups=[]))
+        attempt = management.create(CreateSharedNamespace(name="New"))
     else:
-        attempt = management.save(policy.id, SaveSharedNamespace(name="New", expected_revision=1, groups=[]))
+        attempt = management.save(policy.id, SaveSharedNamespace(name="New", expected_revision=1))
     with pytest.raises(PolicyConflict):
         await attempt
     assert await management.list() == original
@@ -463,10 +473,10 @@ async def test_failed_legacy_saves_do_not_relocate_or_change_policy(filesystem_r
     management = create_filesystem_namespace_management(database=database, issuer="issuer")
     namespace = create_namespace_driver(database=database)
     root = await namespace.get_node(policy.root_node_id)
-    missing_groups = [NamespaceGroupAccess(group_id="missing", access="read")]
+    missing_groups = [NamespaceAccessChange(group_id="missing", instance_id="a" * 32, access="read")]
     with pytest.raises(PolicyRevisionConflict):
-        await management.save(policy.id, SaveSharedNamespace(name="New", expected_revision=2, groups=missing_groups))
-    command = SaveSharedNamespace(name="New", expected_revision=1, groups=missing_groups)
+        await management.save(policy.id, SaveSharedNamespace(name="New", expected_revision=2, access_changes=missing_groups))
+    command = SaveSharedNamespace(name="New", expected_revision=1, access_changes=missing_groups)
     assert await management.save(policy.id, command) == UnknownNamespaceGroup()
     assert await namespace.list_children(ROOT_ID) == [root]
     assert (await management.list())[0].revision == 1

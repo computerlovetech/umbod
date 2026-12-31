@@ -6,9 +6,12 @@ from uuid import UUID
 
 import pytest
 from fastmcp import Client
+from fastmcp.client.client import CallToolResult
 from jsonschema import validate
 from mcp.types import ResourceLink
 
+from umbod.core.responses import ToolFailureMetadata
+from umbod.mcp.responses.adapter import RESPONSE_METADATA_KEY
 from umbod.core.filesystem import AccessGrant, Permission, Principal, PrincipalType
 from umbod.infrastructure import create_access_control_driver, create_filesystem_transactions
 from umbod.core.filesystem.authorization import VerifiedIdentityResolver
@@ -23,8 +26,18 @@ from .test_visibility import listed_tools, shared_namespace, save_namespace_acce
 TOOL = "update_filesystem_node"
 
 
+def _assert_private_failure(result: CallToolResult, code: str, private: tuple[str, ...]) -> None:
+    assert result.is_error
+    assert result.content[0].text.startswith(f"{code}:")
+    assert result.structured_content is None
+    assert not any(isinstance(item, ResourceLink) for item in result.content)
+    rendered = json.dumps([result.meta, [item.model_dump(mode="json") for item in result.content]])
+    for detail in (*private, "/files?node=", "visible_to", "can_discover", "can_share", "view_url"):
+        assert detail not in rendered
+
+
 @pytest.mark.asyncio
-async def test_move_completes_without_resource_links_when_mover_loses_inherited_access(
+async def test_move_rejects_loss_of_recursive_access_without_disclosing_or_moving_the_file(
     filesystem_invocation_mcp: FilesystemMcp,
 ) -> None:
     filesystem = filesystem_invocation_mcp
@@ -44,25 +57,19 @@ async def test_move_completes_without_resource_links_when_mover_loses_inherited_
     async with Client(filesystem.server) as client:
         result = await client.call_tool(TOOL, {
             "node_id": node_id, "parent_id": destination, "expected_revision": 1,
-        })
-        assert not result.is_error
-        assert result.structured_content["parent_id"] == destination
-        assert result.structured_content["revision"] == 2
-        assert result.structured_content["permissions"]["can_discover"] is False
-        assert result.structured_content["view_url"] is None
-        assert "https://admin.example/files?node=" not in json.dumps([item.model_dump() for item in result.content])
-        assert result.structured_content["visible_to"] == {"type": "restricted"}
-        assert result.structured_content["sharing"] == {"can_share": False}
-        assert not any(isinstance(item, ResourceLink) for item in result.content)
-        denied = await client.call_tool("get_filesystem_node", {"node_id": node_id}, raise_on_error=False)
-        assert denied.is_error
+        }, raise_on_error=False)
+        _assert_private_failure(result, "filesystem_invalid_move", (node_id, source, destination, "moving-file"))
+        retained = await client.call_tool("get_filesystem_node", {"node_id": node_id})
+        assert retained.structured_content["permissions"]["can_write"] is True
+        assert retained.structured_content["visible_to"] == {"type": "restricted"}
+        assert retained.structured_content["sharing"] == {"can_share": False}
     select_caller(filesystem, "alice", ("writers",))
     async with Client(filesystem.server) as client:
         inspected = await client.call_tool("get_filesystem_node", {"node_id": node_id})
-        assert inspected.structured_content["parent_id"] == destination
-        assert inspected.structured_content["revision"] == 2
-
-
+        assert inspected.structured_content["parent_id"] == source
+        assert inspected.structured_content["revision"] == 1
+        children = await client.call_tool("list_filesystem_children", {"parent_id": destination})
+        assert children.structured_content == {"nodes": []}
 
 
 @pytest.mark.asyncio
@@ -259,7 +266,7 @@ async def test_root_cannot_be_renamed_or_moved(filesystem_invocation_mcp: Filesy
 
 
 @pytest.mark.asyncio
-async def test_update_returns_committed_namespace_snapshot_after_revocation(
+async def test_update_hides_committed_node_after_revocation_but_owner_can_verify_commit(
     filesystem_invocation_mcp: FilesystemMcp, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     filesystem = filesystem_invocation_mcp
@@ -281,13 +288,21 @@ async def test_update_returns_committed_namespace_snapshot_after_revocation(
     select_caller(filesystem, "bob", (policy.groups[0].group_id,))
     async with Client(filesystem.server) as client:
         result = await client.call_tool(TOOL, {
-            "node_id": node_id, "expected_revision": 1, "name": "committed",
-        })
-        assert result.structured_content["name"] == "committed"
-        assert result.structured_content["revision"] == 2
-        assert result.structured_content["permissions"]["can_write"] is True
-        assert result.structured_content["visible_to"]["type"] == "namespace"
-        assert result.structured_content["visible_to"]["namespace_id"] == str(policy.id)
-        assert "sharing" in result.structured_content
+            "node_id": node_id, "expected_revision": 1, "name": "private-committed-name",
+        }, raise_on_error=False)
+        private = (node_id, "private-committed-name", str(policy.id), str(policy.root_node_id), policy.name)
+        _assert_private_failure(result, "filesystem_permission_denied", private)
+        guidance = ToolFailureMetadata.model_validate(result.meta[RESPONSE_METADATA_KEY]).guidance
+        assert guidance.operation_state == "completed"
         denied = await client.call_tool("get_filesystem_node", {"node_id": node_id}, raise_on_error=False)
-        assert denied.is_error
+        _assert_private_failure(denied, "filesystem_permission_denied", private)
+    select_caller(filesystem, "alice")
+    async with Client(filesystem.server) as client:
+        inspected = await client.call_tool("get_filesystem_node", {"node_id": node_id})
+        node = inspected.structured_content
+        assert node["name"] == "private-committed-name"
+        assert node["revision"] == 2
+        assert node["permissions"]["can_write"] is True
+        assert node["sharing"]["can_share"] is True
+        assert node["visible_to"] == {"type": "restricted"}
+        assert node["parent_id"] == {}

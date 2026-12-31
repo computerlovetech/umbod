@@ -15,7 +15,7 @@ from umbod.core.permissions.domain import (
 from umbod.core.skills.grants import SkillAction, SkillRef
 from umbod.core.tool_exposure import ExposureMode
 
-from ..models import AdministratorModel
+from ..base import AdministratorModel
 
 
 class SkillTarget(SkillRef):
@@ -46,56 +46,16 @@ class ConnectorKey(AdministratorModel):
     connector_id: str = Field(min_length=1, description="Exact connector ID, including sdk: prefix when applicable.")
 
 
-class CapabilityKey(ConnectorKey):
+class ConnectorChange(ConnectorKey):
+    permission_status: PermissionStatus
+
+
+class CapabilityChange(ConnectorChange):
     capability_kind: CapabilityKind
     capability_key: str = Field(min_length=1)
 
     def reference(self) -> ConnectorCapabilityRef:
         return ConnectorCapabilityRef(self.connector_id, self.capability_kind, self.capability_key)
-
-
-class ConnectorTarget(ConnectorKey):
-    kind: Literal["connector"]
-
-
-class CapabilityTarget(CapabilityKey):
-    kind: Literal["connector_capability"]
-
-
-class ExactPermissionPatch(AdministratorModel):
-    operation: Literal["grant", "revoke"]
-
-    @property
-    def status(self) -> PermissionStatus:
-        return "enabled" if self.operation == "grant" else "disabled"
-
-
-class ConnectorGrantPatch(ExactPermissionPatch):
-    resource: ConnectorTarget
-    action: Literal["access"]
-
-    def permissions(self) -> ConnectorPermissionPatch:
-        return ConnectorPermissionPatch(
-            connectors=(ConnectorPermissionUpdate(self.resource.connector_id, self.status),), capabilities=(),
-        )
-
-
-class CapabilityGrantPatch(ExactPermissionPatch):
-    resource: CapabilityTarget
-    action: Literal["use"]
-
-    def permissions(self) -> ConnectorPermissionPatch:
-        return ConnectorPermissionPatch(
-            connectors=(), capabilities=(CapabilityPermissionUpdate(self.resource.reference(), self.status),),
-        )
-
-
-class ConnectorChange(ConnectorKey):
-    permission_status: PermissionStatus
-
-
-class CapabilityChange(CapabilityKey):
-    permission_status: PermissionStatus
 
 
 class ExposureChange(ConnectorKey):
@@ -135,4 +95,4 @@ class ConnectorGrantBatch(AdministratorModel):
         )
 
 
-type GroupGrantPatchRequest = SkillGrantPatch | ConnectorGrantPatch | CapabilityGrantPatch | ConnectorGrantBatch | NamespaceGrantPatch
+GroupGrantPatchRequest = SkillGrantPatch | ConnectorGrantBatch | NamespaceGrantPatch

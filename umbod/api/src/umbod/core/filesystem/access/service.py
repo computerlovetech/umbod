@@ -1,11 +1,15 @@
 from collections.abc import Sequence
 
-from umbod.core.callers import CallerSnapshot
-
-from ..authorization import FilesystemIdentityResolver, PermissionDenied, ResolvedIdentity, UnresolvedIdentity
-from ..authorization.service import allows_resolved, resolved_access
+from ..authorization import FilesystemIdentityResolver, PermissionDenied, ResolvedIdentity
+from ..authorization.managed import (
+    FilesystemCaller, FilesystemIdentity, ManagedNamespaceIdentity,
+    authorized_identity, namespace_permissions,
+)
+from ..authorization.service import (
+    ManagedNodeAccess, allows_resolved, managed_node_access, managed_share_anchors, resolved_access,
+)
 from ..browsing import NodeSummary
-from ..browsing.service import summary
+from ..browsing.service import managed_summary, summary
 from ..errors import MissingNode
 from ..models import NodeId, NodeKind, Ownership, Permission, RootParent
 from ..namespaces.models import NamespacePolicy
@@ -13,47 +17,49 @@ from ..transactions import FilesystemReadSession, FilesystemSession, FilesystemT
 from .models import CallerNodeSummary, CallerPermissions, NamespaceVisibility, RestrictedVisibility, Visibility
 
 
-async def project_node_access(
-    session: FilesystemSession, identity: ResolvedIdentity, node: NodeSummary,
-) -> CallerNodeSummary:
-    result = await _current_access(session, identity, node)
-    if not result.permissions.can_discover:
-        raise PermissionDenied()
-    return result
-
-
 async def project_mutation_result_access(
-    session: FilesystemSession, identity: ResolvedIdentity, node: NodeSummary,
+    session: FilesystemSession | FilesystemReadSession, identity: FilesystemIdentity, node: NodeSummary,
 ) -> CallerNodeSummary:
-    visible = await _redact_parent(session, identity, node)
-    return await _current_access(session, identity, visible)
+    if isinstance(identity, ManagedNamespaceIdentity):
+        if identity.reader is not session.access_control:
+            raise PermissionDenied()
+        [access] = await managed_node_access(identity, (node.id,))
+        return _project_managed(identity, access)
+    return await _project_user(session, identity, node.id)
 
 
-async def _current_access(
-    session: FilesystemSession, identity: ResolvedIdentity, node: NodeSummary,
+async def _project_user(
+    session: FilesystemSession | FilesystemReadSession, identity: ResolvedIdentity, node_id: NodeId,
 ) -> CallerNodeSummary:
     try:
-        current = await session.namespace.get_node(node.id)
+        current = await session.namespace.get_node(node_id)
     except MissingNode:
         raise PermissionDenied() from None
-    policy, permissions = await resolved_access(identity, node.id, session.namespace, session.access_control)
-    visibility: Visibility = RestrictedVisibility(type="restricted")
-    if (
-        policy is not None and Permission.DISCOVER in permissions
-        and (policy.kind == "personal" or Permission.DISCOVER in policy.permissions(identity.principals))
-    ):
-        visibility = _namespace_visibility(policy)
-    if policy is not None and policy.root_node_id == node.id:
+    policy, permissions = await resolved_access(identity, node_id, session.namespace, session.access_control)
+    node = summary(current)
+    if policy is None:
+        return _project_access(node.model_copy(update={"parent_id": RootParent()}), RestrictedVisibility(type="restricted"), permissions)
+    if policy.root_node_id == node.id:
         node = node.model_copy(update={"parent_id": RootParent()})
-    return _project_access(node, current.kind, visibility, permissions)
+    else:
+        node = await _redact_parent(session, identity, node)
+    return _project_access(node, _visibility(identity, policy, permissions), permissions)
 
 
-def _namespace_visibility(policy: NamespacePolicy) -> NamespaceVisibility:
+def _project_managed(identity: ManagedNamespaceIdentity, access: ManagedNodeAccess) -> CallerNodeSummary:
+    authority = access.authority
+    visibility = _visibility(identity, authority.policy, authority.permissions)
+    return _project_access(managed_summary(access), visibility, authority.permissions)
+
+
+def _visibility(identity: FilesystemIdentity, policy: NamespacePolicy, permissions: frozenset[Permission]) -> Visibility:
+    if Permission.DISCOVER not in permissions or Permission.DISCOVER not in namespace_permissions(identity, policy):
+        return RestrictedVisibility(type="restricted")
     return NamespaceVisibility(type="namespace", namespace_id=policy.id, kind=policy.kind, name=policy.name)
 
 
 def _project_access(
-    node: NodeSummary, kind: NodeKind, visibility: Visibility, permissions: frozenset[Permission],
+    node: NodeSummary, visibility: Visibility, permissions: frozenset[Permission],
 ) -> CallerNodeSummary:
     return CallerNodeSummary(
         **node.model_dump(exclude={"permissions", "visible_to"}),
@@ -62,7 +68,7 @@ def _project_access(
             can_read=Permission.READ in permissions,
             can_write=Permission.WRITE in permissions,
             can_share=Permission.SHARE in permissions,
-            can_delete=kind == NodeKind.FILE and Permission.DELETE in permissions,
+            can_delete=node.kind == NodeKind.FILE and Permission.DELETE in permissions,
         ),
         visible_to=visibility,
     )
@@ -74,7 +80,7 @@ async def _is_user_owned(session: FilesystemReadSession, identity: ResolvedIdent
 
 
 async def _redact_parent(
-    session: FilesystemReadSession | FilesystemSession, identity: ResolvedIdentity, node: NodeSummary,
+    session: FilesystemReadSession | FilesystemSession, identity: FilesystemIdentity, node: NodeSummary,
 ) -> NodeSummary:
     parent_id = node.parent_id
     if isinstance(parent_id, RootParent) or await allows_resolved(
@@ -89,33 +95,48 @@ class AccessMetadataService:
         self._resolver = resolver
         self._transactions = transactions
 
-    async def list_shared_with_me(self, caller: CallerSnapshot) -> list[CallerNodeSummary]:
-        identity = await self._resolver.resolve(caller)
-        if isinstance(identity, UnresolvedIdentity):
-            raise PermissionDenied()
-        async with self._transactions.read() as session:
-            candidates = await session.access_control.list_granted_node_ids(identity.principals)
-            nodes: list[CallerNodeSummary] = []
-            for node_id in sorted(candidates):
-                policy, permissions = await resolved_access(identity, node_id, session.namespace, session.access_control)
-                if policy is None or node_id == policy.root_node_id or Permission.DISCOVER not in permissions:
-                    continue
-                if await _is_user_owned(session, identity, node_id):
-                    continue
-                node = await session.namespace.get_node(node_id)
-                visibility: Visibility = RestrictedVisibility(type="restricted")
-                if Permission.DISCOVER in policy.permissions(identity.principals):
-                    visibility = _namespace_visibility(policy)
-                node_summary = await _redact_parent(session, identity, summary(node))
-                nodes.append(_project_access(node_summary, node.kind, visibility, permissions))
-            return nodes
+    async def list_shared_with_me(self, caller: FilesystemCaller) -> list[CallerNodeSummary]:
+        async with (
+            self._transactions.read() as session,
+            authorized_identity(self._resolver, caller, session.access_control) as identity,
+        ):
+            if isinstance(identity, ManagedNamespaceIdentity):
+                nodes = [_project_managed(identity, item) for item in await managed_share_anchors(identity)]
+            else:
+                nodes = await self._user_anchors(session, identity)
+            return sorted(nodes, key=lambda node: (node.name, node.id))
+
+    async def _user_anchors(
+        self, session: FilesystemReadSession, identity: ResolvedIdentity,
+    ) -> list[CallerNodeSummary]:
+        candidates = await session.access_control.list_granted_node_ids(identity.principals)
+        nodes: list[CallerNodeSummary] = []
+        for node_id in candidates:
+            policy, permissions = await resolved_access(identity, node_id, session.namespace, session.access_control)
+            if policy is None or node_id == policy.root_node_id or Permission.DISCOVER not in permissions:
+                continue
+            if await _is_user_owned(session, identity, node_id):
+                continue
+            node = await session.namespace.get_node(node_id)
+            node_summary = await _redact_parent(session, identity, summary(node))
+            nodes.append(_project_access(node_summary, _visibility(identity, policy, permissions), permissions))
+        return nodes
 
     async def enrich_nodes(
-        self, caller: CallerSnapshot, nodes: Sequence[NodeSummary],
+        self, caller: FilesystemCaller, nodes: Sequence[NodeSummary],
     ) -> list[CallerNodeSummary]:
-        nodes = tuple(NodeSummary.model_validate(node) for node in nodes)
-        identity = await self._resolver.resolve(caller)
-        if isinstance(identity, UnresolvedIdentity):
-            raise PermissionDenied()
-        async with self._transactions.transaction() as session:
-            return [await project_node_access(session, identity, node) for node in nodes]
+        return await self.nodes_by_id(caller, tuple(NodeSummary.model_validate(node).id for node in nodes))
+
+    async def nodes_by_id(
+        self, caller: FilesystemCaller, ids: tuple[NodeId, ...],
+    ) -> list[CallerNodeSummary]:
+        async with (
+            self._transactions.read() as session,
+            authorized_identity(self._resolver, caller, session.access_control) as identity,
+        ):
+            if isinstance(identity, ManagedNamespaceIdentity):
+                return [_project_managed(identity, item) for item in await managed_node_access(identity, ids)]
+            nodes = [await _project_user(session, identity, node_id) for node_id in ids]
+            if any(not node.permissions.can_discover for node in nodes):
+                raise PermissionDenied()
+            return nodes

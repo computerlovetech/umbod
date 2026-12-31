@@ -108,17 +108,15 @@ def main() -> None:
     identifier = installed_echo(api_base_url)
     configure_echo(api_base_url, identifier)
     register_admin_group(api_base_url)
-    grants_url = f"{api_base_url}/api/admin/permissions/group-grants?group_id=admin"
-    with urlopen(grants_url, timeout=15) as response:
-        instance = response.headers["Group-Instance"]
-        if response.status != 200 or not instance:
-            raise RuntimeError(f"Bootstrap could not read the registered group: {grants_url}")
+    groups = read_json(f"{api_base_url}/api/admin/groups")["groups"]
+    instance, = (group["instance_id"] for group in groups if group["group_id"] == "admin")
+    grants_url = f"{api_base_url}/api/admin/permissions/targets/group/{instance}/connector-grants"
     grant = {"connector_id": f"sdk:{identifier}", **_ECHO}
     send_json(
         grants_url, {"operation": "patch_connectors", "capabilities": [{**grant, "permission_status": "enabled"}]},
-        "PATCH", expected_status=204, **{"Group-Instance": instance},
+        "PATCH", expected_status=204,
     )
-    if {"resource": {"kind": "connector_capability", **grant}, "action": "use"} not in read_json(grants_url)["grants"]:
+    if grant not in read_json(grants_url)["direct"]:
         raise RuntimeError("Missing individual echo grant")
 
 

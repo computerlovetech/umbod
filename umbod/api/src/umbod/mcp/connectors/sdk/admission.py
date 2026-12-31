@@ -14,7 +14,6 @@ from umbod.core.invocation.policy import (
 )
 from umbod.core.invocation.policy_store import read_effective_connector_invocation_policy
 from umbod.core.persistence import Database, ReadSession
-from umbod.core.system_settings.provider_exposure import read_exposure_state
 from umbod.core.tool_exposure import ExposureMode
 from umbod.mcp.auth.capability_permissions import ExactCapabilityGrants, PersistedCapabilityAuthority
 
@@ -52,7 +51,7 @@ class Admission:
             "configuration_generation": str(self.state.configuration.generation),
             "publication_revision": self.state.publication_revision,
             "activation_stamp": self.state.activation_stamp,
-            "grant_ids": sorted(grant_id for _, grant_id in self.grants),
+            "grant_ids": sorted(self.grants.grant_ids),
             **versions,
         }
 
@@ -108,15 +107,14 @@ class SdkAccess:
         ref = descriptor.permission_ref
         async with self._database.read_session() as session:
             grants = await self._authority.exact_grants(session, token, ref)
-            if not grants:
+            if grants is None:
                 raise AdmissionDenied()
             state = await read_sdk_admission(
                 session, descriptor.connector_id, ref.capability_kind, ref.capability_key,
             )
             if isinstance(state, SdkIneligible) or not _same_route(state.descriptor, descriptor):
                 raise AdmissionDenied()
-            groups = frozenset(group for group, _ in grants)
-            policy = await self._policy(session, state.descriptor, route, groups)
+            policy = await self._policy(session, state.descriptor, route, grants)
             targets = await self._targets.admit(session, descriptor.connector_id, state.pin)
             if not targets:
                 raise AdmissionDenied()
@@ -125,16 +123,16 @@ class SdkAccess:
         return Admission(state, policy, targets, grants, route)
 
     async def _policy(
-        self, session: ReadSession, descriptor: SdkCapabilityDescriptor, route: Route, groups: frozenset[str],
+        self, session: ReadSession, descriptor: SdkCapabilityDescriptor, route: Route, grants: ExactCapabilityGrants,
     ) -> ConnectorInvocationPolicyRecord | ReadAccess:
         ref = descriptor.permission_ref
         if ref.capability_kind != "tool":
             if route != "read":
                 raise AdmissionDenied()
             return ReadAccess.AUTHORIZED
-        exposure = await read_exposure_state(session, f"connector:{ref.connector_id}", self._default_mode)
-        mode = "direct" if descriptor.direct_only else exposure.policy.effective(groups).mode
-        if route != mode:
+        if route != await grants.exposure_mode(
+            session, ref.connector_id, self._default_mode, direct_only=descriptor.direct_only,
+        ):
             raise AdmissionDenied()
         key = ConnectorInvocationPolicyKey("sdk", ref.connector_id, ref.capability_key)
         return await read_effective_connector_invocation_policy(session, key)

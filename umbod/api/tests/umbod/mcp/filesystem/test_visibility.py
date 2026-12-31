@@ -13,10 +13,11 @@ from mcp.shared.exceptions import MCPError
 from starlette.applications import Starlette
 
 from tests.support.system_settings import save_raw_settings
+from tests.support.filesystem.namespaces import namespace_access
 from umbod.core.callers import AuthenticationProvenance
 from umbod.core.filesystem import AccessGrant, Permission, Principal, PrincipalType
 from umbod.core.filesystem.authorization import VerifiedIdentityResolver
-from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceGroupAccess, SaveSharedNamespace
+from umbod.core.filesystem.namespaces import CreateSharedNamespace, SaveSharedNamespace
 from umbod.core.filesystem.namespaces.models import SharedNamespaceView
 from umbod.core.groups import RegisterGroup
 from umbod.core.groups.stores.composition import create_group_management
@@ -64,7 +65,7 @@ async def shared_namespace(
     await create_group_management(filesystem.database).register_group(RegisterGroup(group_id=group_id))
     management = create_filesystem_namespace_management(database=filesystem.database, issuer="https://issuer")
     created = await management.create(CreateSharedNamespace(
-        name="Shared reference", groups=[NamespaceGroupAccess(group_id=group_id, access=access)],
+        name="Shared reference", access_changes=[await namespace_access(filesystem.database, group_id, access)],
     ))
     assert isinstance(created, SharedNamespaceView)
     return created
@@ -76,7 +77,7 @@ async def save_namespace_access(
     management = create_filesystem_namespace_management(database=filesystem.database, issuer="https://issuer")
     saved = await management.save(namespace.id, SaveSharedNamespace(
         expected_revision=namespace.revision, name=namespace.name,
-        groups=[] if access is None else [NamespaceGroupAccess(group_id=namespace.groups[0].group_id, access=access)],
+        access_changes=[await namespace_access(filesystem.database, namespace.groups[0].group_id, access or "none")],
     ))
     assert isinstance(saved, SharedNamespaceView)
     return saved
@@ -249,6 +250,9 @@ async def test_http_catalogue_does_not_grant_personal_namespace_access(
 async def test_file_read_requires_discover_and_read_on_the_same_node(filesystem_mcp: FilesystemMcp, same_node: bool) -> None:
     first = await private_node(filesystem_mcp)
     second = first if same_node else await private_node(filesystem_mcp)
+    groups = create_group_management(filesystem_mcp.database)
+    for group_id in ("discoverers", "readers"):
+        await groups.register_group(RegisterGroup(group_id=group_id))
     await grant(filesystem_mcp, first, "discoverers", {Permission.DISCOVER}, PrincipalType.GROUP)
     await grant(filesystem_mcp, second, "readers", {Permission.READ}, PrincipalType.GROUP)
     select_caller(filesystem_mcp, "bob", ("discoverers", "readers"))

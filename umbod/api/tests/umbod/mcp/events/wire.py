@@ -15,8 +15,10 @@ from fastmcp_events import WebhookDelivery
 from key_value.aio.protocols import AsyncKeyValue
 
 from tests.umbod.mcp.test_http_transport import HEADERS, INITIALIZE, rpc_result
+from umbod.config.identity_policy import application_identities
 from umbod.config import AppConfig, OperatorSettings, build_app_config
-from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceGroupAccess
+from tests.support.filesystem.namespaces import namespace_access
+from umbod.core.filesystem.namespaces import CreateSharedNamespace
 from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from umbod.core.persistence import PersistenceRuntime
 from umbod.infrastructure import ServerCompatibility, create_filesystem_namespace_management
@@ -26,7 +28,9 @@ from umbod.mcp.auth.transport import configured_mcp_transport_authentication
 from umbod.mcp.events import PublicEvents
 from umbod.mcp.http_transport import create_mcp_http_app
 from umbod.mcp.logging.protocol import create_protocol_signal
-from umbod.mcp.public_app import build_mcp, build_mcp_with_events, configured_mcp_connector_adapters
+from umbod.mcp.public_app import (
+    build_mcp, build_mcp_with_events, configured_mcp_connector_adapters, public_events_compatibility,
+)
 from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
 
 
@@ -44,7 +48,7 @@ DELIVERY_INTERVAL = 0.05
 async def shared_directory(persistence: PersistenceRuntime) -> str:
     management = create_filesystem_namespace_management(database=persistence.database, issuer=ISSUER)
     namespace = await management.create(CreateSharedNamespace(
-        name="Shared", groups=[NamespaceGroupAccess(group_id=GROUP, access="read_write")],
+        name="Shared", access_changes=[await namespace_access(persistence.database, GROUP, "read_write")],
     ))
     return str(namespace.root_node_id)
 
@@ -93,11 +97,11 @@ async def build_webhook_server(
 
     ciphers, downstream_client_factory = await configured_mcp_connector_adapters(settings, runtime)
     permissions = InMemoryGroupConnectorToolPermissions(group_claim_fields=(CLAIM,))
-    options = {} if compatibility is None else {"compatibility": compatibility}
     return await build_mcp_with_events(
         settings, configured_mcp_transport_authentication(settings), runtime, permissions,
         telemetry=create_configured_mcp_telemetry(settings), downstream_client_factory=downstream_client_factory,
-        ciphers=ciphers, delivery_factory=delivery, **options,
+        ciphers=ciphers, delivery_factory=delivery, registry=application_identities(settings).registry,
+        compatibility=public_events_compatibility() if compatibility is None else compatibility,
     )
 
 

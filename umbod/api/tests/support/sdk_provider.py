@@ -28,13 +28,20 @@ from starlette.types import Receive, Scope, Send
 from umbod_sdk.connectors.api.http import HttpPostRequest
 
 from tests.persistence_runtime import prepared_inmemory_runtime
-from tests.support.connector_permissions import permission_grants
+from tests.support.connector_permissions import patch_group_permissions, register_group_with_grants
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.core.activation.domain import ActivationStatus, CapabilityRef
 from umbod.core.activation.factories import create_capability_activation_store
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
 from umbod.core.administrator.access import AdministratorAccess
-from umbod.core.agent_tokens import CreateAgent, create_agent_credential_service, create_agent_credential_verifier
+from umbod.core.connectors.sdk.managed.catalog_store import DatabaseManagedConnectorCatalogStore
+from umbod.core.group_grants.models import AgentGrantTarget
+from umbod.core.group_grants.registry import DEFAULT_IDENTITIES, DEFAULT_TARGET_REGISTRY
+from umbod.core.groups import GroupInstance
+from tests.support.explicit_group_grants import register_group_instance
+from umbod.core.permissions.management import ConnectorGrantManagementService
+from umbod.core.permissions.sdk import SdkPermissionCatalog
+from umbod.core.agent_tokens import CreateAgent, create_agent_credential_service
 from umbod.core.connectors.sdk.targets import HttpBinding, TargetBinding
 from umbod.core.connectors.sdk.contracts import SdkToolResult, PreparedSdkConnector
 from umbod.core.connectors.sdk.draft_validation.models import validated_manifest_snapshot
@@ -68,10 +75,10 @@ from umbod.core.invocation.policy import (
     ConnectorInvocationPolicyUpdate,
     InvocationPolicyMode,
 )
-from umbod.core.invocation.policy_store import DatabaseConnectorInvocationPolicyStore
+from umbod.core.invocation.policy_store import DatabaseConnectorInvocationPolicyStore, read_ask_policy_keys
 from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
-from umbod.core.permissions.domain import ConnectorCapabilityRef
-from umbod.core.permissions.factories import create_group_permission_store
+from umbod.core.permissions.domain import CapabilityPermissionUpdate, ConnectorCapabilityRef, ConnectorPermissionPatch
+from umbod.core.permissions.stores.service import GroupPermissionStoreService
 from umbod.core.persistence import Database
 from umbod.core.publishing.factories import create_connector_publishing_store
 from tests.support.provider_group_mappings import set_mappings
@@ -79,12 +86,12 @@ from umbod.core.system_settings.provider_group_mappings import (
     ProviderGroupMapping,
     create_provider_group_mappings_service,
 )
-from umbod.mcp.auth.agent_tokens import create_public_agent_auth
+from umbod.mcp.auth.agent_tokens import create_public_managed_auth
 from umbod.mcp.auth.transport import AuthenticatedMcpTransport, UnauthenticatedMcpTransport
 from umbod.mcp.connector_scope import CONNECTOR_SCOPED_HTTP_REQUEST
 from umbod.mcp.connectors.sdk.code_names import sdk_code_function
 from umbod.mcp.http_transport import MAX_MCP_REQUEST_BODY_BYTES, create_mcp_http_app
-from umbod.mcp.live_permission_updates import DatabaseGroupPermissionReader, GroupPermissionStateReloader
+from umbod.mcp.live_permission_updates import GroupPermissionStateReloader
 from umbod.mcp.public_app import build_mcp_with_adapters
 from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory
 from umbod.mcp.settings import MCPAppSettings, MCPSettings, OIDCSettings
@@ -308,10 +315,27 @@ class Session:
     client: Client
     server: FastMCP
     database: Database
+    group: GroupInstance
     guest: _Runtime
     connector_id: UUID
     other_ids: tuple[UUID, ...]
     refresh_permissions: Callable[[], Awaitable[bool]]
+
+    async def grant_capabilities(self, *refs: ConnectorCapabilityRef) -> None:
+        await patch_group_permissions(self.database, self.group, ConnectorPermissionPatch(
+            connectors=(), capabilities=tuple(CapabilityPermissionUpdate(ref, "enabled") for ref in refs),
+        ))
+        await self.refresh_permissions()
+
+    async def replace_agent_grants(self, revision: int, *refs: ConnectorCapabilityRef) -> None:
+        access = AdministratorAccess("administrators")
+        principal = AdministratorPrincipal(memberships=("administrators",))
+        credentials = create_agent_credential_service(self.database, access, registry=DEFAULT_TARGET_REGISTRY)
+        agent, = await credentials.list_agents(principal)
+        catalog = SdkPermissionCatalog(DatabaseManagedConnectorCatalogStore(self.database))
+        service = ConnectorGrantManagementService(self.database, access, catalog, registry=DEFAULT_TARGET_REGISTRY)
+        target = AgentGrantTarget(kind="agent", agent_id=agent.agent_id)
+        await service.replace(principal, target, revision, refs)
 
     def public_name(self, operation: str) -> str:
         return sdk_public_tool_name(self.connector_id, "greeting", operation)
@@ -408,19 +432,15 @@ async def session(
         identity = sdk_permission_id(connector_id)
         other_ids = (await _submitted_connector(database, guest),) if second_provider else ()
         default_mode = "code_mode" if exposure == "codemode" else exposure
-        grants = await create_group_permission_store(database)
-        await grants.update_group_permissions(
-            permission_grants(
-                GROUP,
-                (),
-                tuple(ConnectorCapabilityRef(identity, "tool", name)
-                      for name in (OPERATIONS if grant == "all_tools" else ("hallo_world",))
-                      if inventory != "reads") + tuple(
-                    ConnectorCapabilityRef(identity, "tool", f"result_{kind}")
-                    for kind in OUTPUTS if inventory == "results" and grant == "all_tools"
-                ),
+        if inventory == "reads":
+            group = await register_group_instance(database, GROUP)
+        else:
+            operations = OPERATIONS if grant == "all_tools" else ("hallo_world",)
+            if inventory == "results" and grant == "all_tools":
+                operations = (*operations, *(f"result_{kind}" for kind in OUTPUTS))
+            group = await register_group_with_grants(
+                database, GROUP, (), tuple(ConnectorCapabilityRef(identity, "tool", name) for name in operations),
             )
-        )
         oauth = _BearerVerifier(member_groups)
         auth: AuthProvider = oauth
         bearer = "verified-member"
@@ -446,25 +466,26 @@ async def session(
             )
         if caller == "agent":
             service = create_agent_credential_service(
-                database, AdministratorAccess("administrators")
+                database, AdministratorAccess("administrators"), registry=DEFAULT_TARGET_REGISTRY
             )
+            principal = AdministratorPrincipal(memberships=("administrators",))
             issued = await service.create(
-                AdministratorPrincipal(memberships=("administrators",)),
+                principal,
                 CreateAgent(
                     display_name="Greeting agent",
-                    group_id=GROUP,
+                    memberships=(group,),
                     expires_at=datetime.now(UTC) + timedelta(hours=1),
                 ),
             )
-            auth = create_public_agent_auth(
-                oauth, create_agent_credential_verifier(database)
+            auth = create_public_managed_auth(
+                oauth, database, DEFAULT_IDENTITIES
             )
             bearer = issued.token.get_secret_value()
         permissions = InMemoryGroupConnectorToolPermissions(
             group_claim_fields=("groups",)
         )
         reloader = GroupPermissionStateReloader(
-            permission_reader=DatabaseGroupPermissionReader(database),
+            permission_reader=GroupPermissionStoreService(database),
             runtime_permissions=permissions,
         )
         await reloader.reload_group_permissions()
@@ -480,9 +501,11 @@ async def session(
                 ciphers=ciphers,
             ),
             ciphers=ciphers,
+            registry=DEFAULT_TARGET_REGISTRY,
         )
         if not anonymous:
             await server.managed_sdk_provider.reconcile()
+            server.caller_snapshot_middleware.replace_ask_policies(await read_ask_policy_keys(database))
         app = create_mcp_http_app(
             server,
             path="/mcp",
@@ -500,6 +523,7 @@ async def session(
                 client,
                 server,
                 database,
+                group,
                 guest,
                 connector_id,
                 other_ids,

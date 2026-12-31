@@ -5,8 +5,8 @@ from fastmcp.server.dependencies import get_access_token
 
 from umbod.core.callers import AuthenticationProvenance, CallerSnapshot, LegacyGroupClaimPolicy
 from umbod.core.permissions import ConnectorCapabilityPermission, InMemoryGroupConnectorToolPermissions
-from umbod.core.permissions.domain import GroupPermissionSet
-from umbod.mcp.auth.membership import McpAccessTokenAvailability, capture_mcp_caller, restricted_mcp_grants
+from umbod.core.permissions.domain import ConnectorCapabilityRef
+from umbod.mcp.auth.membership import McpAccessTokenAvailability, capture_mcp_caller, discovery_capabilities, verified_mcp_caller
 
 
 class DownstreamToolPermissionPolicy(Protocol):
@@ -38,9 +38,9 @@ class CapturedGroupDownstreamToolPermissionPolicy:
 
 
 class InstanceDownstreamToolPermissionPolicy:
-    def __init__(self, grants: GroupPermissionSet) -> None:
+    def __init__(self, capabilities: tuple[ConnectorCapabilityRef, ...]) -> None:
         self._capabilities = frozenset(
-            (ref.connector_id, ref.capability_kind, ref.capability_key) for ref in grants.capabilities
+            (ref.connector_id, ref.capability_kind, ref.capability_key) for ref in capabilities
         )
 
     def allows(self, connector_id: str, operation_name: str) -> bool:
@@ -48,6 +48,10 @@ class InstanceDownstreamToolPermissionPolicy:
 
     def allows_capability(self, connector_id: str, capability_kind: str, capability_key: str) -> bool:
         return (connector_id, capability_kind, capability_key) in self._capabilities
+
+
+class ManagedDownstreamToolPermissionPolicy(InstanceDownstreamToolPermissionPolicy):
+    pass
 
 
 class GroupDownstreamToolPermissionPolicy:
@@ -69,9 +73,12 @@ class InstanceAwareDownstreamToolPermissionPolicy:
         self._fallback = fallback
 
     def capture(self) -> DownstreamToolPermissionPolicy:
-        grants = restricted_mcp_grants(self._server, get_access_token() or McpAccessTokenAvailability.UNAVAILABLE)
+        token = get_access_token()
+        grants = discovery_capabilities(self._server, token or McpAccessTokenAvailability.UNAVAILABLE)
         if grants is not None:
-            return InstanceDownstreamToolPermissionPolicy(grants)
+            if token is not None and verified_mcp_caller(self._server, token) is not None:
+                return InstanceDownstreamToolPermissionPolicy(grants)
+            return ManagedDownstreamToolPermissionPolicy(grants)
         return self._fallback.capture()
 
 

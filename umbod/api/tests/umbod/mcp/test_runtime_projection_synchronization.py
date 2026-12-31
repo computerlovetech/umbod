@@ -1,5 +1,6 @@
 import asyncio
 import json
+from contextlib import AsyncExitStack
 from traceback import extract_tb
 from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
@@ -14,6 +15,17 @@ from starlette.types import Receive, Scope, Send
 
 from messaging.in_memory import InMemoryEventCheckpointStoreFactory, InMemoryEventCheckpointStoreMessages
 from tests.support.application_failures import CapturingApplicationFailures
+from tests.support.administrator_configuration import policy_revisions
+from umbod.core.administrator.connector_configuration.capability_mutation import CapabilityMutation
+from umbod.core.administrator.connector_configuration.models import SetCapabilityInvocationPolicy
+from umbod.core.capabilities.descriptions import ConnectorCapabilityDescriptionKey
+from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
+from umbod.core.invocation.policy import ConnectorInvocationPolicyKey, InvocationPolicyMode
+from umbod.core.invocation.policy_store import delete_connector_invocation_policies
+from umbod.core.messaging.discovery_events import connector_discovery_changed_event
+from umbod.core.messaging.stores.event_stream import append_event_in_session
+from umbod.core.persistence import Database, TransactionMode
+from umbod.core.tool_exposure import ExposureDefaults
 from tests.support.messaging import InMemoryEventStreamFactory
 from messaging.models import MessagingEvent, StreamEvent
 from messaging.ports import EventCheckpointStore, EventStream
@@ -668,14 +680,13 @@ async def test_cancellation_during_apply_preserves_health_without_publishing_or_
     assert failures.events == events_before
 
 
-@pytest.mark.asyncio
-async def test_sql_bootstrap_without_api_url_reconciles_both_providers(monkeypatch: pytest.MonkeyPatch, events: EventStream, checkpoints: EventCheckpointStore) -> None:
+def _sql_context(database: Database) -> SimpleNamespace:
     coordinator = SimpleNamespace(reconcile_downstream_capabilities=AsyncMock(), initialize_downstream_capabilities=AsyncMock(), stop=Mock())
     managed = SimpleNamespace(reconcile=AsyncMock())
-    context = SimpleNamespace(
+    return SimpleNamespace(
         api_base_url=None,
         settings=SimpleNamespace(endpoints=SimpleNamespace(mcp_base_url='http://test'), mcp=SimpleNamespace(messaging_transport='sql', metrics_enabled=False, metrics_port=0)),
-        persistence_runtime=SimpleNamespace(database=create_inmemory_runtime().database, readiness=SimpleNamespace(ensure_ready=AsyncMock()), shutdown=AsyncMock()),
+        persistence_runtime=SimpleNamespace(database=database, readiness=SimpleNamespace(ensure_ready=AsyncMock()), shutdown=AsyncMock()),
         http_app=StarletteWithLifespan(),
         metrics_recorder=Mock(),
         telemetry=SimpleNamespace(application_failures=CapturingApplicationFailures()),
@@ -687,8 +698,76 @@ async def test_sql_bootstrap_without_api_url_reconciles_both_providers(monkeypat
             downstream_mcp_discovery_runtime=Mock(),
             downstream_mcp_discovery_coordinator=coordinator,
             managed_sdk_provider=managed,
+            caller_snapshot_middleware=Mock(),
         ),
     )
+
+
+@pytest.mark.asyncio
+async def test_policy_events_replace_complete_snapshots_on_both_sql_workers(monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime = create_inmemory_runtime()
+    await runtime.readiness.ensure_ready()
+    database = runtime.database
+    descriptions = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(database).create()
+    mutation = CapabilityMutation(database, descriptions, ExposureDefaults())
+    connector = ConnectorCapabilityDescriptionKey(kind="downstream_mcp", connector_id="weather")
+    key = ConnectorInvocationPolicyKey(connector.kind, connector.connector_id, "forecast")
+    workers: list[RuntimeProjectionSynchronizer] = []
+
+    async def change(mode: InvocationPolicyMode, revision: int) -> None:
+        operation = SetCapabilityInvocationPolicy(
+            operation="set_capability_invocation_policy", capability_kind="tool",
+            capability_key=key.operation_name, mode=mode, expected_revision=revision,
+        )
+        result = await mutation.apply_and_read(
+            connector, (operation,), policy_revisions(connector.kind, connector.connector_id),
+            "not_required", publish_tool_events=False,
+        )
+        assert result == ((key.operation_name, revision + 1),)
+
+    def capture(_stack: AsyncExitStack, worker: RuntimeProjectionSynchronizer) -> None:
+        workers.append(worker)
+
+    monkeypatch.setattr(public_app, "start_projection", capture)
+    async with AsyncExitStack() as stack:
+        stack.push_async_callback(runtime.shutdown)
+        await change("ask", 0)
+        contexts = (_sql_context(database), _sql_context(database))
+        projections = [context.mcp.caller_snapshot_middleware.replace_ask_policies for context in contexts]
+        for context, publish in zip(contexts, projections, strict=True):
+            app = await public_app.build_starlette_app_with_shared_persistence(context)
+            await stack.enter_async_context(app.router.lifespan_context(app))
+            publish.assert_called_once_with(frozenset({key}))
+
+        await change("direct", 1)
+        health = contexts[0].mcp.runtime_projection_health
+        with monkeypatch.context() as outage:
+            outage.setattr(public_app, "read_ask_policy_keys", AsyncMock(side_effect=OSError("policy read failed")))
+            with pytest.raises(OSError, match="policy read failed"):
+                await workers[0].poll_once()
+        assert health.failed and not health.ready
+        projections[0].assert_called_once_with(frozenset({key}))
+
+        async def reconcile(expected: frozenset[ConnectorInvocationPolicyKey]) -> None:
+            for worker, publish in zip(workers, projections, strict=True):
+                publish.reset_mock()
+                assert await worker.poll_once()
+                publish.assert_called_once_with(expected)
+
+        await reconcile(frozenset())
+        assert health.ready and not health.failed
+        await change("ask", 2)
+        await reconcile(frozenset({key}))
+        async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as write:
+            await delete_connector_invocation_policies(write, connector.kind, connector.connector_id)
+            await append_event_in_session(write, connector_discovery_changed_event(connector.kind, connector.connector_id))
+        await reconcile(frozenset())
+
+
+@pytest.mark.asyncio
+async def test_sql_bootstrap_without_api_url_reconciles_both_providers(monkeypatch: pytest.MonkeyPatch, events: EventStream, checkpoints: EventCheckpointStore) -> None:
+    context = _sql_context(create_inmemory_runtime().database)
+
     async def shutdown() -> None:
         context.mcp.usage_runtime.stop.assert_awaited_once()
 
@@ -698,7 +777,7 @@ async def test_sql_bootstrap_without_api_url_reconciles_both_providers(monkeypat
     app = await public_app.build_starlette_app(context)
     async with app.router.lifespan_context(app):
         assert context.mcp.runtime_projection_health.ready
-        coordinator.reconcile_downstream_capabilities.assert_awaited_once()
-        managed.reconcile.assert_awaited_once()
+        context.mcp.downstream_mcp_discovery_coordinator.reconcile_downstream_capabilities.assert_awaited_once()
+        context.mcp.managed_sdk_provider.reconcile.assert_awaited_once()
     context.mcp.usage_runtime.stop.assert_awaited_once()
     context.persistence_runtime.shutdown.assert_awaited_once()

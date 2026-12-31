@@ -27,9 +27,9 @@ description: "Namespace browsing, per-item sharing, directory creation, uploads 
 - [state/namespaces-state.test.ts](./state/namespaces-state.test.ts) — Grouped locations, pending selection, direct UUID access, discovery recovery, revocation and identity response fences.
 - [state/personal-root-state.test.ts](./state/personal-root-state.test.ts) — Personal-root navigation, home lookup failures, renamed homes, creation targets and stale responses.
 - [api.ts](./api.ts) — Namespace and shared-item discovery, filesystem mutation and per-item recipient sharing ports.
-- [domain/sharing.ts](./domain/sharing.ts) — Typed recipient grants, scope, inheritance controls and policy revisions.
+- [domain/sharing.ts](./domain/sharing.ts) — Strict recipient keys, one five-right grant schema for all recipient types, inheritance controls and policy revisions.
 - [state/sharing-eligibility-state.svelte.ts](./state/sharing-eligibility-state.svelte.ts) — Browse-seeded sharing availability, bounded inspections and lifecycle fences.
-- [state/sharing-dialog-state.svelte.ts](./state/sharing-dialog-state.svelte.ts) — Group/user recipient drafts, explicit recursive scope, conflict recovery and recipient switching.
+- [state/sharing-dialog-state.svelte.ts](./state/sharing-dialog-state.svelte.ts) — Group, user and combined managed drafts, folder recursion, conflict recovery and recipient switching.
 - [state/recipient-search-state.svelte.ts](./state/recipient-search-state.svelte.ts) — Debounced scoped recipient lookup with cancellation and stale-result protection.
 - [state/sharing-state.test.ts](./state/sharing-state.test.ts) — Sharing eligibility, drafts, scoped writes, recipient switching and lifecycle race tests.
 - [sharing-api.test.ts](./sharing-api.test.ts) — Recipient and policy transport contracts, strict namespace visibility and conditional write validation.

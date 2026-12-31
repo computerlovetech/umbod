@@ -18,7 +18,7 @@ export const accessPaths = {
 export const accessSections = [
   { id: 'groups', label: 'Groups', href: accessPaths.groups },
   { id: 'namespaces', label: 'Shared namespaces', href: accessPaths.namespaces },
-  { id: 'agentTokens', label: 'Agent tokens', href: accessPaths.agentTokens },
+  { id: 'agentTokens', label: 'Agents', href: accessPaths.agentTokens },
   { id: 'permissions', label: 'Permissions', href: accessPaths.connectors }
 ] as const;
 

@@ -6,7 +6,7 @@ from .errors import (
     InvalidAgentCredentialExpiry,
 )
 from .factory import create_agent_credential_service, create_agent_credential_verifier
-from .generation import SecureAgentCredentialGenerator, SystemAgentCredentialClock
+from .generation import SecureAgentCredentialGenerator
 from .models import (
     AgentCredentialMetadata,
     AgentCredentialStatus,
@@ -15,11 +15,11 @@ from .models import (
     IssuedAgentCredential,
     PublicMcpAgentIdentity,
     RotateAgentCredential,
+    UpdateAgent,
 )
 from .service import (
     AgentCredentialService,
     AgentCredentialVerifier,
-    is_agent_credential_bearer,
 )
 
 __all__ = [
@@ -38,8 +38,7 @@ __all__ = [
     "PublicMcpAgentIdentity",
     "RotateAgentCredential",
     "SecureAgentCredentialGenerator",
-    "SystemAgentCredentialClock",
+    "UpdateAgent",
     "create_agent_credential_service",
     "create_agent_credential_verifier",
-    "is_agent_credential_bearer",
 ]

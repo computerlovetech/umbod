@@ -6,13 +6,15 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from tests.support.connector_permissions import permission_grants
+from tests.support.connector_permissions import patch_group_permissions
+from umbod.core.permissions.domain import ConnectorPermissionPatch, ConnectorPermissionUpdate
 from tests.support.skill_grant_persistence import (
     preview_skills,
     publish_skills,
     register_skill_group,
 )
 from tests.support.skill_snapshot_persistence import configure_skill_source
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.groups import GroupInstance
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.permissions.factories import create_group_permission_store
@@ -51,10 +53,10 @@ async def test_grants_are_exact_group_and_source_scoped_unique_and_sorted(
     second = await configure_skill_source(database)
     group = await register_skill_group(database, " Team ")
     other = await register_skill_group(database, "team")
-    snapshots = DatabaseSkillSnapshotStore(database)
+    snapshots = DatabaseSkillSnapshotStore(database, registry=DEFAULT_TARGET_REGISTRY)
     await publish_skills(snapshots, first, "first", "triage", "review")
     await publish_skills(snapshots, second, "second", "triage", "review")
-    service: SkillGrantService = DatabaseSkillGrantService(database)
+    service: SkillGrantService = DatabaseSkillGrantService(database, registry=DEFAULT_TARGET_REGISTRY)
     refs = (
         SkillRef(source_id=first.id, name="triage"),
         SkillRef(source_id=second.id, name="review"),
@@ -83,8 +85,8 @@ async def test_grant_requires_the_exact_published_skill(
 ) -> None:
     source = await configure_skill_source(database)
     group = await register_skill_group(database, "team")
-    snapshots = DatabaseSkillSnapshotStore(database)
-    service = DatabaseSkillGrantService(database)
+    snapshots = DatabaseSkillSnapshotStore(database, registry=DEFAULT_TARGET_REGISTRY)
+    service = DatabaseSkillGrantService(database, registry=DEFAULT_TARGET_REGISTRY)
     source_id = uuid4() if state == "unknown-source" else source.id
     if state == "preview-only":
         await preview_skills(snapshots, source, "pending", "triage")
@@ -103,7 +105,7 @@ async def test_unknown_group_takes_precedence_and_is_not_implicitly_registered(
     database: Database,
 ) -> None:
     group = GroupInstance(group_id="unregistered", instance_id=uuid4().hex)
-    service = DatabaseSkillGrantService(database)
+    service = DatabaseSkillGrantService(database, registry=DEFAULT_TARGET_REGISTRY)
     absent = SkillRef(source_id=uuid4(), name="triage")
 
     assert await service.grant(group, absent) is SkillGrantFailure.GROUP_NOT_FOUND
@@ -119,13 +121,15 @@ async def test_revoking_twice_preserves_unrelated_skill_grants_and_connector_per
     source = await configure_skill_source(database)
     group = await register_skill_group(database, "team")
     await publish_skills(
-        DatabaseSkillSnapshotStore(database), source, "live", "triage", "review"
+        DatabaseSkillSnapshotStore(database, registry=DEFAULT_TARGET_REGISTRY), source, "live", "triage", "review"
     )
     permissions = await create_group_permission_store(database)
-    await permissions.update_group_permissions(permission_grants(group.group_id, ("unrelated",), ()))
+    await patch_group_permissions(database, group, ConnectorPermissionPatch(
+        connectors=(ConnectorPermissionUpdate("unrelated", "enabled"),), capabilities=(),
+    ))
     previous = await permissions.list_group_permissions(group.group_id)
     assert previous.connector_ids == ("unrelated",)
-    service = DatabaseSkillGrantService(database)
+    service = DatabaseSkillGrantService(database, registry=DEFAULT_TARGET_REGISTRY)
     triage = SkillRef(source_id=source.id, name="triage")
     review = SkillRef(source_id=source.id, name="review")
     assert await service.grant(group, triage) is True
@@ -142,7 +146,7 @@ async def test_grant_list_distinguishes_storage_failure_from_absence(
     database: Database, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     group = await register_skill_group(database, "team")
-    service = DatabaseSkillGrantService(database)
+    service = DatabaseSkillGrantService(database, registry=DEFAULT_TARGET_REGISTRY)
 
     def unavailable() -> AbstractAsyncContextManager[ReadSession]:
         raise PersistenceOperationError("read failed")
@@ -167,10 +171,10 @@ async def test_grant_mutations_do_not_report_success_when_the_transaction_fails(
     failure_type: type[BaseException],
 ) -> None:
     source = await configure_skill_source(database)
-    await publish_skills(DatabaseSkillSnapshotStore(database), source, "live", "triage")
+    await publish_skills(DatabaseSkillSnapshotStore(database, registry=DEFAULT_TARGET_REGISTRY), source, "live", "triage")
     group = await register_skill_group(database, "team")
     ref = SkillRef(source_id=source.id, name="triage")
-    service = DatabaseSkillGrantService(database)
+    service = DatabaseSkillGrantService(database, registry=DEFAULT_TARGET_REGISTRY)
     if operation == "revoke":
         assert await service.grant(group, ref) is True
     previous = await service.list_for_group(group)

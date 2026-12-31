@@ -9,6 +9,7 @@ import pytest
 from fastmcp import Client
 from jsonschema import validate
 
+from tests.support.filesystem.namespaces import namespace_access
 from umbod.core.callers import AuthenticationProvenance
 from umbod.core.responses import OperationState, RetryAdvice
 from umbod.core.filesystem import NodeKind, NodeMetadata
@@ -176,7 +177,7 @@ async def test_shared_namespace_revocation_is_fresh_before_delete(filesystem_inv
         assert revoked.content[0].text == DENIED
         await create_filesystem_namespace_management(database=filesystem.database, issuer="https://issuer").save(
             policy.id, SaveSharedNamespace(
-                expected_revision=revoked_policy.revision, name=policy.name, groups=policy.groups,
+                expected_revision=revoked_policy.revision, name=policy.name, access_changes=[await namespace_access(filesystem.database, policy.groups[0].group_id, "read_write")],
             ),
         )
         deleted = await client.call_tool(TOOL, {"node_id": node_id, "expected_revision": 1})

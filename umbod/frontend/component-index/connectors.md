@@ -43,5 +43,5 @@ description: Entry points for connector workspaces, setup fields, status and cap
 - [SdkConnectorConfiguration](../src/lib/components/admin/sdk-connectors/SdkConnectorConfiguration.svelte) — Administrator wizard with one review for all settings and authentication edits; use the shared fields for other workflows.
 
 - [Personal MCP administration](../src/lib/components/admin/personal-mcp-servers/README.md) — Reviews tool revisions with shared cards, activation toggles and a save bar; connector access and tool grants belong to group permissions.
-- [Group permissions composition](../src/lib/components/admin/group-permissions/README.md) — One group selection across permission types; personal connector access and tool permissions are independent.
+- [Permissions composition](../src/lib/components/admin/group-permissions/README.md) — Use the shared connector editor for group and replacement targets in Access; personal connector access stays separate.
 - [SDK connector composition](../src/lib/components/admin/sdk-connectors/README.md) — Owns setup, connection tests, publication, capability activation, tool policies and revision review; reuse the shared controls, not this workflow.

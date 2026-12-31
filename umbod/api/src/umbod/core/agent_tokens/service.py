@@ -10,7 +10,8 @@ from pydantic import SecretStr
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
 from umbod.core.administrator.access import AdministratorAccess
 from umbod.core.credential_expiry import CredentialExpiry, is_expired
-from umbod.core.groups import GroupInstance, GroupInstanceId, GroupInstanceLookup
+from umbod.core.groups import GroupInstance, GroupInstanceLookup
+from umbod.core.identity.agent_target import AGENT_BEARER_PREFIX
 from umbod.core.persistence import PersistenceBusyError, PersistenceDecodingError
 
 from .errors import (
@@ -29,6 +30,7 @@ from .models import (
     PublicMcpAgentIdentity,
     RotateAgentCredential,
     StoredAgentCredential,
+    UpdateAgent,
 )
 from .ports import (
     AgentCredentialClock,
@@ -37,16 +39,11 @@ from .ports import (
 )
 
 _AGENT_SECRET_BYTES = 32
-_BEARER_PREFIX = "umbod_agent_v1_"
-_BEARER_LENGTH = len(_BEARER_PREFIX) + 32 + 1 + 43
+_BEARER_LENGTH = len(AGENT_BEARER_PREFIX) + 32 + 1 + 43
 _AGENT_ID_PATTERN = re.compile(r"[0-9a-f]{32}")
 _BEARER_PATTERN = re.compile(
-    rf"{_BEARER_PREFIX}({_AGENT_ID_PATTERN.pattern})_[A-Za-z0-9_-]{{43}}"
+    rf"{AGENT_BEARER_PREFIX}({_AGENT_ID_PATTERN.pattern})_[A-Za-z0-9_-]{{43}}"
 )
-
-
-def is_agent_credential_bearer(token: str) -> bool:
-    return token.startswith(_BEARER_PREFIX)
 
 
 def _digest(bearer: str) -> str:
@@ -60,13 +57,19 @@ def _checked_now(clock: AgentCredentialClock) -> datetime:
     return now
 
 
-async def _require_group_instance(
-    groups: GroupInstanceLookup, group_id: str
-) -> GroupInstance:
-    group = await groups.find_group_instance(group_id)
-    if group is None or group.group_id != group_id:
-        raise AgentGroupNotFound("Agent group does not exist")
-    return group
+async def _require_memberships(
+    groups: GroupInstanceLookup, memberships: tuple[GroupInstance, ...]
+) -> None:
+    for membership in memberships:
+        group = await groups.find_group_instance(membership.group_id)
+        if group != membership:
+            raise AgentGroupNotFound("Agent group instance no longer exists")
+
+
+def _visible_status(metadata: AgentCredentialMetadata, now: datetime) -> AgentCredentialMetadata:
+    if metadata.status is AgentCredentialStatus.ACTIVE and is_expired(metadata.expires_at, now):
+        return metadata.model_copy(update={"status": AgentCredentialStatus.EXPIRED})
+    return metadata
 
 
 class AgentCredentialVerifier:
@@ -87,26 +90,24 @@ class AgentCredentialVerifier:
         match = _BEARER_PATTERN.fullmatch(bearer)
         if match is None:
             raise InvalidAgentCredential()
-        record = await self._store.find(match.group(1))
+        try:
+            record = await self._store.find(match.group(1))
+        except (PersistenceBusyError, PersistenceDecodingError):
+            raise InvalidAgentCredential() from None
         if record is None or not compare_digest(record.digest, _digest(bearer)):
             raise InvalidAgentCredential()
         metadata = record.metadata
         if record.removed or metadata.status is not AgentCredentialStatus.ACTIVE:
             raise InvalidAgentCredential()
         try:
-            group = await _require_group_instance(self._groups, metadata.group_id)
+            await _require_memberships(self._groups, metadata.memberships)
         except (AgentGroupNotFound, PersistenceBusyError, PersistenceDecodingError):
             raise InvalidAgentCredential() from None
-        if (
-            group.instance_id != record.group_instance_id
-            or is_expired(metadata.expires_at, _checked_now(self._clock))
-        ):
+        if is_expired(metadata.expires_at, _checked_now(self._clock)):
             raise InvalidAgentCredential()
         return PublicMcpAgentIdentity(
             agent_id=metadata.agent_id,
-            group_id=metadata.group_id,
-            group_instance_id=group.instance_id,
-            audience="umbod:mcp",
+            credential_id=metadata.credential_id,
         )
 
 
@@ -130,13 +131,13 @@ class AgentCredentialService:
         self, principal: AdministratorPrincipal, request: CreateAgent
     ) -> IssuedAgentCredential:
         self._access.require(principal)
-        group = await _require_group_instance(self._groups, request.group_id)
+        await _require_memberships(self._groups, request.memberships)
         self._require_future_expiry(request.expires_at)
         agent_id = self._generator.generate_id().hex
         metadata = self._active_metadata(
-            agent_id, request.display_name, group.group_id, request.expires_at
+            agent_id, request.display_name, request.memberships, request.expires_at, revision=1
         )
-        record, token = self._build_credential(metadata, group.instance_id)
+        record, token = self._build_credential(metadata)
         if not await self._store.insert(record):
             raise AgentCredentialConflict("Agent ID already exists")
         return IssuedAgentCredential(metadata=metadata, token=token)
@@ -147,32 +148,40 @@ class AgentCredentialService:
         self._access.require(principal)
         credentials = await self._store.list_agents()
         now = _checked_now(self._clock)
-        return tuple(
-            metadata.model_copy(update={"status": AgentCredentialStatus.EXPIRED})
-            if metadata.status is AgentCredentialStatus.ACTIVE
-            and is_expired(metadata.expires_at, now)
-            else metadata
-            for metadata in credentials
-        )
+        return tuple(_visible_status(metadata, now) for metadata in credentials)
+
+    async def update(
+        self, principal: AdministratorPrincipal, request: UpdateAgent
+    ) -> AgentCredentialMetadata:
+        self._access.require(principal)
+        previous = await self._store.find(request.agent_id)
+        if previous is None or previous.removed:
+            raise AgentNotFound("Agent does not exist")
+        if previous.metadata.revision != request.expected_revision:
+            raise AgentCredentialConflict("Agent credential changed concurrently")
+        metadata = previous.metadata.model_copy(update={
+            "display_name": request.display_name,
+            "memberships": request.memberships,
+            "revision": request.expected_revision + 1,
+        })
+        await self._replace(previous, lambda: previous.model_copy(update={"metadata": metadata}))
+        return _visible_status(metadata, _checked_now(self._clock))
 
     async def rotate(
         self, principal: AdministratorPrincipal, request: RotateAgentCredential
     ) -> IssuedAgentCredential:
         self._access.require(principal)
         previous = await self._store.find(request.agent_id)
-        if previous is None:
+        if previous is None or previous.removed:
             raise AgentNotFound("Agent does not exist")
         current = previous.metadata
-        group = await _require_group_instance(self._groups, current.group_id)
-        if group.instance_id != previous.group_instance_id:
-            raise AgentGroupNotFound("Agent group instance no longer exists")
+        await _require_memberships(self._groups, current.memberships)
         self._require_future_expiry(request.expires_at)
         metadata = self._active_metadata(
-            current.agent_id, current.display_name, current.group_id, request.expires_at
+            current.agent_id, current.display_name, current.memberships,
+            request.expires_at, revision=current.revision + 1,
         )
-        replacement, token = self._build_credential(
-            metadata, previous.group_instance_id
-        )
+        replacement, token = self._build_credential(metadata)
         if metadata.credential_id == current.credential_id or compare_digest(
             previous.digest, replacement.digest
         ):
@@ -192,29 +201,31 @@ class AgentCredentialService:
         previous = await self._store.find(agent_id)
         if (
             previous is None
+            or previous.removed
             or previous.metadata.status is AgentCredentialStatus.REVOKED
         ):
             return False
 
-        def revoked_credential() -> StoredAgentCredential:
-            metadata = previous.metadata.model_copy(
-                update={"status": AgentCredentialStatus.REVOKED}
-            )
-            return StoredAgentCredential(
-                metadata=metadata,
-                group_instance_id=previous.group_instance_id,
-                digest=previous.digest,
-                removed=previous.removed,
-            )
-
-        await self._replace(previous, revoked_credential)
+        metadata = previous.metadata.model_copy(update={
+            "status": AgentCredentialStatus.REVOKED,
+            "revision": previous.metadata.revision + 1,
+        })
+        await self._replace(previous, lambda: previous.model_copy(update={"metadata": metadata}))
         return True
 
     async def delete_revoked(
         self, principal: AdministratorPrincipal, request: DeleteAgentCredential
     ) -> None:
         self._access.require(principal)
-        await self._store.delete_revoked(request)
+        previous = await self._store.find(request.agent_id)
+        if previous is None or previous.removed or previous.metadata.credential_id != request.credential_id:
+            raise AgentNotFound("Agent credential not found")
+        if previous.metadata.status is not AgentCredentialStatus.REVOKED:
+            raise AgentCredentialConflict("Only revoked agent credentials can be deleted")
+        metadata = previous.metadata.model_copy(update={"revision": previous.metadata.revision + 1})
+        await self._replace(previous, lambda: previous.model_copy(update={
+            "metadata": metadata, "removed": True,
+        }))
 
     async def verify_for_public_mcp(self, token: SecretStr) -> PublicMcpAgentIdentity:
         return await self._verifier.verify_for_public_mcp(token)
@@ -223,8 +234,9 @@ class AgentCredentialService:
         self,
         agent_id: str,
         display_name: str,
-        group_id: str,
+        memberships: tuple[GroupInstance, ...],
         expires_at: CredentialExpiry,
+        revision: int,
     ) -> AgentCredentialMetadata:
         credential_id = self._generator.generate_id().hex
         if agent_id == credential_id:
@@ -232,23 +244,23 @@ class AgentCredentialService:
         return AgentCredentialMetadata(
             agent_id=agent_id,
             display_name=display_name,
-            group_id=group_id,
+            memberships=memberships,
+            revision=revision,
             credential_id=credential_id,
             expires_at=expires_at,
             status=AgentCredentialStatus.ACTIVE,
         )
 
     def _build_credential(
-        self, metadata: AgentCredentialMetadata, group_instance_id: GroupInstanceId
+        self, metadata: AgentCredentialMetadata
     ) -> tuple[StoredAgentCredential, SecretStr]:
         secret = self._generator.generate_secret(_AGENT_SECRET_BYTES)
         if len(secret) != _AGENT_SECRET_BYTES:
             raise ValueError("Agent credential generator returned an invalid secret")
         encoded = urlsafe_b64encode(secret).decode("ascii").rstrip("=")
-        bearer = f"{_BEARER_PREFIX}{metadata.agent_id}_{encoded}"
+        bearer = f"{AGENT_BEARER_PREFIX}{metadata.agent_id}_{encoded}"
         return StoredAgentCredential(
             metadata=metadata,
-            group_instance_id=group_instance_id,
             digest=_digest(bearer),
             removed=False,
         ), SecretStr(bearer)

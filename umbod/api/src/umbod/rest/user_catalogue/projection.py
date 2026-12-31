@@ -1,8 +1,9 @@
 from collections import Counter
 
 from umbod.core.connectors.downstream_mcp.user_catalogue import PersonalNamespace
-from umbod.core.permissions.domain import ConnectorCapabilityRef, GroupPermissionSet
-from umbod.core.tool_exposure import ProviderExposure, ProviderExposureMap
+from umbod.core.permissions.domain import ConnectorCapabilityRef
+from umbod.core.user_catalogue.shared import IndexedCapabilityPermissions
+from umbod.core.tool_exposure import ProviderExposure, ProviderExposureMap, resolve_exposure
 from umbod.core.user_catalogue import CatalogueConnector, CatalogueSource
 
 CapabilityNameKey = tuple[str, str, str, str]
@@ -42,21 +43,24 @@ class CollisionSafeSource:
 
 
 def unavailable_provider_tools(
-    names: dict[CapabilityNameKey, str], policies: ProviderExposureMap, grants: tuple[GroupPermissionSet, ...],
-    *, inherited: ProviderExposure,
+    names: dict[CapabilityNameKey, str], policies: ProviderExposureMap, permissions: IndexedCapabilityPermissions,
+    *, inherited: ProviderExposure, direct_only: set[str],
 ) -> frozenset[CapabilityNameKey]:
     blocked: set[CapabilityNameKey] = set()
     for identity in names:
         _, connector_id, kind, key = identity
         if kind != "tool":
             continue
-        policy = policies.get(f"connector:{connector_id}", inherited)
+        provider_key = f"connector:{connector_id}"
         target = ConnectorCapabilityRef(connector_id, "tool", key)
         granting_groups = frozenset(
-            grant.group_id for grant in grants if target in grant.capabilities
+            grant.group_id for grant in permissions.inherited if target in grant.capabilities
         )
-        exposure = policy.effective(granting_groups)
-        if exposure.searchable:
+        exposure = resolve_exposure(
+            policies.get(provider_key, inherited), granting_groups,
+            direct_only=provider_key in direct_only, override=permissions.exposure.active(provider_key),
+        )
+        if exposure.mode != "direct":
             blocked.add(identity)
     return frozenset(blocked)
 

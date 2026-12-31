@@ -13,6 +13,7 @@ from messaging.ports import EventCheckpointStore
 from tests.support.application_failures import CapturingApplicationFailures
 from umbod.core.diagnostics import ApplicationFailure, ApplicationFailureKind
 from umbod.mcp import public_app
+from umbod.mcp.auth.membership import McpCallerSnapshotMiddleware
 from umbod.mcp.messaging import lifecycle
 from tests.persistence_runtime import create_inmemory_runtime
 from umbod.mcp.usage import McpUsageRuntime
@@ -32,6 +33,7 @@ def _runtime_context() -> SimpleNamespace:
         telemetry=create_configured_mcp_telemetry(MCPAppSettings()),
         group_permission_runtime_state=None,
         mcp=SimpleNamespace(
+            caller_snapshot_middleware=Mock(spec=McpCallerSnapshotMiddleware),
             usage_runtime=Mock(spec=McpUsageRuntime),
             downstream_mcp_discovery_runtime=Mock(),
             downstream_mcp_discovery_coordinator=SimpleNamespace(reconcile_downstream_capabilities=AsyncMock(), initialize_downstream_capabilities=AsyncMock(), stop=Mock()),

@@ -456,9 +456,13 @@ async def test_registered_shared_server_requires_explicit_activation_grant_and_p
                 denied = await agent.call_tool("docs_list_sections", {}, raise_on_error=False)
                 assert denied.is_error
                 await _admin(agent, "admin_apply", "create_group", group_id="umbod-admins", label="Administrators", description="")
-                await _admin(agent, "admin_apply", "update_group_permissions", group_id="umbod-admins",
-                             connectors=[{"connector_id": connector["connector_id"], "permission_status": "enabled"}],
-                             capabilities=[{"capability": {**target, "connector_id": connector["connector_id"]}, "permission_status": "enabled"}])
+                registered = await _admin(agent, "admin_inspect", "read_group_grants", group_id="umbod-admins")
+                await _admin(agent, "admin_apply", "patch_group_grant", group_id="umbod-admins",
+                             instance_id=registered["instance_id"], patch={
+                                 "operation": "patch_connectors",
+                                 "connectors": [{"connector_id": connector["connector_id"], "permission_status": "enabled"}],
+                                 "capabilities": [{**target, "connector_id": connector["connector_id"], "permission_status": "enabled"}],
+                             })
             async with Client(transport) as agent:
                 async with asyncio.timeout(8):
                     while "docs_list_sections" not in {tool.name for tool in await agent.list_tools()}:
@@ -595,9 +599,17 @@ async def test_local_sdk_admin_separates_publication_activation_and_grants(
                 capability, = group["capabilities"]
                 assert capability == {"capability_kind": "tool", "capability_key": "search", "status": "disabled"}
                 override = {"mode": "direct", "groups": {"umbod-admins": {"mode": "code_mode"}}}
-                exposure = {"operation": "set_tool_exposure", "expected_revision": 0, "policy": override}
+
+                def exposure(revision: int, mode: str) -> dict[str, object]:
+                    return {
+                        "operation": "patch_group_grant", "group_id": group["group_id"], "instance_id": group["instance_id"],
+                        "patch": {"operation": "patch_connectors", "exposures": [{
+                            "connector_id": connector["connector_id"], "expected_revision": revision, "mode": mode,
+                        }]},
+                    }
+
                 for invalid in (
-                    activation, {**exposure, "expected_revision": 1},
+                    activation, exposure(1, "code_mode"),
                     {**activation, "capability_key": "missing"}, {**activation, "capability_kind": "prompt"},
                 ):
                     rejected = await agent.call_tool("admin_apply", {"request": {
@@ -607,7 +619,7 @@ async def test_local_sdk_admin_separates_publication_activation_and_grants(
                 assert (await agent.call_tool("admin_inspect", inspect)).structured_content == initial.structured_content
                 assert state["exposure"]["revision"] == 0
                 exposed = await agent.call_tool("admin_apply", {"request": {
-                    **update, "desired_state": {"operations": [exposure]},
+                    **update, "desired_state": {"operations": [exposure(0, "code_mode")]},
                 }})
                 state = {**state, "exposure": {
                     "revision": 1, "policy": override,
@@ -616,7 +628,7 @@ async def test_local_sdk_admin_separates_publication_activation_and_grants(
                 assert (await agent.call_tool("admin_inspect", inspect)).structured_content["result"]["result"] == {**state, **details}
                 direct = {"mode": "direct", "groups": {}}
                 reset = await agent.call_tool("admin_apply", {"request": {
-                    **update, "desired_state": {"operations": [{**exposure, "expected_revision": 1, "policy": direct}]},
+                    **update, "desired_state": {"operations": [exposure(1, "inherit")]},
                 }})
                 state = {**state, "exposure": {"revision": 2, "policy": direct}}
                 assert reset.structured_content["result"]["result"] == state
@@ -629,20 +641,28 @@ async def test_local_sdk_admin_separates_publication_activation_and_grants(
                 name = sdk_public_tool_name(UUID(review["connector_id"]), "listings", "search")
                 assert name not in {tool.name for tool in await agent.list_tools()}
                 await agent.call_tool("admin_apply", {"request": {
-                    "operation": "update_group_permissions", "group_id": "umbod-admins",
-                    "capabilities": [{"capability": {"connector_id": connector["connector_id"], "capability_kind": "tool",
-                                                      "capability_key": "search"}, "permission_status": "enabled"}],
+                    "operation": "patch_group_grant", "group_id": group["group_id"], "instance_id": group["instance_id"],
+                    "patch": {"operation": "patch_connectors", "capabilities": [{
+                        "connector_id": connector["connector_id"], "capability_kind": "tool",
+                        "capability_key": "search", "permission_status": "enabled",
+                    }]},
                 }})
             async with Client(transport) as agent:
                 async with asyncio.timeout(8):
                     while name not in {tool.name for tool in await agent.list_tools()}:
                         await asyncio.sleep(0.1)
-                grants = {"request": {"operation": "read_group_permissions", "group_id": "umbod-admins"}}
+                grants = {"request": {"operation": "read_group_grants", "group_id": group["group_id"]}}
                 before = await agent.call_tool("admin_inspect", grants)
-                permissions = before.structured_content["result"]["result"]
-                assert connector["connector_id"] not in permissions["connector_ids"]
-                assert {"connector_id": connector["connector_id"], "capability_kind": "tool",
-                        "capability_key": "search"} in permissions["capabilities"]
+                assert before.structured_content["result"]["result"] == {
+                    "group_id": group["group_id"], "instance_id": group["instance_id"], "resource_kind": "all",
+                    "grants": [{
+                        "resource": {
+                            "kind": "connector_capability", "connector_id": connector["connector_id"],
+                            "capability_kind": "tool", "capability_key": "search",
+                        },
+                        "action": "use",
+                    }],
+                }
                 assignments = [{**group, "capabilities": [{**capability, "status": "enabled"}]}]
                 state = {**state, "group_permissions": assignments}
                 enabled = {**enabled, "group_permissions": assignments}

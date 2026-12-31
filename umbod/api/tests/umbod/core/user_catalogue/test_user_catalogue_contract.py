@@ -7,7 +7,7 @@ from umbod.core.capabilities import (
 from umbod.core.capabilities.descriptions import SystemConnectorCapabilityDescriptionOverrideStore
 from umbod.core.capabilities.domain import CapabilityKind, CapabilityOutputSchema
 from umbod.core.invocation import ConnectorKind
-from umbod.core.permissions.domain import ConnectorCapabilityRef, GroupPermissionSet, GroupPermissionSummary
+from umbod.core.permissions.domain import ConnectorCapabilityRef, GroupPermissionSet
 from umbod.core.user_catalogue import CatalogueConnector, CatalogueSource, UserCatalogueReader, UserCatalogueService
 from umbod.core.user_catalogue.in_memory import InMemoryCatalogueSource
 from umbod.core.user_catalogue.shared import ExplicitCapabilityPermissions, SharedCatalogueSource
@@ -19,12 +19,6 @@ class CurrentGrants:
 
     async def list_group_permissions(self, group_id: str) -> GroupPermissionSet:
         return GroupPermissionSet(group_id, ("weather",), self.capabilities)
-
-    async def list_group_identifiers(self) -> tuple[GroupPermissionSummary, ...]:
-        return (GroupPermissionSummary(group_id="team"),)
-
-    async def list_all_group_permissions(self) -> tuple[GroupPermissionSet, ...]:
-        return (await self.list_group_permissions("team"),)
 
 
 class AvailabilityGates:

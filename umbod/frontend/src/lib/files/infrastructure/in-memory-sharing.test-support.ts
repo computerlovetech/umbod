@@ -1,7 +1,7 @@
 import { HttpError, SchemaValidationError } from '#lib/admin/infrastructure/transport.js';
 import type { NodeSharingApi } from '../api';
 import type { NodeSummary } from '../domain/schemas';
-import { nodeAccessSchema, savedAccessSchema, setInheritanceSchema, type SetInheritance, replaceAccessSchema, sharingRecipientSchema, sharingRecipientSearchSchema, sharingRecipientSearchResultSchema, sharingRecipientTypeSchema, type SharingRecipientType, type NodeAccess, type ReplaceAccess, type SharingRecipient, type SharingRecipientSearchResult } from '../domain/sharing';
+import { recipientKey, nodeAccessSchema, savedAccessSchema, setInheritanceSchema, type SetInheritance, replaceAccessSchema, sharingRecipientSchema, sharingRecipientSearchSchema, sharingRecipientSearchResultSchema, sharingRecipientTypeSchema, type SharingRecipientType, type NodeAccess, type ReplaceAccess, type SharingRecipient, type SharingRecipientSearchResult } from '../domain/sharing';
 
 export class InMemoryNodeSharing implements NodeSharingApi {
   private readonly access = new Map<string, NodeAccess>();
@@ -33,7 +33,8 @@ export class InMemoryNodeSharing implements NodeSharingApi {
     const normalizedQuery = this.normalizeSearchText(parsed.data.query);
     const matches = this.recipients.filter((recipient) =>
       (parsed.data.recipient_type === undefined || recipient.type === parsed.data.recipient_type)
-      && !access.blocked_recipients.some((blocked) => blocked.type === recipient.type && (blocked.type === 'group' && recipient.type === 'group' ? blocked.group_id === recipient.group_id : blocked.type === 'user' && recipient.type === 'user' && blocked.user_id === recipient.user_id))
+      && (recipient.type !== 'managed' || access.managed_kinds.includes(recipient.target.kind))
+      && !access.blocked_recipients.some((blocked) => recipientKey(blocked) === recipientKey(recipient))
       && (this.normalizeSearchText(recipient.label).includes(normalizedQuery) || recipient.type === 'group' && this.normalizeSearchText(recipient.group_id).includes(normalizedQuery))
     );
     return sharingRecipientSearchResultSchema.parse({ recipients: matches.slice(0, 50), has_more: matches.length > 50 });
@@ -58,9 +59,9 @@ export class InMemoryNodeSharing implements NodeSharingApi {
     const parsed = replaceAccessSchema.parse(body);
     if (revision !== current.revision) throw new HttpError(412, 'Conflict', {});
     const grants = parsed.grants.map(({ recipient, permissions, recursive }) => {
-      if (recipient.type !== recipientType || current.blocked_recipients.some((blocked) => JSON.stringify(blocked) === JSON.stringify(recipient))) throw new HttpError(422, 'Invalid recipient', {});
-      const known = this.recipients.find((candidate) => candidate.type === recipient.type && (candidate.type === 'group' && recipient.type === 'group' ? candidate.group_id === recipient.group_id : candidate.type === 'user' && recipient.type === 'user' && candidate.user_id === recipient.user_id));
-      if (!known) throw new HttpError(422, 'Invalid recipient', {});
+      if (recipient.type !== recipientType || current.blocked_recipients.some((blocked) => recipientKey(blocked) === recipientKey(recipient))) throw new HttpError(422, 'Invalid recipient', {});
+      const known = this.recipients.find((candidate) => recipientKey(candidate) === recipientKey(recipient));
+      if (!known || known.type === 'managed' && !current.managed_kinds.includes(known.target.kind)) throw new HttpError(422, 'Invalid recipient', {});
       return { recipient: known, permissions, recursive };
     });
     const result = nodeAccessSchema.parse({ ...current, grants: [...current.grants.filter((grant) => grant.recipient.type !== recipientType), ...grants], revision: current.revision + '-next' });

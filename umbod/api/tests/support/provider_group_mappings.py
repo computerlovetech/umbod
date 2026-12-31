@@ -4,6 +4,7 @@ from umbod.core.administrator.action_reviews import (
     ReviewDecision,
     create_action_reviews,
 )
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.persistence import Database
 from umbod.core.system_settings.provider_group_mappings import (
     EffectiveProviderGroupMappings,
@@ -27,7 +28,7 @@ async def set_mappings(
 
 
 async def reset_mappings(database: Database, saved: EffectiveProviderGroupMappings) -> None:
-    reviews = create_action_reviews(database)
+    reviews = create_action_reviews(database, registry=DEFAULT_TARGET_REGISTRY)
     actor = ReviewActor(_ADMIN, "issuer")
     pending = await reviews.prepare_workspace_mapping_reset(saved.revision, actor)
     assert isinstance(pending, MappingResetReview) and pending.target == saved

@@ -26,7 +26,7 @@ afterEach(async (): Promise<void> => {
   vi.restoreAllMocks();
 });
 
-const view: NodeAccess = { inheritance: null, can_edit_inheritance: false, node_id: fileId, revision: 'opaque', grants: [{ recipient: { type: 'group', group_id: ' Provider Team ', label: 'Design' }, recursive: false, permissions: ['write', 'share'] }, { recipient: { type: 'user', user_id: 'person-a', label: 'Hidden person' }, recursive: false, permissions: ['read'] }], blocked_recipients: [{ type: 'group', group_id: 'blocked' }, { type: 'user', user_id: 'protected-person' }] };
+const view: NodeAccess = { managed_kinds: [], inheritance: null, can_edit_inheritance: false, node_id: fileId, revision: 'opaque', grants: [{ recipient: { type: 'group', group_id: ' Provider Team ', label: 'Design' }, recursive: false, permissions: ['write', 'share'] }, { recipient: { type: 'user', user_id: 'person-a', label: 'Hidden person' }, recursive: false, permissions: ['read'] }], blocked_recipients: [{ type: 'group', group_id: 'blocked' }, { type: 'user', user_id: 'protected-person' }] };
 const recipients: SharingRecipient[] = [{ type: 'group', group_id: ' Provider Team ', label: 'Design' }, { type: 'group', group_id: 'second', label: 'Readers' }, { type: 'user', user_id: 'person-a', label: 'Hidden person' }, { type: 'user', user_id: 'person-b', label: 'New person' }];
 
 async function setup(id: string = folderId, configure = true): Promise<{ api: InMemoryFilesApi; state: FilesState; signIn: ReturnType<typeof vi.fn>; onSharingSaved: ReturnType<typeof vi.fn> }> {
@@ -187,6 +187,62 @@ describe('Folder inheritance', (): void => {
     expect(state.sharing.available(folderId)).toBe(false);
     expect(document.querySelector('#new-folder-button')).toBeNull();
     expect(document.body.textContent).not.toContain('Notes.txt');
+  });
+});
+
+describe('Managed sharing UI', (): void => {
+  test('only advertises Agents for a sole agent directory and uses item search for files', async (): Promise<void> => {
+    const { api } = await setup();
+    await open();
+    expect(document.querySelector('dialog')?.textContent).not.toMatch(/Agents|Managed recipients/);
+    button('Cancel').click();
+    await tick();
+    const agent = { type: 'managed' as const, target: { kind: 'agent', target_id: 'a'.repeat(32) }, label: 'Worker' };
+    api.sharing.configure({ ...view, managed_kinds: ['agent'] }, [...recipients, agent]);
+    const lookup = vi.spyOn(api.sharing, 'searchRecipients');
+    await open();
+    expect(button('Groups').getAttribute('aria-pressed')).toBe('true');
+    button('Agents').click();
+    await afterPendingUpdates(() => expect(document.querySelector('dialog')?.textContent).toContain('Add agent'));
+    await select('Worker');
+    expect(lookup).toHaveBeenCalledWith(fileId, 'Worker', 'managed', expect.any(AbortSignal));
+    const row = document.querySelector('section.recipient')!;
+    expect(row.textContent).toContain('agent:' + agent.target.target_id);
+    expect(Array.from(row.querySelectorAll('label'), (label) => label.textContent)).toEqual(['Discover', 'Read', 'Write', 'Delete', 'Manage sharing']);
+    expect(document.querySelector('dialog')?.textContent).toContain('An administrator must enable');
+    button('Save agent sharing').click();
+    await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
+    expect((await api.sharing.inspectAccess(fileId, 'managed')).grants).toEqual([
+      { recipient: agent, permissions: ['discover', 'read'], recursive: false }
+    ]);
+  });
+
+  test('same-name recipients with a shared ID have distinct removal controls and folder scopes', async (): Promise<void> => {
+    const { api } = await setup();
+    const target_id = 'a'.repeat(32);
+    const agent = { type: 'managed' as const, target: { kind: 'agent', target_id }, label: 'Worker' };
+    const service = { ...agent, target: { kind: 'service_test', target_id } };
+    api.sharing.configure({
+      ...view, managed_kinds: ['agent', 'service_test'], node_id: folderId,
+      grants: [{ recipient: agent, permissions: ['write'], recursive: false }]
+    }, [agent, service]);
+    await open('Share “Projects”');
+    button('Managed recipients').click();
+    await afterPendingUpdates(() => expect(document.querySelector('section.recipient')?.textContent).toContain('Worker'));
+    await select('Worker');
+    expect(Array.from(document.querySelectorAll<HTMLInputElement>('.scope input'), (input) => input.checked)).toEqual([false, true]);
+    button('Remove Worker (agent:' + target_id + ')').click();
+    await tick();
+    expect(button('Remove Worker (service_test:' + target_id + ')')).toBeDefined();
+    const rights = document.querySelectorAll<HTMLInputElement>('.permissions input');
+    expect(Array.from(rights, (input) => input.checked)).toEqual([true, true, false, false, false]);
+    for (const input of rights) if (!input.checked) input.click();
+    await tick();
+    button('Save sharing').click();
+    await afterPendingUpdates(() => expect(document.querySelector('dialog')).toBeNull());
+    expect((await api.sharing.inspectAccess(folderId, 'managed')).grants).toEqual([
+      { recipient: service, permissions: ['discover', 'read', 'write', 'delete', 'share'], recursive: true }
+    ]);
   });
 });
 

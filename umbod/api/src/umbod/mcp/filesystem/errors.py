@@ -95,8 +95,8 @@ def _details(message: str) -> ToolErrorDetails:
 
 
 _ERROR_DETAILS = {error_type: _details(message) for error_type, message in _ERROR_MESSAGES.items()}
-_TOOL_ACCESS_DENIED = "filesystem_permission_denied: Filesystem access denied. Choose an accessible node or ask an administrator for namespace access."
-_ACCESS_DENIED_DETAILS = _details(_TOOL_ACCESS_DENIED)
+SHARED_ACCESS_DENIED = "filesystem_permission_denied: Filesystem access denied. Choose an accessible node or ask an administrator for namespace access."
+_ACCESS_DENIED_DETAILS = _details(SHARED_ACCESS_DENIED)
 _ERROR_DETAILS.update({
     StorageFailure: _details("filesystem_storage_failure: Filesystem storage unavailable."),
     UploadConflict: _details("filesystem_upload_conflict: Filesystem upload conflict."),
@@ -139,7 +139,7 @@ def filesystem_preflight() -> Iterator[None]:
         ) from None
     except (PermissionDenied, MissingNode):
         raise BuiltinToolAuthorizationDenied(
-            _TOOL_ACCESS_DENIED, details=_ACCESS_DENIED_DETAILS,
+            SHARED_ACCESS_DENIED, details=_ACCESS_DENIED_DETAILS,
         ) from None
     except Exception as error:
         for error_type, message in _ERROR_MESSAGES.items():

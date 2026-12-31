@@ -23,6 +23,9 @@ from umbod.rest.authentication import (
 )
 from umbod.rest.authentication.authorization import JwtVerifier
 from umbod.rest.authentication.middleware import SuppliedJwtVerifierFactory
+from umbod.config.identity_policy import IdentitySource, application_identities
+from umbod.core.group_grants.registry import GrantTargetRegistry, IdentityRegistrations
+from umbod.rest.mcp_permissions.dependencies import get_target_registry
 from umbod.rest.authentication.rest_middleware import RestAuthenticationMiddleware
 from umbod.rest.agent_behaviour import personal_router as personal_agent_behaviour_router
 from umbod.rest.agent_behaviour import router as agent_behaviour_router
@@ -60,7 +63,6 @@ from umbod.rest.factories import (
 from umbod.rest.instance_configuration import router as instance_configuration_router
 from umbod.rest.instance_configuration.dependencies import get_app_config
 from umbod.rest.mcp_permissions import router as mcp_permission_router
-from umbod.rest.mcp_permissions.grant_routes import router as group_grant_router
 from umbod.rest.groups import router as groups_router
 from umbod.rest.agent_tokens import router as agent_tokens_router
 from umbod.rest.skills import router as skill_sources_router
@@ -120,6 +122,7 @@ class _CreateAppArguments:
     admin_verifier: JwtVerifier | None
     oauth_dependencies: OAuthDependencyOverrides
     user_verifier_factory: JwtVerifierFactory
+    identities: IdentityRegistrations | IdentitySource
 
 
 def _create_oauth_dependency_overrides(service: object) -> OAuthDependencyOverrides:
@@ -135,7 +138,7 @@ def _create_oauth_dependency_overrides(service: object) -> OAuthDependencyOverri
 def _resolve_create_app_arguments(*args: Any, **kwargs: Any) -> _CreateAppArguments:
     if len(args) > 1:
         raise TypeError("create_app() takes from 0 to 1 positional arguments")
-    unknown_keywords = set(kwargs) - {"settings", "admin_verifier", "oauth_service", "user_verifier"}
+    unknown_keywords = set(kwargs) - {"settings", "admin_verifier", "oauth_service", "user_verifier", "identities"}
     if unknown_keywords:
         unknown_keyword = next(iter(unknown_keywords))
         raise TypeError(
@@ -144,7 +147,11 @@ def _resolve_create_app_arguments(*args: Any, **kwargs: Any) -> _CreateAppArgume
     settings = cast(APISettings | None, args[0] if args else kwargs.get("settings"))
     if args and "settings" in kwargs:
         raise TypeError("create_app() got multiple values for argument 'settings'")
+    identities = kwargs.get("identities", IdentitySource.CONFIGURED)
+    if "identities" in kwargs and not isinstance(identities, IdentityRegistrations):
+        raise TypeError("Expected identity registrations")
     return _CreateAppArguments(
+        identities=identities,
         settings=settings,
         admin_verifier=cast(JwtVerifier | None, kwargs.get("admin_verifier")),
         oauth_dependencies=_create_oauth_dependency_overrides(kwargs.get("oauth_service")),
@@ -191,6 +198,7 @@ def _mount_admin_app(
     app_config: AppConfig,
     verifier_factory: JwtVerifierFactory,
     oauth_dependencies: OAuthDependencyOverrides,
+    provide_target_registry: Callable[[], GrantTargetRegistry],
     analytics_runtime: TelemetryAnalyticsRuntime,
     application_failures: SignalPublisher[ApplicationFailure],
     filesystem: FilesystemRestAppFactory,
@@ -201,7 +209,6 @@ def _mount_admin_app(
     admin_router.include_router(inventory_router)
     admin_router.include_router(publication_router)
     admin_router.include_router(mcp_permission_router, prefix="/permissions")
-    admin_router.include_router(group_grant_router)
     admin_router.include_router(groups_router)
     admin_router.include_router(agent_tokens_router)
     admin_router.include_router(skill_sources_router)
@@ -229,6 +236,7 @@ def _mount_admin_app(
     def provide_app_config() -> AppConfig:
         return app_config
 
+    admin_app.dependency_overrides[get_target_registry] = provide_target_registry
     _attach_dependency_factories(admin_app, dependency_factories)
     install_oauth_diagnostics(admin_app, application_failures)
     install_sdk_diagnostics(admin_app, application_failures)
@@ -246,7 +254,7 @@ def _mount_admin_app(
         sdk_path = f"/api/admin{SDK_CONNECTORS_PREFIX}"
         if (
             request.url.path.startswith("/api/admin/activity/")
-            or get_route_path(request.scope) == "/permissions/group-grants"
+            or get_route_path(request.scope).startswith("/permissions/")
             or get_route_path(request.scope).startswith("/connectors/inventory")
             or (
                 get_route_path(request.scope).startswith("/connectors/")
@@ -273,6 +281,7 @@ def _mount_personal_app(
     analytics_runtime: TelemetryAnalyticsRuntime,
     application_failures: SignalPublisher[ApplicationFailure],
     filesystem: FilesystemRestAppFactory,
+    provide_target_registry: Callable[[], GrantTargetRegistry],
 ) -> None:
     user_router = APIRouter()
     user_router.include_router(create_user_profile_router())
@@ -288,7 +297,8 @@ def _mount_personal_app(
     personal_app = SubApiAppFactory(
         title="umbod-personal-api", router=user_router,
     ).create_with_schema_routes(filesystem.personal_route_descriptions().routes)
-    filesystem.mount_personal(personal_app, dependency_factories.group_membership_source)
+    personal_app.dependency_overrides[get_target_registry] = provide_target_registry
+    filesystem.mount_personal(personal_app, dependency_factories.group_membership_source, provide_target_registry)
     personal_app.add_exception_handler(Exception, personal_internal_error)
 
     _attach_dependency_factories(personal_app, dependency_factories)
@@ -483,14 +493,22 @@ def _assemble_application(
     )
     application_failures = create_application_failure_signal()
     filesystem = FilesystemRestAppFactory(FilesystemRestRuntime(app_settings, persistence_runtime))
+
+    identities = create_app_arguments.identities
+    if identities is IdentitySource.CONFIGURED:
+        identities = application_identities(app_settings)
+
+    def provide_target_registry() -> GrantTargetRegistry:
+        return identities.registry
+
     admin_routes = _mount_admin_app(
         app, app_settings, dependency_factories, app_settings, verifier_factory,
-        create_app_arguments.oauth_dependencies, analytics_runtime, application_failures, filesystem,
+        create_app_arguments.oauth_dependencies, provide_target_registry, analytics_runtime, application_failures, filesystem,
     )
     _mount_personal_app(
-        app, app_settings, dependency_factories, analytics_runtime, application_failures, filesystem,
+        app, app_settings, dependency_factories, analytics_runtime, application_failures, filesystem, provide_target_registry,
     )
-    filesystem.mount_transfer(app)
+    filesystem.mount_transfer(app, provide_target_registry)
     _mount_personal_oauth_callback_app(app, app_settings, dependency_factories, application_failures)
     _mount_system_app(app, dependency_factories)
     public_install_router = APIRouter()
@@ -511,6 +529,7 @@ def _assemble_application(
         ),
         Middleware(
             RestAuthenticationMiddleware,
+            identities=identities,
             settings=app_settings,
             admin_verifier_factory=verifier_factory,
             user_verifier_factory=create_app_arguments.user_verifier_factory,

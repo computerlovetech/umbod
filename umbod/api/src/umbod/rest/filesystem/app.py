@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 from fastapi import APIRouter, FastAPI
 from starlette._utils import get_route_path
 from starlette.routing import Match, Mount
@@ -5,6 +7,8 @@ from starlette.types import Scope
 
 from umbod.build_identity import UMBOD_RELEASE
 from umbod.config.group_membership import ConfiguredGroupMembershipSource
+from umbod.core.group_grants.contracts import GrantTargetRegistry
+from umbod.rest.mcp_permissions.dependencies import get_target_registry
 from umbod.rest.authentication.membership import get_group_membership_source
 from umbod.rest.errors import personal_internal_error
 from umbod.rest.factories import SubApiAppFactory
@@ -39,13 +43,17 @@ class FilesystemRestAppFactory:
     def admin_route_descriptions() -> APIRouter:
         return _route_descriptions(administration_router)
 
-    def mount_personal(self, parent: FastAPI, membership: ConfiguredGroupMembershipSource) -> None:
+    def mount_personal(
+        self, parent: FastAPI, membership: ConfiguredGroupMembershipSource,
+        provide_target_registry: Callable[[], GrantTargetRegistry],
+    ) -> None:
         app = self._scoped_app("umbod-filesystem-personal-api", personal_router)
 
         def provide_membership_source() -> ConfiguredGroupMembershipSource:
             return membership
 
         app.dependency_overrides[get_group_membership_source] = provide_membership_source
+        app.dependency_overrides[get_target_registry] = provide_target_registry
         app.add_exception_handler(Exception, personal_internal_error)
         parent.routes.append(FilesystemMount(FILESYSTEM_PREFIX, app=app))
 
@@ -53,10 +61,13 @@ class FilesystemRestAppFactory:
         app = self._scoped_app("umbod-filesystem-admin-api", administration_router)
         parent.routes.append(FilesystemMount(FILESYSTEM_PREFIX, app=app))
 
-    def mount_transfer(self, parent: FastAPI) -> None:
+    def mount_transfer(
+        self, parent: FastAPI, provide_target_registry: Callable[[], GrantTargetRegistry],
+    ) -> None:
         app = SubApiAppFactory(title="umbod-filesystem-transfer-api", router=upload_router).create()
         app.include_router(download_router)
         app.dependency_overrides[get_filesystem_runtime] = self._provide_runtime
+        app.dependency_overrides[get_target_registry] = provide_target_registry
         parent.mount(TRANSFER_MOUNT_PATH, app)
 
     def _scoped_app(self, title: str, router: APIRouter) -> FastAPI:

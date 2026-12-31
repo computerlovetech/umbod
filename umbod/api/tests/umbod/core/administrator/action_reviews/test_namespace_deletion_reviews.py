@@ -17,6 +17,7 @@ from umbod.core.filesystem.namespaces import (
     CreateSharedNamespace, NamespaceDeletionRejection, PreparedNamespaceDeletion, SharedNamespaceView,
 )
 from umbod.core.filesystem.stores.namespaces import DatabaseNamespaceRegistry
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.persistence import AllFields, Equals, Query, Unordered
 
 
@@ -30,10 +31,10 @@ async def case() -> AsyncIterator[Case]:
     runtime = await prepared_inmemory_runtime()
     try:
         view = await DatabaseNamespaceRegistry(runtime.database).create(
-            CreateSharedNamespace(name="Team", description="Private", groups=[]), _ISSUER,
+            CreateSharedNamespace(name="Team", description="Private"), _ISSUER,
         )
         assert isinstance(view, SharedNamespaceView)
-        yield create_action_reviews(runtime.database, namespace_issuer=_ISSUER), view
+        yield create_action_reviews(runtime.database, namespace_issuer=_ISSUER, registry=DEFAULT_TARGET_REGISTRY), view
     finally:
         await runtime.shutdown()
 
@@ -41,7 +42,7 @@ async def case() -> AsyncIterator[Case]:
 @pytest.mark.asyncio
 async def test_workers_recover_one_committed_namespace_receipt(case: Case) -> None:
     reviews, view = case
-    worker = create_action_reviews(reviews.database, namespace_issuer=_ISSUER)
+    worker = create_action_reviews(reviews.database, namespace_issuer=_ISSUER, registry=DEFAULT_TARGET_REGISTRY)
     pending = await reviews.prepare_workspace_namespace(view.id, view.revision, view.root_revision, _ACTOR)
     assert isinstance(pending, NamespaceReview)
     assert pending.target.model_dump() == {
@@ -91,7 +92,7 @@ async def test_executing_worker_cannot_use_persisted_namespace_issuer_as_authori
     reviews, view = case
     target = await reviews.prepare_namespace(view.id, view.revision, view.root_revision)
     assert isinstance(target, PreparedNamespaceDeletion)
-    worker = create_action_reviews(reviews.database)
+    worker = create_action_reviews(reviews.database, registry=DEFAULT_TARGET_REGISTRY)
     denied = await worker.reserve(target, _ACTOR, "client", Mechanism.BROWSER_REVIEW, "")
     assert denied == NamespaceDeletionRejection(code="namespace_unavailable")
     reserved = await reviews.reserve(target, _ACTOR, "client", Mechanism.BROWSER_REVIEW, "")

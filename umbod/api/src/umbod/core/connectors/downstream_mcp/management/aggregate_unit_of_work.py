@@ -38,8 +38,9 @@ from umbod.core.capabilities.descriptions.stores.schema import (
     CAPABILITY_DESCRIPTION_OVERRIDE_CONNECTOR_ID,
     CAPABILITY_DESCRIPTION_OVERRIDE_TABLE,
 )
+from umbod.core.system_settings.target_exposure import remove_connector_target_exposures
 from umbod.core.invocation.policy_store import connector_policy_revisions
-from umbod.core.permissions.stores.connector_grants import connector_grant_groups
+from umbod.core.permissions.stores.connector_grants import has_connector_grants
 from umbod.core.system_settings.store import read_settings_in_session
 from umbod.core.publishing.stores.schema import (
     PUBLICATION_STATE_CONNECTOR_ID,
@@ -266,7 +267,7 @@ async def _require_identity_ownership(session: DatabaseSession, command: Aggrega
         raise DownstreamConnectorConflictError(connector_id)
     if await _has_orphan_configuration(session, connector_id):
         raise DownstreamConnectorConflictError(connector_id)
-    if await connector_grant_groups(session, connector_id, capabilities="all"):
+    if await has_connector_grants(session, connector_id):
         raise DownstreamConnectorConflictError(connector_id)
 
 
@@ -533,6 +534,7 @@ async def delete_downstream_in_session(
     command: DeleteDownstreamConnectorAggregate,
     fault: DownstreamConnectorMutationFault,
 ) -> None:
+    await remove_connector_target_exposures(session, command.connector_id)
     await delete_connector_invocation_policies(session, "downstream_mcp", command.connector_id)
     fault("activation")
     await session.delete(

@@ -17,6 +17,7 @@ from umbod.core.administrator.connectors.deletion import ConnectorDeletion, Dele
 from umbod.core.administrator.action_reviews import ActionReview, Review, ReviewActor, ReviewDecision, create_action_reviews
 from umbod.core.administrator.human_interaction import Mechanism
 from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, CredentialFound, CredentialMissing
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.persistence import Database, PersistenceOperationError, PersistenceRuntime
 from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.hosting import review_host
@@ -67,7 +68,7 @@ async def _seed(database: Database, mechanism: Mechanism) -> tuple[UUID, Aggrega
     await harness.unit_of_work.create(command())
     target = await ConnectorDeletion(database).prepare("downstream_mcp", "alpha")
     assert isinstance(target, PreparedConnectorDeletion)
-    reservation = await create_action_reviews(database).reserve(
+    reservation = await create_action_reviews(database, registry=DEFAULT_TARGET_REGISTRY).reserve(
         target, ReviewActor(subject="initiator", issuer="https://identity.example/"), "private-client", mechanism, "",
     )
     return reservation.attempt.interaction_id, harness
@@ -129,7 +130,7 @@ def test_unconfirmed_decision_uses_current_administrator_and_reconciles_by_read_
     client: TestClient, runtime: PersistenceRuntime, pending: tuple[str, AggregateHarness],
 ) -> None:
     path, _ = pending
-    reviews = create_action_reviews(runtime.database)
+    reviews = create_action_reviews(runtime.database, registry=DEFAULT_TARGET_REGISTRY)
     actors: list[ReviewActor] = []
 
     class LostAcknowledgement:
@@ -200,7 +201,7 @@ def test_native_attempt_and_foreign_reference_are_indistinguishable_and_cannot_b
         ):
             assert response.status_code == 404
             assert response.json() == {"detail": {"code": "not_found"}}
-    review = client.portal.call(create_action_reviews(runtime.database).inspect, UUID(native.split("/")[-1]))
+    review = client.portal.call(create_action_reviews(runtime.database, registry=DEFAULT_TARGET_REGISTRY).inspect, UUID(native.split("/")[-1]))
     assert review is not None and review.status == "pending"
 
 

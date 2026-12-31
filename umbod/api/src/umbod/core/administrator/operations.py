@@ -12,25 +12,17 @@ from umbod.core.groups.models import Group
 from umbod.core.identity_directory.models import DirectoryScope
 from umbod.core.skills.grant_catalogue import SkillGrantCatalogueReader
 from umbod.core.mcp_registry import McpRegistry, RegistryPage, RegistrySearch, RegistryUnavailable
-from umbod.core.permissions.domain import (
-    AssignablePermissionTargets,
-    GroupPermissionSet,
-    PermissionChangeResult,
-    UpdateGroupPermissionsRequest,
-)
+from umbod.core.permissions.domain import AssignablePermissionTargets
 
 from .access import AdministratorAccess
 from .connector_configuration.models import AdministratorPrincipal, ConnectorDesiredState, ConnectorReference
 from .connector_configuration.ports import AdministratorConnectorConfiguration
 from .connector_configuration.requests import ReadConnectorConfiguration, UpsertConnectorConfiguration
 from .connector_configuration.results import ConfigurationResult
-from .grants.assignments import GrantSelection, GroupGrantAssignments
-from .grants.ports import AdministratorGrantReader, GroupPermissionPatcher
 from .models import (
     ConnectorInventoryEntry,
     ObservedUserMatches,
     ObservedUserSummary,
-    PatchGroupPermissions,
     SearchObservedUsers,
 )
 from .ports import AssignableTargetReader, ConnectorInventory, ObservedUserSearch, RegisteredGroupReader
@@ -103,7 +95,6 @@ class AdministratorDiscovery:
                 claim=self._permission_group_claim,
                 query=query.query,
                 limit=query.limit,
-                user_search_fields="profile",
             )
         )
         return ObservedUserMatches(
@@ -131,11 +122,9 @@ class AdministratorInspection:
         self,
         access: AdministratorAccess,
         connectors: AdministratorConnectorConfiguration,
-        permissions: AdministratorGrantReader,
     ) -> None:
         self._access = access
         self._connectors = connectors
-        self._permissions = permissions
 
     async def read_connector_configuration(
         self, principal: AdministratorPrincipal, connector: ConnectorReference
@@ -145,30 +134,15 @@ class AdministratorInspection:
             ReadConnectorConfiguration(principal=principal, connector=connector)
         )
 
-    async def read_group_permissions(
-        self, principal: AdministratorPrincipal, group_id: str
-    ) -> GroupPermissionSet:
-        self._access.require(principal)
-        return await self._permissions.list_group_permissions(group_id)
-
-    async def read_group_grants(
-        self, principal: AdministratorPrincipal, group_id: str, selection: GrantSelection
-    ) -> GroupGrantAssignments:
-        self._access.require(principal)
-        return await self._permissions.list_group_grants(group_id, selection)
-
-
 class AdministratorChanges:
     def __init__(
         self,
         access: AdministratorAccess,
         connectors: AdministratorConnectorConfiguration,
-        permissions: GroupPermissionPatcher,
         namespaces: NamespaceManagement,
     ) -> None:
         self._access = access
         self._connectors = connectors
-        self._permissions = permissions
         self._namespaces = namespaces
 
     async def update_connector_configuration(
@@ -181,18 +155,6 @@ class AdministratorChanges:
         return await self._connectors.upsert(
             UpsertConnectorConfiguration(
                 principal=principal, connector=connector, desired_state=desired_state
-            )
-        )
-
-    async def update_group_permissions(
-        self, principal: AdministratorPrincipal, patch: PatchGroupPermissions
-    ) -> PermissionChangeResult:
-        self._access.require(principal)
-        return await self._permissions.update_group_permissions(
-            UpdateGroupPermissionsRequest(
-                group_id=patch.group_id,
-                connectors=patch.connectors,
-                capabilities=patch.capabilities,
             )
         )
 

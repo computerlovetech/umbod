@@ -1,7 +1,6 @@
 from contextlib import closing
 from pathlib import Path
 from sqlite3 import connect
-from uuid import uuid4
 
 import pytest
 
@@ -9,6 +8,7 @@ from tests.persistence_runtime import prepared_sqlite_runtime
 from tests.support.skill_grant_persistence import publish_skills, register_skill_group
 from tests.support.skill_snapshot_persistence import configure_skill_source
 from tests.umbod.infrastructure.persistence.legacy_sqlite import RESTORE_UNVERSIONED_SCHEMA
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.groups.stores.reads import DatabaseGroupInstanceLookup
 from umbod.core.skills import SkillGrantFailure, SkillRef, SkillSourceState
 from umbod.core.skills.grant_store import DatabaseSkillGrantService
@@ -25,13 +25,13 @@ async def test_sqlite_adds_empty_grant_table_without_changing_existing_groups_an
         group = await register_skill_group(initial.database, "existing")
         source = await configure_skill_source(initial.database)
         original = await publish_skills(
-            DatabaseSkillSnapshotStore(initial.database), source, "live", "triage"
+            DatabaseSkillSnapshotStore(initial.database, registry=DEFAULT_TARGET_REGISTRY), source, "live", "triage"
         )
     finally:
         await initial.shutdown()
     with closing(connect(path, autocommit=True)) as connection:
-        connection.execute("DROP TABLE skill_group_grants").close()
         connection.executescript(RESTORE_UNVERSIONED_SCHEMA).close()
+        connection.execute("DROP TABLE skill_group_grants").close()
 
     prepared = await prepared_sqlite_runtime(path)
     try:
@@ -41,12 +41,12 @@ async def test_sqlite_adds_empty_grant_table_without_changing_existing_groups_an
             )
             == group
         )
-        state = await DatabaseSkillSnapshotStore(prepared.database).read_source_state(
+        state = await DatabaseSkillSnapshotStore(prepared.database, registry=DEFAULT_TARGET_REGISTRY).read_source_state(
             str(source.id)
         )
         assert isinstance(state, SkillSourceState)
         assert state.published == original
-        grants = DatabaseSkillGrantService(prepared.database)
+        grants = DatabaseSkillGrantService(prepared.database, registry=DEFAULT_TARGET_REGISTRY)
         assert await grants.list_for_group(group) == ()
         assert (
             await grants.grant(group, SkillRef(source_id=source.id, name="triage"))
@@ -67,11 +67,11 @@ async def test_sqlite_reopen_preserves_idempotent_source_scoped_skill_grants(
         other = await register_skill_group(initial.database, "team")
         source = await configure_skill_source(initial.database)
         second_source = await configure_skill_source(initial.database)
-        snapshots = DatabaseSkillSnapshotStore(initial.database)
+        snapshots = DatabaseSkillSnapshotStore(initial.database, registry=DEFAULT_TARGET_REGISTRY)
         await publish_skills(snapshots, source, "first", "triage")
         await publish_skills(snapshots, second_source, "second", "triage")
         ref = SkillRef(source_id=source.id, name="triage")
-        grants = DatabaseSkillGrantService(initial.database)
+        grants = DatabaseSkillGrantService(initial.database, registry=DEFAULT_TARGET_REGISTRY)
         assert await grants.grant(group, ref) is True
         assert await grants.grant(group, ref) is True
     finally:
@@ -79,7 +79,7 @@ async def test_sqlite_reopen_preserves_idempotent_source_scoped_skill_grants(
 
     reopened = await prepared_sqlite_runtime(path)
     try:
-        grants = DatabaseSkillGrantService(reopened.database)
+        grants = DatabaseSkillGrantService(reopened.database, registry=DEFAULT_TARGET_REGISTRY)
         assert await grants.list_for_group(group) == (ref,)
         assert await grants.list_for_group(other) == ()
     finally:
@@ -96,12 +96,12 @@ async def test_sqlite_invalid_grant_row_reports_storage_unavailable(
         group = await register_skill_group(runtime.database, "team")
         with closing(connect(path, autocommit=True)) as connection:
             connection.execute(
-                "INSERT INTO skill_group_grants (source_id, skill_name, group_instance_id) VALUES (?, ?, ?)",
-                (uuid4().hex, "triage", group.instance_id),
+                "INSERT INTO explicit_grants VALUES ('group', ?, 'skill', '{}', 'use', '')",
+                (group.instance_id,),
             ).close()
 
         assert (
-            await DatabaseSkillGrantService(runtime.database).list_for_group(group)
+            await DatabaseSkillGrantService(runtime.database, registry=DEFAULT_TARGET_REGISTRY).list_for_group(group)
             is SkillGrantFailure.STORAGE_UNAVAILABLE
         )
     finally:

@@ -2,8 +2,11 @@ import pytest
 from pydantic import ValidationError
 
 from tests.support.system_settings import read_raw_settings, save_raw_settings
-from umbod.core.groups import RegisterGroup
-from umbod.core.groups.stores.composition import create_group_management
+from tests.support.explicit_group_grants import register_group_instance
+from umbod.core.administrator import AdministratorAccess
+from umbod.core.administrator.connector_configuration import AdministratorPrincipal
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
+from umbod.core.system_settings.group_exposure import GroupExposureService, GroupProviderChange
 from umbod.core.messaging.stores.event_stream import DatabaseEventStream
 from umbod.core.persistence import Database, TransactionMode
 from umbod.core.system_settings import (
@@ -13,10 +16,8 @@ from umbod.core.system_settings import (
     create_system_settings_service,
 )
 from umbod.core.system_settings.provider_exposure import (
-    ExposureRejection,
     ExposureStore,
     InternalExposureSettings,
-    prepare_exposure,
     read_exposure_state,
     read_provider_exposure,
     save_exposure_state,
@@ -71,41 +72,31 @@ async def test_group_only_policy_roundtrips_with_a_metadata_free_event(database:
     assert change.event.metadata == {}
 
 
-async def test_stale_group_rules_are_pruned_on_edit_but_cannot_be_modified(database: Database) -> None:
-    stale = {"removed": Exposure(mode="code_mode")}
-    state = ExposureState(revision=1, policy=ProviderExposure(groups=stale))
-    async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-        await save_exposure_state(session, _KEY, state)
-        changed = ProviderExposure(groups={"removed": Exposure(mode="direct")})
-        rejected = await prepare_exposure(session, _KEY, 1, changed, "direct")
-        assert isinstance(rejected, ExposureRejection)
-        assert rejected.code == "unknown_group"
-        edited = ProviderExposure(mode="deferred", groups=stale)
-        prepared = await prepare_exposure(session, _KEY, 1, edited, "deferred")
-        assert prepared == ExposureState(revision=2, policy=ProviderExposure(mode="deferred"))
-
-
 _PROVIDERS: tuple[InternalProvider, ...] = ("filesystem", "agent-behaviour", "administrator", "sdk-authoring")
 
 
 @pytest.mark.parametrize("provider", _PROVIDERS)
 async def test_internal_tool_exposure_is_independent_and_revisioned(database: Database, provider: InternalProvider) -> None:
-    await create_group_management(database).register_group(RegisterGroup(group_id="staff"))
+    group = await register_group_instance(database, "staff")
+    service = GroupExposureService(database, AdministratorAccess("admin"), "direct", registry=DEFAULT_TARGET_REGISTRY)
+    admin = AdministratorPrincipal(memberships=("admin",))
     settings = InternalExposureSettings(database, "direct")
     initial = ExposureState.direct()
     assert await settings.read(provider) == initial
 
     policy = ProviderExposure(groups={"staff": Exposure(mode="deferred")})
     saved = ExposureState(revision=1, policy=policy)
-    assert await settings.update(provider, 0, policy, group_instance="all") == saved
+    change = GroupProviderChange(provider_key=f"internal:{provider}", mode="deferred", expected_revision=0)
+    assert await service.patch(admin, group, change) == "applied"
     assert await settings.read(provider) == saved
     for other in _PROVIDERS:
         if other != provider:
             assert await settings.read(other) == initial
 
-    assert await settings.update(provider, 1, policy, group_instance="all") == saved
+    assert await service.patch(admin, group, change.model_copy(update={"expected_revision": 1})) == "applied"
     reset = ExposureState(revision=2, policy=initial.policy)
-    assert await settings.update(provider, 1, initial.policy, group_instance="all") == reset
+    remove = GroupProviderChange(provider_key=change.provider_key, mode="inherit", expected_revision=1)
+    assert await service.patch(admin, group, remove) == "applied"
     assert await settings.read(provider) == reset
 
 

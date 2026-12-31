@@ -8,8 +8,9 @@ from tests.umbod.rest.connectors.deletion_review_http import REVIEWS as CONNECTO
 from tests.umbod.rest.groups.deletion_review_http import REVIEWS
 from umbod.config import AdminAuthConfig, AppConfig
 from umbod.config.defaults import PUBLIC_SITE_ORIGIN
+from tests.support.filesystem.namespaces import namespace_access
 from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER
-from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceGroupAccess, SharedNamespaceView
+from umbod.core.filesystem.namespaces import CreateSharedNamespace, SharedNamespaceView
 from umbod.infrastructure import create_filesystem_namespace_management
 from umbod.rest.action_reviews import PrepareNamespaceReview
 from umbod.rest.authentication.authorization import JwtClaims
@@ -48,7 +49,7 @@ def shared_for_user(http: FilesystemHttp, name: str, issuer: str = LOCAL_DEVELOP
     database = http.runtime.persistence_runtime.database
     management = create_filesystem_namespace_management(database=database, issuer=issuer)
     created = http.client.portal.call(management.create, CreateSharedNamespace(
-        name=name, groups=[NamespaceGroupAccess(group_id="team", access="read_write")],
+        name=name, access_changes=[http.client.portal.call(namespace_access, database, "team", "read_write")],
     ))
     assert isinstance(created, SharedNamespaceView)
     return created

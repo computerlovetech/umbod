@@ -5,13 +5,13 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 from starlette.types import ASGIApp
 
 from umbod.config import AppConfig
-from umbod.core.agent_tokens import is_agent_credential_bearer
+from umbod.core.group_grants.registry import IdentityRegistrations
 from umbod.rest.authentication.authorization import JwtVerificationError, JwtVerifier
 from umbod.rest.authentication.caller import verify_workspace_caller
 from umbod.rest.authentication.deps import CALLER_CONTEXT_STATE_KEY, VERIFIED_ACCESS_CLAIMS_STATE_KEY
 from umbod.rest.authentication.local import local_rest_identity_enabled
 from umbod.rest.authentication.middleware import JwtVerifierFactory
-from umbod.rest.authentication.tokens import extract_request_jwt_token
+from umbod.rest.authentication.tokens import extract_jwt_header_token, extract_request_jwt_token
 from umbod.rest.authentication.verifiers import SimulatedJwtVerifier
 from umbod.rest.authentication.rest_paths import (
     delegated_download_request, delegated_upload_request, protected_rest_request, within_namespace,
@@ -23,9 +23,11 @@ class RestAuthenticationMiddleware(BaseHTTPMiddleware):
         self, app: ASGIApp, settings: AppConfig,
         admin_verifier_factory: JwtVerifierFactory,
         user_verifier_factory: JwtVerifierFactory,
+        identities: IdentityRegistrations,
     ) -> None:
         super().__init__(app)
         self._settings = settings
+        self._identities = identities
         default_factory = JwtVerifierFactory()
         self._default = default_factory.create(settings)
         self._admin = admin_verifier_factory.create(settings)
@@ -62,11 +64,11 @@ class RestAuthenticationMiddleware(BaseHTTPMiddleware):
             and "access-control-request-method" in request.headers
         ):
             return await call_next(request)
-        token = extract_request_jwt_token(
-            request.headers, self._settings.admin_authentication.jwt_header_name,
-        )
-        if is_agent_credential_bearer(token):
+        configured_header = self._settings.admin_authentication.jwt_header_name
+        values = request.headers.getlist(configured_header) or request.headers.getlist("Authorization")
+        if any(self._identities.reserved(extract_jwt_header_token(value)) for value in values):
             return self._unauthorized()
+        token = extract_request_jwt_token(request.headers, configured_header)
         if (
             self._settings.admin_authentication.mode == "disabled"
             and within_namespace(path, "/api/admin")

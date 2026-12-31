@@ -1,6 +1,7 @@
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from itertools import batched
 from typing import Literal, Self
 from uuid import uuid4
 
@@ -13,6 +14,7 @@ from umbod.core.persistence import (
     DeleteQuery,
     Equals,
     InsertCommand,
+    OneOf,
     Query,
     TransactionMode,
     Unordered,
@@ -56,24 +58,13 @@ class DatabaseNamespace:
     def __init__(self, database: Database) -> None:
         self._database = database
 
-    async def _root_exists(self, session: DatabaseSession) -> bool:
-        root = await session.find_one(
-            NODE_TABLE,
-            Query(
-                filter=Equals(NODE_ID, str(ROOT_ID)),
-                projection=NODE_KEY_PROJECTION,
-                ordering=Unordered(),
-            ),
-        )
-        return root is not None
-
     async def _initialize_root(self, session: DatabaseSession) -> None:
         await SessionNamespace(session).initialize_root()
 
     @asynccontextmanager
     async def _read_session(self) -> AsyncIterator[DatabaseSession]:
         async with storage_session(self._database, TransactionMode.READ_WRITE) as session:
-            if await self._root_exists(session):
+            if await SessionNodeReader(session).root_exists():
                 yield session
                 return
         async with storage_session(self._database, TransactionMode.SERIALIZED_WRITE) as session:
@@ -130,9 +121,47 @@ class DatabaseNamespace:
             await SessionNamespace(session).delete_node(node_id, expected_revision=expected_revision)
 
 
+async def read_nodes(session: ReadSession, ids: set[NodeId]) -> dict[NodeId, Node]:
+    nodes: dict[NodeId, Node] = {}
+    for batch in batched(sorted(map(str, ids)), 200):
+        records = await session.find_many(
+            NODE_TABLE, Query(OneOf(NODE_ID, batch), AllFields(), Unordered()),
+        )
+        nodes.update((row.payload.id, row.payload) for row in records)
+    if nodes.keys() != ids:
+        raise MissingNode("Incomplete filesystem node batch")
+    return nodes
+
+
 class SessionNodeReader:
     def __init__(self, session: ReadSession) -> None:
         self._reader = session
+
+    async def root_exists(self) -> bool:
+        root = await self._reader.find_one(
+            NODE_TABLE,
+            Query(
+                filter=Equals(NODE_ID, str(ROOT_ID)),
+                projection=NODE_KEY_PROJECTION,
+                ordering=Unordered(),
+            ),
+        )
+        return root is not None
+
+    async def list_children(self, parent_id: NodeId) -> list[Node]:
+        require_directory(await self.get_node(parent_id))
+        records = await self._reader.find_many(
+            NODE_TABLE,
+            Query(
+                filter=Equals(NODE_PARENT, str(parent_id)),
+                projection=AllFields(),
+                ordering=Unordered(),
+            ),
+        )
+        return sorted(
+            (record.payload.model_copy(deep=True) for record in records),
+            key=lambda node: node.name,
+        )
 
     async def get_node(self, node_id: NodeId) -> Node:
         record = await self._reader.find_one(
@@ -307,31 +336,12 @@ class SessionNamespace(SessionNodeReader):
         await append_discovery_changed(self._session)
 
     async def initialize_root(self) -> None:
-        record = await self._session.find_one(
-            NODE_TABLE,
-            Query(filter=Equals(NODE_ID, str(ROOT_ID)), projection=NODE_KEY_PROJECTION, ordering=Unordered()),
-        )
-        if record is None:
+        if not await self.root_exists():
             await self._session.insert(NODE_TABLE, InsertCommand(row=node_record(initial_root())))
             await append_discovery_changed(self._session)
 
     async def get_root(self) -> Node:
         return await self.get_node(ROOT_ID)
-
-    async def list_children(self, parent_id: NodeId) -> list[Node]:
-        require_directory(await self.get_node(parent_id))
-        records = await self._session.find_many(
-            NODE_TABLE,
-            Query(
-                filter=Equals(NODE_PARENT, str(parent_id)),
-                projection=AllFields(),
-                ordering=Unordered(),
-            ),
-        )
-        return sorted(
-            (record.payload.model_copy(deep=True) for record in records),
-            key=lambda node: node.name,
-        )
 
     async def create_node(
         self,

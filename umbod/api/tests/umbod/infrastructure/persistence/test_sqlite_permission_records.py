@@ -9,13 +9,14 @@ from tests.persistence_runtime import create_sqlite_runtime
 from umbod.core.groups.stores.schema import GROUP_ID, GROUP_TABLE, PermissionGroupRecord
 from umbod.core.permissions.stores.schema import (
     CAPABILITY_PERMISSION_CONNECTOR_ID,
-    CAPABILITY_PERMISSION_GROUP_ID,
+    CAPABILITY_PERMISSION_TARGET_KIND,
+    CAPABILITY_PERMISSION_TARGET_ID,
     CAPABILITY_PERMISSION_KEY,
     CAPABILITY_PERMISSION_KIND,
     CAPABILITY_PERMISSION_TABLE,
     CONNECTOR_PERMISSION_GROUP_ID,
     CONNECTOR_PERMISSION_TABLE,
-    GroupCapabilityPermissionRecord,
+    CapabilityPermissionRecord,
     GroupConnectorPermissionRecord,
 )
 from umbod.core.persistence import (
@@ -47,8 +48,8 @@ async def test_sqlite_group_and_permission_records_survive_runtime_recreation(tm
         ),
     )
     permissions = tuple(
-        GroupCapabilityPermissionRecord(
-            grant_id=uuid4().hex, group_id=group_id, connector_id=connector_id,
+        CapabilityPermissionRecord(
+            grant_id=uuid4().hex, target_kind="group", target_id=group_id, connector_id=connector_id,
             capability_kind=capability_kind, capability_key=capability_key,
         )
         for group_id, connector_id, capability_kind, capability_key in (
@@ -102,7 +103,8 @@ async def test_sqlite_group_and_permission_records_survive_runtime_recreation(tm
                     CAPABILITY_PERMISSION_TABLE,
                     Query(
                         AllOf((
-                            Equals(CAPABILITY_PERMISSION_GROUP_ID, permission.group_id),
+                            Equals(CAPABILITY_PERMISSION_TARGET_KIND, permission.target_kind),
+                            Equals(CAPABILITY_PERMISSION_TARGET_ID, permission.target_id),
                             Equals(CAPABILITY_PERMISSION_CONNECTOR_ID, permission.connector_id),
                             Equals(CAPABILITY_PERMISSION_KIND, permission.capability_kind),
                             Equals(CAPABILITY_PERMISSION_KEY, permission.capability_key),
@@ -119,12 +121,12 @@ async def test_sqlite_group_and_permission_records_survive_runtime_recreation(tm
             "FROM mcp_permission_groups ORDER BY group_id"
         ).fetchall()
         raw_permissions = connection.execute(
-            "SELECT group_id, connector_id, capability_kind, capability_key, "
-            "typeof(group_id), typeof(connector_id), typeof(capability_kind), typeof(capability_key) "
-            "FROM mcp_group_capability_permissions"
+            "SELECT target_kind, target_id, connector_id, capability_kind, capability_key, "
+            "typeof(target_id), typeof(connector_id), typeof(capability_kind), typeof(capability_key) "
+            "FROM mcp_capability_grants"
         ).fetchall()
         permission_columns = connection.execute(
-            "PRAGMA table_info(mcp_group_capability_permissions)"
+            "PRAGMA table_info(mcp_capability_grants)"
         ).fetchall()
         connector_columns = connection.execute(
             "PRAGMA table_info(mcp_group_connector_permissions)"
@@ -134,12 +136,12 @@ async def test_sqlite_group_and_permission_records_survive_runtime_recreation(tm
         for group in groups
     ]
     assert set(raw_permissions) == {
-        (permission.group_id, permission.connector_id, permission.capability_kind,
+        (permission.target_kind, permission.target_id, permission.connector_id, permission.capability_kind,
          permission.capability_key, "text", "text", "text", "text")
         for permission in permissions
     }
     assert {column[1]: column[5] for column in permission_columns if column[5]} == {
-        "group_id": 1, "connector_id": 2, "capability_kind": 3, "capability_key": 4,
+        "target_kind": 1, "target_id": 2, "connector_id": 3, "capability_kind": 4, "capability_key": 5,
     }
     assert {column[1]: column[5] for column in connector_columns if column[5]} == {
         "group_id": 1, "connector_id": 2,

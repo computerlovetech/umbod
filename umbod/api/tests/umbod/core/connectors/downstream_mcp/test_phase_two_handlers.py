@@ -23,9 +23,9 @@ from umbod.core.connectors.downstream_mcp.publishing import DownstreamConnectorP
 from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, CredentialFound, ReplaceToolCatalog, SaveConnectorDefinition
 
 from umbod.core.permissions.domain import (
-    CapabilityPermissionUpdate, ConnectorCapabilityRef, ConnectorPermissionUpdate, UpdateGroupPermissionsRequest,
+    ConnectorCapabilityRef,
 )
-from umbod.core.permissions.factories import create_group_permission_store
+from tests.support.connector_permissions import register_group_with_grants
 from umbod.core.persistence import TransactionMode
 
 class SuccessfulDownstreamMcpProbe:
@@ -288,13 +288,9 @@ async def test_delete_reports_connector_and_all_capability_grants_before_mutatin
     database = create_inmemory_runtime().database
     harness = await database_harness(database, lambda phase: None)
     await harness.unit_of_work.create(aggregate_command())
-    permissions = await create_group_permission_store(database)
-    await permissions.update_group_permissions(UpdateGroupPermissionsRequest(
-        "z-connector", (ConnectorPermissionUpdate("alpha", "enabled"),), (),
-    ))
+    await register_group_with_grants(database, "z-connector", ("alpha",), ())
     for group, kind in (("a-tool", "tool"), ("b-prompt", "prompt")):
-        grant = CapabilityPermissionUpdate(ConnectorCapabilityRef("alpha", kind, "search"), "enabled")
-        await permissions.update_group_permissions(UpdateGroupPermissionsRequest(group, (), (grant,)))
+        await register_group_with_grants(database, group, (), (ConnectorCapabilityRef("alpha", kind, "search"),))
     async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
         result = await DownstreamConnectorDeleter.delete_in_session(session, "alpha")
     assert result == DownstreamConnectorDeleteBlocked("alpha", ("a-tool", "b-prompt", "z-connector"))
@@ -307,10 +303,8 @@ async def test_creation_compensation_checks_tool_but_not_prompt_grants() -> None
     harness = await database_harness(database, lambda phase: None)
     command = aggregate_command()
     await harness.unit_of_work.create(command)
-    permissions = await create_group_permission_store(database)
     for kind in ("tool", "prompt"):
-        grant = CapabilityPermissionUpdate(ConnectorCapabilityRef("alpha", kind, "search"), "enabled")
-        await permissions.update_group_permissions(UpdateGroupPermissionsRequest(kind, (), (grant,)))
+        await register_group_with_grants(database, kind, (), (ConnectorCapabilityRef("alpha", kind, "search"),))
 
     result = await DownstreamConnectorDeleter(database).compensate_creation(command.definition)
 

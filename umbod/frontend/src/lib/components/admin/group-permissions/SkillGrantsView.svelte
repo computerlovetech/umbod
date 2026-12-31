@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { resolve } from '$app/paths';
+  import { resolveWorkspaceHref } from '#lib/workspace/navigation.js';
+  import { saveFeedback } from './permission-presentation.js';
   import { accessPaths } from '#lib/workspace/access-navigation.js';
   import AdminRecordList from '../shared/AdminRecordList.svelte';
   import AdminSaveAction from '../shared/AdminSaveAction.svelte';
@@ -11,15 +12,8 @@
   import DelayedSpinner from '#lib/components/primitives/loading/DelayedSpinner.svelte';
   import type { SkillGrantsState } from './skill-grants-state.svelte.js';
 
-  let { state, groupId }: { state: SkillGrantsState; groupId: string | null } = $props();
+  let { state, targetId }: { state: SkillGrantsState; targetId: string | null } = $props();
   const id = $props.id();
-
-  function saveFeedback(): { message: string; tone: 'warning' | 'error' | 'muted' | 'saving'; icon: string } {
-    if (state.pending) return { message: 'Saving changes…', tone: 'saving', icon: '' };
-    if (state.changeNotice === 'write-failed') return { message: 'Couldn’t save all changes', tone: 'error', icon: '!' };
-    if (state.hasUnsavedChanges) return { message: 'Unsaved changes', tone: 'warning', icon: '•' };
-    return { message: 'All changes saved', tone: 'muted', icon: '✓' };
-  }
 
   function sourceName(source: SkillGrantSource): string {
     return source.disambiguator ? `${source.label} (${source.disambiguator})` : source.label;
@@ -27,8 +21,15 @@
 </script>
 
 {#snippet saveNotice()}
-  {#if state.changeNotice === 'group-changed'}
-    <p class="error" role="alert">The selected group changed. Review its current stored grants.</p>
+  {#if state.changeNotice === 'conflict'}
+    <div role="alert" class="error">
+      <p>Skill permissions or memberships changed. Reload to discard this draft and review current access.</p>
+      <Button variant="secondary" onclick={state.reload}>Reload permissions</Button>
+    </div>
+  {:else if state.groupChanged}
+    <p class="error" role="alert">{state.changeNotice === 'saved-group-changed' ? 'Skill permissions were saved. ' : ''}The selected group changed. Reload the page and select it again.</p>
+  {:else if state.changeNotice === 'refresh-failed'}
+    <p class="error" role="alert">Skill permissions were saved, but could not be refreshed.</p>
   {:else if state.changeNotice === 'publication-changed'}
     <p class="error" role="alert">The published skills changed. Review the current skills before editing grants.</p>
   {:else if state.changeNotice === 'write-failed'}
@@ -38,25 +39,45 @@
 
 <section class="skill-sources" aria-labelledby={id + '-title'}>
   <h3 id={id + '-title'}>Skill sources</h3>
-  <p class="empty">Stored grants for last approved skills. A grant does not confirm runtime access.</p>
+  {#if state.gated}
+    <div class="skill">
+      <div class="skill-copy">
+        <strong>Enable Skills</strong>
+        <p id={id + '-gate'}>Includes direct grants and grants from current and future group memberships. Disabling Skills keeps the assignments.</p>
+      </div>
+      {#if state.canEdit}
+        <AdminToggle checked={state.enabled} ariaLabel="Enable Skills" ariaDescribedBy={id + '-gate'} disabled={state.locked}
+          onchange={(event: Event): void => {
+            if (event.currentTarget instanceof HTMLInputElement) state.setEnabled(event.currentTarget.checked);
+          }} />
+      {:else}
+        <span class="status">{state.enabled ? 'Enabled' : 'Disabled'}</span>
+      {/if}
+    </div>
+  {:else if !state.managed}
+    <p class="empty">Stored grants for last approved skills. A grant does not confirm runtime access.</p>
+  {/if}
 
-  {#if groupId === null}
-    <p class="empty">No groups. <a href={resolve(accessPaths.groups)}>Register a group</a> to view stored grants.</p>
-  {:else if state.view.kind === 'idle' || state.view.groupId !== groupId || state.view.kind === 'loading'}
+  {#if targetId === null}
+    <p class="empty">No groups. <a href={resolveWorkspaceHref(accessPaths.groups)}>Register a group</a> to view stored grants.</p>
+  {:else if state.view.kind === 'idle' || state.view.targetId !== targetId || state.view.kind === 'loading'}
     <DelayedSpinner active={true} label="Loading published skills" />
   {:else if state.view.kind === 'denied'}
+    {@render saveNotice()}
     <p class="error" role="alert">Administrator access is required to view stored skill grants.</p>
   {:else if state.view.kind === 'unavailable'}
     <div>
       {@render saveNotice()}
-      <p class="error" role="alert">Couldn’t load skills for this group.</p>
-      <Button variant="secondary" onclick={state.retry}>Retry</Button>
+      {#if !state.groupChanged}
+        <p class="error" role="alert">Couldn’t load skills for this selection.</p>
+        <Button variant="secondary" onclick={state.retry}>Retry</Button>
+      {/if}
     </div>
   {:else}
-    {@const selectedGroupId = state.view.groupId}
+    {@const selectedId = state.view.targetId}
     {@render saveNotice()}
-    {#if state.view.sources.length > 0 && !state.canEdit}
-      <p class="empty">Stored grants are read-only for this group.</p>
+    {#if (state.gated || state.view.sources.length > 0) && !state.canEdit}
+      <p class="empty">Stored grants are read-only.</p>
     {/if}
     <AdminRecordList --record-actions-width="10rem" items={state.view.sources} keyOf={(source: SkillGrantSource): string => source.id} label="Skill sources" recordHeading="Source" detailHeading="Configuration" emptyMessage="No published skills." busy={state.pending} striped>
       {#snippet identity(source: SkillGrantSource)}
@@ -71,7 +92,7 @@
         {@const detailsId = `${id}-skills-${source.id}`}
         <div class="source-action">
           <span id={`${detailsId}-status`} class={['status', { assigned: source.grantedCount === source.skills.length }]}>
-            {source.grantedCount} / {source.skills.length} stored grants
+            {source.grantedCount} / {source.skills.length} {state.managed ? 'direct grants' : 'stored grants'}
           </span>
           <Button variant={expanded ? 'primary' : 'secondary'} size="compact" type="button" aria-label={`Skills for ${sourceName(source)}`} aria-describedby={`${detailsId}-status`} aria-expanded={expanded} aria-controls={detailsId} onclick={() => state.toggleSourceExpansion(source.id)}>Skills</Button>
         </div>
@@ -87,18 +108,25 @@
                   <div class="skill-copy">
                     <code>{skill.name}</code>
                     {#if skill.description}<p>{skill.description}</p>{/if}
+                    {#if state.managed}
+                      <p id={detailsId + '-' + skill.name}>{state.statusFor(skill)}</p>
+                    {/if}
                   </div>
                   {#if state.canEdit}
                     <AdminToggle
                       checked={state.accessFor(skill)}
-                      disabled={state.pending}
-                      ariaLabel={`Stored grant for ${skill.name} from ${sourceName(source)}`}
+                      disabled={state.locked}
+                      ariaLabel={`${state.managed ? 'Direct' : 'Stored'} grant for ${skill.name} from ${sourceName(source)}`}
+                      {...(state.managed ? { ariaDescribedBy: detailsId + '-' + skill.name } : {})}
                       onchange={(event: Event): void => {
-                        if (event.currentTarget instanceof HTMLInputElement) state.stageAccess(selectedGroupId, skill, event.currentTarget.checked);
+                        if (event.currentTarget instanceof HTMLInputElement) state.stageAccess(selectedId, skill, event.currentTarget.checked);
                       }}
                     />
                   {:else}
-                    <span class={['status', { assigned: skill.granted }]}>{skill.granted ? 'Stored grant' : 'No stored grant'}</span>
+                    <span class={['status', { assigned: skill.granted }]}>
+                      {#if state.managed}{skill.granted ? 'Direct grant' : 'No direct grant'}
+                      {:else}{skill.granted ? 'Stored grant' : 'No stored grant'}{/if}
+                    </span>
                   {/if}
                 </li>
               {/each}
@@ -110,10 +138,14 @@
   {/if}
 </section>
 
-{#if state.view.kind === 'ready' && state.view.groupId === groupId && state.view.sources.length > 0 && state.canEdit}
-  {@const feedback = saveFeedback()}
+{#if state.view.kind === 'ready' && state.view.targetId === targetId && (state.gated || state.view.sources.length > 0) && state.canEdit}
+  {@const failure = state.changeNotice === 'write-failed' ? 'Couldn’t save all changes' : null}
   <form class="permission-save" onsubmit={(event) => { event.preventDefault(); void state.save(); }}>
-    <AdminSaveAction label="Save permissions" loadingLabel="Saving permissions..." loading={state.pending} disabled={!state.canSave} {...feedback} />
+    {#if state.hasUnsavedChanges}
+      <Button type="button" variant="quiet" disabled={state.pending} onclick={state.discardDraft}>Discard</Button>
+    {/if}
+    <AdminSaveAction label="Save permissions" loadingLabel="Saving permissions..." loading={state.pending} disabled={!state.canSave}
+      {...saveFeedback(state.pending, state.hasUnsavedChanges, failure)} />
   </form>
 {/if}
 

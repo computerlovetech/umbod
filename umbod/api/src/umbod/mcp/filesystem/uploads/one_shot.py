@@ -9,6 +9,7 @@ from umbod.mcp.responses.progress import operation_completed
 
 from ..errors import filesystem_operation
 from ..inline_content import content_stream, decoded_content
+from ..nodes.enrichment import current_projection
 from ..nodes.links import file_link_result, project_view_node
 from ..nodes.models import FilesystemViewNodeSummary
 from ..ports import FilesystemCallerCapture, FilesystemServiceFactory
@@ -59,8 +60,8 @@ class FilesystemUploadTool(Tool):
                 content_type if isinstance(content_type, str) else "application/octet-stream",
                 content_stream(content),
             )
-            result = await uploads.complete(caller, session.id)
+            result = await uploads.complete_verified(caller, session.id)
             operation_completed()
-            projected = (await self._services.access().enrich_nodes(caller, [result.node]))[0]
+            [projected] = await current_projection(self._services, caller, [result.node])
             node = project_view_node(projected, self._services.view_url)
             return file_link_result(node, [node], "File uploaded successfully.\n" + node.model_dump_json(), self._services.read_max_bytes())

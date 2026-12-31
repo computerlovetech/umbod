@@ -3,6 +3,7 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.filesystem import AccessGrant, Ownership, Permission, Principal, PrincipalType
 from umbod.core.filesystem.authorization import AuthorizationService, PermissionDenied, VerifiedIdentityResolver
 from umbod.core.filesystem.authorization.discovery import AuthorizationGrant, EffectivePermissionEvaluator
@@ -29,7 +30,7 @@ async def test_personal_child_can_be_shared_by_uuid_without_exposing_namespace_r
     child = await creation.create_directory(owner, root.id, "Shared folder", root.metadata)
     leaf = await creation.create_file(owner, child.id, "File", root.metadata)
     await create_group_management(database).register_group(RegisterGroup(group_id="guests"))
-    sharing = create_filesystem_sharing(database=database, resolver=VerifiedIdentityResolver(), issuer="issuer")
+    sharing = create_filesystem_sharing(database=database, resolver=VerifiedIdentityResolver(), issuer="issuer", registry=DEFAULT_TARGET_REGISTRY)
     await sharing.share(owner, child.id, ShareNodePolicy(recipient=GroupSharingTarget(type="group", group_id="guests"), permissions=frozenset({Permission.DISCOVER, Permission.READ}), recursive=True))
     browsing = create_filesystem_browsing(database=database, resolver=VerifiedIdentityResolver())
     assert (await browsing.get_node(guest, leaf.id)).id == leaf.id
@@ -39,8 +40,8 @@ async def test_personal_child_can_be_shared_by_uuid_without_exposing_namespace_r
     assert root.id not in {namespace.root_node_id for namespace in visible_namespaces}
     access = create_filesystem_access(database=database, resolver=VerifiedIdentityResolver())
     projected = (await access.enrich_nodes(guest, [leaf]))[0]
-    assert projected.visible_to.type == "namespace"
-    assert projected.visible_to.kind == "personal"
+    assert projected.visible_to.model_dump() == {"type": "restricted"}
+    assert str(root.id) not in projected.model_dump_json()
     assert projected.permissions.can_read and not projected.permissions.can_share
     assert (await access.enrich_nodes(owner, [child]))[0].permissions.can_share
     assert not (await access.enrich_nodes(owner, [root]))[0].permissions.can_share
@@ -136,7 +137,7 @@ async def test_group_item_replacement_and_clear_leave_namespace_write_intact(fil
     resolver = VerifiedIdentityResolver()
     creation = create_filesystem_creation(database=database, resolver=resolver)
     child = await creation.create_directory(owner, root.id, "child", root.metadata)
-    sharing = create_filesystem_sharing(database=database, resolver=resolver, issuer="issuer")
+    sharing = create_filesystem_sharing(database=database, resolver=resolver, issuer="issuer", registry=DEFAULT_TARGET_REGISTRY)
     access = create_filesystem_access(database=database, resolver=resolver)
     initial = await sharing.inspect(owner, child.id, GROUP_SCOPE)
     read = ShareNodePolicy(

@@ -5,7 +5,7 @@
   let { data }: { data: PageData } = $props();
 </script>
 
-<svelte:head><title>Agent tokens · Administration</title></svelte:head>
+<svelte:head><title>Agents · Administration</title></svelte:head>
 {#key data}
   <AgentTokensWorkspace agents={data.agents} groups={data.groups} />
 {/key}

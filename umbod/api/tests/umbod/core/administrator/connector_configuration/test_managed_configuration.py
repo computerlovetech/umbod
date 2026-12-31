@@ -16,7 +16,8 @@ from umbod.core.administrator.connector_configuration.capabilities import Capabi
 from umbod.core.administrator.connector_configuration.capability_catalog import CapabilityCatalog
 from umbod.core.administrator.connector_configuration.capability_mutation import CapabilityMutation
 from umbod.core.administrator.connector_configuration.managed import ManagedConfiguration, ManagedConfigurationState
-from umbod.core.administrator.connector_configuration.models import ManagedDesiredState
+from umbod.core.administrator.connector_configuration.models import ConnectorDesiredState
+from umbod.core.identity.sdk import sdk_permission_id
 from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
 from umbod.core.connectors.sdk.managed.administration import ManagedSdkAdministration
 from umbod.core.connectors.sdk.managed.capability_descriptions import DatabaseManagedCapabilityDescriptionReader
@@ -37,42 +38,50 @@ _ENABLE = {**_TOOL, "operation": "set_capability_activation", "activation_status
 _ASK = {**_TOOL, "operation": "set_capability_invocation_policy", "mode": "ask", "expected_revision": 0}
 _OVERRIDE = {"operation": "set_capability_description", "description": "Review", "expected_revision": 0}
 _RESTORE = {"operation": "use_system_capability_description", "expected_revision": 1}
-_EXPOSE = {
-    "operation": "set_tool_exposure", "expected_revision": 0,
-    "policy": {"mode": "direct", "groups": {"team": {"mode": "deferred"}}},
-}
-_GRANT = {**_TOOL, "status": "enabled"}
-_GROUP = {
-    "operation": "update_group_permissions", "group_id": "team",
-    "instance_id": "a" * 32, "capabilities": [_GRANT],
-}
+_ID = sdk_permission_id(UUID(int=1))
+_GRANT = {**_TOOL, "connector_id": _ID, "permission_status": "enabled"}
+_EXPOSURE = {"connector_id": _ID, "expected_revision": 0, "mode": "deferred"}
+
+
+def _group(name: str, instance: str, **changes: object) -> dict[str, object]:
+    return {
+        "operation": "patch_group_grant", "group_id": name, "instance_id": instance,
+        "patch": {"operation": "patch_connectors", **changes},
+    }
+
+
+_GROUP = _group("team", "a" * 32, capabilities=[_GRANT])
 
 
 @pytest.mark.parametrize("operations,reason", [
-    pytest.param([_OVERRIDE, _ENABLE, _ENABLE], "repeat an SDK configuration target", id="activation"),
-    pytest.param([_OVERRIDE, _ASK, _ASK], "repeat an SDK configuration target", id="policy"),
-    pytest.param([_ASK, _OVERRIDE, _RESTORE], "repeat an SDK configuration target", id="description"),
-    pytest.param([_ASK, _EXPOSE, _EXPOSE], "repeat an SDK configuration target", id="exposure"),
-    pytest.param([_ASK, _GROUP, {**_GROUP, "capabilities": [{**_GRANT, "status": "disabled"}]}],
-                 "repeat an SDK configuration target", id="group"),
-    pytest.param([_ASK, {**_GROUP, "capabilities": [_GRANT, {**_GRANT, "status": "disabled"}]}],
-                 "repeat a capability within a group", id="group-capability"),
+    pytest.param([_OVERRIDE, _ENABLE, _ENABLE], "repeat a configuration target", id="activation"),
+    pytest.param([_OVERRIDE, _ASK, _ASK], "repeat a configuration target", id="policy"),
+    pytest.param([_ASK, _OVERRIDE, _RESTORE], "repeat a configuration target", id="description"),
+    pytest.param([_ASK, _group("team", "a" * 32, exposures=[_EXPOSURE, _EXPOSURE])],
+                 "Duplicate permission or exposure target", id="exposure"),
+    pytest.param([_ASK, _GROUP, _group("team", "b" * 32, exposures=[_EXPOSURE])],
+                 "repeat a configuration target", id="group"),
+    pytest.param([_ASK, _group("team", "a" * 32, capabilities=[_GRANT, {**_GRANT, "permission_status": "disabled"}])],
+                 "Duplicate permission or exposure target", id="group-capability"),
+    pytest.param([_ASK, _group("team", "a" * 32, exposures=[_EXPOSURE]),
+                  _group("writers", "b" * 32, exposures=[{**_EXPOSURE, "expected_revision": 1}])],
+                 "same exposure revision", id="inconsistent-revisions"),
 ])
-def test_sdk_batch_rejects_repeated_targets(operations: list[dict[str, object]], reason: str) -> None:
+def test_configuration_rejects_repeated_targets_or_inconsistent_revisions(operations: list[dict[str, object]], reason: str) -> None:
     with pytest.raises(ValidationError, match=reason):
-        ManagedDesiredState.model_validate({"operations": operations})
+        ConnectorDesiredState.model_validate({"operations": operations})
 
 
-@pytest.mark.parametrize("change,field,error", [
-    pytest.param({"capabilities": [{**_GRANT, "capability_key": "*"}]}, "capability_key", "string_pattern_mismatch", id="wildcard"),
-    pytest.param({"capabilities": []}, "capabilities", "too_short", id="empty-grants"),
-    pytest.param({"connector_status": "disabled"}, "connector_status", "extra_forbidden", id="connector-grant"),
+@pytest.mark.parametrize("change,reason", [
+    pytest.param({"capabilities": [{**_GRANT, "capability_key": "*"}]}, "exact capability key", id="wildcard"),
+    pytest.param({"capabilities": [{**_GRANT, "connector_id": "*"}]}, "exact connector ID", id="wildcard-connector"),
+    pytest.param({"capabilities": []}, "At least one permission", id="empty-grants"),
+    pytest.param({"connector_status": "disabled"}, "extra_forbidden", id="connector-grant"),
+    pytest.param({"operation": "set_internal_exposure"}, "literal_error", id="non-connector-patch"),
 ])
-def test_sdk_group_patch_requires_exact_capability_grants(change: dict[str, object], field: str, error: str) -> None:
-    with pytest.raises(ValidationError) as failure:
-        ManagedDesiredState.model_validate({"operations": [_ASK, _ENABLE, {**_GROUP, **change}]})
-
-    assert (field, error) in {(issue["loc"][-1], issue["type"]) for issue in failure.value.errors()}
+def test_configuration_requires_exact_connector_patches(change: dict[str, object], reason: str) -> None:
+    with pytest.raises(ValidationError, match=reason):
+        ConnectorDesiredState.model_validate({"operations": [_ASK, _ENABLE, _group("team", "a" * 32, **change)]})
 
 
 def _unexpected_downstream() -> Never:
@@ -117,16 +126,23 @@ async def test_stale_sdk_edit_preserves_all_controls_and_events(
     sdk_configuration: tuple[ManagedConfiguration, UUID], stale: str,
 ) -> None:
     service, identifier = sdk_configuration
-    initial = ManagedDesiredState.model_validate({"operations": [_ENABLE, _ASK, _OVERRIDE, _EXPOSE]})
+    groups = {item.group_id: item.instance_id for item in (await service.read(identifier)).group_permissions}
+
+    def exposure(revision: int, mode: str) -> dict[str, object]:
+        return _group("team", groups["team"], exposures=[{
+            "connector_id": sdk_permission_id(identifier), "expected_revision": revision, "mode": mode,
+        }])
+
+    initial = ConnectorDesiredState.model_validate({"operations": [_ENABLE, _ASK, _OVERRIDE, exposure(0, "deferred")]})
     current = await service.update(identifier, initial)
     assert isinstance(current, ManagedConfigurationState)
     events = DatabaseEventStream(service.database)
     before = await events.list_after(0, 100)
-    reverse = ManagedDesiredState.model_validate({"operations": [
+    reverse = ConnectorDesiredState.model_validate({"operations": [
         {**_ENABLE, "activation_status": "disabled"},
         {**_ASK, "mode": "direct", "expected_revision": 0 if stale == "policy" else 1},
         {**_RESTORE, "expected_revision": 0 if stale == "description" else 1},
-        {**_EXPOSE, "policy": {"mode": "direct"}, "expected_revision": 0 if stale == "exposure" else 1},
+        exposure(0 if stale == "exposure" else 1, "inherit"),
     ]})
 
     result = await service.update(identifier, reverse)
@@ -141,21 +157,34 @@ async def test_stale_sdk_edit_preserves_all_controls_and_events(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("operations,code", [
-    pytest.param([_ASK, _ENABLE, {**_GROUP, "group_id": "missing"}], "group_instance_changed", id="missing-group"),
-    pytest.param([_ASK, _ENABLE, _GROUP], "group_instance_changed", id="wrong-instance"),
-    pytest.param([_ENABLE, {**_ENABLE, "capability_key": "unknown"}], "capability_not_found", id="unknown-activation"),
-    pytest.param([_OVERRIDE, {**_ASK, "capability_key": "unknown"}], "capability_not_found", id="unknown-policy"),
+@pytest.mark.parametrize("target,code", [
+    ("missing-group", "group_instance_changed"),
+    ("wrong-instance", "group_instance_changed"),
+    ("unknown-activation", "capability_not_found"),
+    ("unknown-policy", "capability_not_found"),
+    ("whole-connector", "unsupported_resource_kind"),
+    ("wrong-capability-connector", "unsupported_resource_kind"),
+    ("wrong-exposure-connector", "unsupported_resource_kind"),
 ])
 async def test_invalid_sdk_target_preserves_groups_controls_and_events(
-    sdk_configuration: tuple[ManagedConfiguration, UUID], operations: list[dict[str, object]], code: str,
+    sdk_configuration: tuple[ManagedConfiguration, UUID], target: str, code: str,
 ) -> None:
     service, identifier = sdk_configuration
     current = await service.read(identifier)
     groups = {group.group_id: group.instance_id for group in current.group_permissions}
-    assert groups["team"] != _GROUP["instance_id"]
-    grant = {**_GROUP, "group_id": "writers", "instance_id": groups["writers"]}
-    desired = ManagedDesiredState.model_validate({"operations": [grant, *operations]})
+    connector_id = sdk_permission_id(identifier)
+    capability = {**_GRANT, "connector_id": connector_id}
+    grant = _group("writers", groups["writers"], capabilities=[capability])
+    changes = {
+        "missing-group": _group("missing", groups["team"], capabilities=[capability]),
+        "wrong-instance": _group("team", groups["writers"], capabilities=[capability]),
+        "unknown-activation": {**_ENABLE, "capability_key": "unknown"},
+        "unknown-policy": {**_ASK, "capability_key": "unknown"},
+        "whole-connector": _group("team", groups["team"], connectors=[{"connector_id": connector_id, "permission_status": "enabled"}]),
+        "wrong-capability-connector": _group("team", groups["team"], capabilities=[{**capability, "connector_id": str(identifier)}]),
+        "wrong-exposure-connector": _group("team", groups["team"], exposures=[{**_EXPOSURE, "connector_id": str(identifier)}]),
+    }
+    desired = ConnectorDesiredState.model_validate({"operations": [_ENABLE, _ASK, _OVERRIDE, grant, changes[target]]})
     events = DatabaseEventStream(service.database)
     before = await events.list_after(0, 100)
 

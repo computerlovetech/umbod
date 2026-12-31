@@ -242,6 +242,11 @@ class ManagedUploads:
     def resource_uris(self) -> tuple[str, ...]:
         return tuple(self._resources)
 
+    def matches(self, candidate: "ManagedUploads") -> bool:
+        return {upload.uri: upload.descriptor for upload in self._uploads} == {
+            upload.uri: upload.descriptor for upload in candidate._uploads
+        }
+
     def retire(self) -> None:
         for upload in self._uploads:
             upload.active = False

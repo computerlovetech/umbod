@@ -1,8 +1,6 @@
 from collections.abc import Awaitable, Callable
 from typing import Literal, Protocol
 
-from pydantic import TypeAdapter
-
 from umbod.core.activation import (
     ActivationStatus,
     CapabilityActivationState,
@@ -47,56 +45,14 @@ from umbod.core.invocation import (
 from umbod.core.invocation.events import connector_invocation_policy_changed_event
 from umbod.core.messaging.stores.event_stream import append_event_in_session
 from umbod.core.persistence import Database, DatabaseSession, Equals, ReadSession, TransactionMode
-from umbod.core.system_settings.provider_exposure import (
-    ExposureRejection, prepare_exposure, read_exposure_state, save_exposure_state,
-)
-from umbod.core.tool_exposure import ExposureDefaults, ExposureState, ProviderKey
+from umbod.core.system_settings.provider_exposure import read_exposure_state
+from umbod.core.tool_exposure import ExposureDefaults, ExposureState
 
-from .models import CapabilityOperation, PatchOperation, SetToolExposure, has_duplicate_targets
-
-
-_PROVIDER_KEY = TypeAdapter(ProviderKey)
+from .models import CapabilityOperation, has_duplicate_targets
 
 
 def exposure_key(key: ConnectorCapabilityDescriptionKey) -> str:
     return f"connector:{key.connector_id}"
-
-
-def validate_direct_tools(
-    required: bool, exposures: tuple[SetToolExposure, ...],
-) -> ConfigurationRejected | None:
-    if required and any(not op.policy.direct_only for op in exposures):
-        return ConfigurationRejected(error=ConfigurationError(
-            code="direct_tools_required", message="UploadedFile tools require Direct mode",
-        ))
-    return None
-
-
-async def _prepare_exposure(
-    session: DatabaseSession, key: ConnectorCapabilityDescriptionKey, operations: tuple[SetToolExposure, ...],
-    defaults: ExposureDefaults, direct_only: bool,
-) -> ExposureState | ConfigurationRejected | None:
-    if not operations:
-        return None
-    if key.kind == "downstream_mcp":
-        row = await session.find_one(
-            CONNECTOR_DEFINITION_TABLE, query_all(Equals(CONNECTOR_DEFINITION_CONNECTOR_ID, key.connector_id)),
-        )
-        if row is None:
-            return ConfigurationRejected(error=ConfigurationError(
-                code="capability_not_found", message="Downstream connector not found",
-            ))
-    provider = exposure_key(key)
-    if not _PROVIDER_KEY.validator.isinstance_python(provider):
-        return ConfigurationRejected(error=ConfigurationError(
-            code="invalid_provider_key", message="Connector ID cannot identify a tool provider",
-        ))
-    desired = operations[0]
-    mode = "direct" if direct_only else defaults.for_key(provider)
-    result = await prepare_exposure(session, provider, desired.expected_revision, desired.policy, mode)
-    if isinstance(result, ExposureRejection):
-        return ConfigurationRejected(error=ConfigurationError(code=result.code, message=result.message))
-    return result
 
 
 async def _current_sdk_change(
@@ -154,7 +110,7 @@ class CapabilityMutation:
         return CapabilityMutation.revision_rejection("Invocation policy", conflicts)
 
     async def apply_and_read[T](
-        self, key: ConnectorCapabilityDescriptionKey, operations: tuple[PatchOperation, ...],
+        self, key: ConnectorCapabilityDescriptionKey, operations: tuple[CapabilityOperation, ...],
         read: Callable[[DatabaseSession], Awaitable[T]], reviewed: ManagedCapabilityChange | Literal["not_required"],
         *, publish_tool_events: bool,
     ) -> T | MutationFailure:
@@ -177,39 +133,20 @@ class CapabilityMutation:
 
     async def apply_in_session(
         self, session: DatabaseSession, key: ConnectorCapabilityDescriptionKey,
-        operations: tuple[PatchOperation, ...], reviewed: ManagedCapabilityChange | Literal["not_required"],
+        operations: tuple[CapabilityOperation, ...], reviewed: ManagedCapabilityChange | Literal["not_required"],
         *, publish_tool_events: bool,
     ) -> MutationFailure | None:
         if has_duplicate_targets(operations):
             return ConfigurationRejected(error=ConfigurationError(
                 code="duplicate_target", message="Desired state contains duplicate configuration targets",
             ))
-        exposures = tuple(op for op in operations if isinstance(op, SetToolExposure))
-        direct_only = False
         if key.kind == "sdk" and (isinstance(reviewed, ManagedCapabilityChange) or any(
-            isinstance(op, (SetCapabilityActivation, SetCapabilityInvocationPolicy, SetToolExposure)) for op in operations
+            isinstance(op, (SetCapabilityActivation, SetCapabilityInvocationPolicy)) for op in operations
         )):
             if not isinstance(reviewed, ManagedCapabilityChange) or not await _current_sdk_change(session, key, reviewed):
                 return ConfigurationRejected(error=ConfigurationError(
                     code="capability_not_found", message="Managed connector inventory changed",
                 ))
-            direct_only = reviewed.inventory.capabilities.direct_only
-            invalid = validate_direct_tools(direct_only, exposures)
-            if invalid is not None:
-                return invalid
-        exposure = await _prepare_exposure(session, key, exposures, self._defaults, direct_only)
-        if isinstance(exposure, ConfigurationRejected):
-            return exposure
-        changes = tuple(op for op in operations if not isinstance(op, SetToolExposure))
-        failure = await self._apply_capabilities(session, key, changes, publish_tool_events=publish_tool_events)
-        if failure is None and exposure is not None:
-            await save_exposure_state(session, exposure_key(key), exposure)
-        return failure
-
-    async def _apply_capabilities(
-        self, session: DatabaseSession, key: ConnectorCapabilityDescriptionKey,
-        operations: tuple[CapabilityOperation, ...], *, publish_tool_events: bool,
-    ) -> MutationFailure | None:
         if key.kind == "sdk":
             await require_managed_permission_target(session, key.connector_id)
         if key.kind == "downstream_mcp" and any(

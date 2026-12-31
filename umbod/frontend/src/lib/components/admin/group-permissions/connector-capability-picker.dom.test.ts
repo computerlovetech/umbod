@@ -2,16 +2,16 @@ import { flushSync, mount, unmount } from 'svelte';
 import { afterEach, expect, it, vi } from 'vitest';
 import type { ConnectorPermissionTarget } from '#lib/admin/group-permissions.js';
 import ConnectorPermissionList from './ConnectorPermissionList.svelte';
-import { InMemoryGroupPermissionsLoader } from './group-permissions-loader';
+import { connectorDefaults, loadedGroupEditor } from './group-editor.test-support';
 import ConnectorCapabilityPicker from './ConnectorCapabilityPicker.svelte';
-import { GroupPermissionsState } from './group-permissions-state.svelte';
+import type { GroupPermissionsState } from './group-permissions-state.svelte';
 
 vi.mock('#lib/components/feedback/index.js', () => ({ useToast: (): object => ({}) }));
 
 const connector: ConnectorPermissionTarget = {
   id: 'reports',
   displayName: 'Reports',
-  description: '',
+  ...connectorDefaults,
   capabilities: [
     { kind: 'tool', key: 'read', label: 'Read', description: 'View invoices' },
     { kind: 'tool', key: 'write', label: 'Write', description: 'Create reports' },
@@ -28,16 +28,14 @@ afterEach(async (): Promise<void> => {
   document.body.replaceChildren();
 });
 
-function renderPicker(target: ConnectorPermissionTarget = connector): GroupPermissionsState {
-  const state = new GroupPermissionsState({
-    groups: [{ groupId: 'a', label: 'Operators', description: '', revision: 1 }],
-    preloadedGroup: {
+async function renderPicker(target: ConnectorPermissionTarget = connector): Promise<GroupPermissionsState> {
+  const state = await loadedGroupEditor({
+    snapshot: {
       groupId: 'a', groupInstance: 'instance-a', connectorIds: ['reports'],
       capabilities: [{ connectorId: 'reports', kind: 'tool', key: 'write' }]
     },
-    assignableTargets: [target],
-    exactMatchGuidance: ''
-  }, null, 'a', new InMemoryGroupPermissionsLoader(new Map(), [target]));
+    assignableTargets: [target]
+  });
   component = mount(ConnectorCapabilityPicker, { target: document.body, props: { state, connector: target } });
   flushSync();
   return state;
@@ -55,16 +53,14 @@ function filter(value: string): void {
   flushSync(() => search.dispatchEvent(new Event('input', { bubbles: true })));
 }
 
-it('selects only existing managed tools and lets an administrator separately revoke an inert wildcard', (): void => {
+it('selects only existing managed tools and lets an administrator separately revoke an inert wildcard', async (): Promise<void> => {
   const id = 'sdk:ffde2caa-90a0-4b14-a533-71eff5238487';
   const target = { ...connector, id, capabilities: connector.capabilities.filter((item): boolean => item.kind === 'tool') };
   const initial = {
-    groups: [{ groupId: 'a', label: 'Operators', description: '', revision: 1 }],
-    preloadedGroup: { groupId: 'a', connectorIds: [id, 'sdk:legacy'], capabilities: [] },
-    assignableTargets: [target, { ...connector, id: 'sdk:legacy', displayName: 'Legacy' }],
-    exactMatchGuidance: ''
+    snapshot: { groupId: 'a', connectorIds: [id, 'sdk:legacy'], capabilities: [] },
+    assignableTargets: [target, { ...connector, id: 'sdk:legacy', displayName: 'Legacy' }]
   };
-  const state = new GroupPermissionsState(initial, null, 'a', new InMemoryGroupPermissionsLoader(new Map(), []));
+  const state = await loadedGroupEditor(initial);
   component = mount(ConnectorPermissionList, { target: document.body, props: { state } });
   flushSync();
   expect(document.querySelector('[aria-label="Access to Reports"]')).toBeNull();
@@ -79,30 +75,36 @@ it('selects only existing managed tools and lets an administrator separately rev
   const capabilities = ['read', 'write'].map((key: string) => ({
     connector_id: id, capability_kind: 'tool', capability_key: key, permission_status: 'enabled'
   }));
-  expect(JSON.parse(state.selectedPermissionChangesJson)).toEqual({ connectors: [], capabilities });
+  expect(state.selectedChanges).toEqual({ connectors: [], capabilities });
   flushSync((): void => control('[aria-label="Revoke legacy grant for Reports"]').click());
   expect(control<HTMLInputElement>('[aria-label="Read permission"]').checked).toBe(true);
-  expect(JSON.parse(state.selectedPermissionChangesJson)).toEqual({
+  expect(state.selectedChanges).toEqual({
     connectors: [{ connector_id: id, permission_status: 'disabled' }], capabilities
   });
-  const saved = state.selectedPermissionSet;
-  if (!saved) throw new Error('Missing staged grants');
+  const saved = {
+    groupId: 'a', connectorIds: [...state.selectedConnectorIds],
+    capabilities: target.capabilities.map(({ kind, key }) => ({ connectorId: id, kind, key }))
+  };
   const added = { kind: 'tool' as const, key: 'send', label: 'Send', description: '' };
-  flushSync((): void => state.synchronizeServerData({
-    ...initial, preloadedGroup: saved,
+  await unmount(component);
+  state.dispose();
+  const refreshed = await loadedGroupEditor({
+    snapshot: saved,
     assignableTargets: [{ ...target, capabilities: [...target.capabilities, added] }]
-  }, null, 'a'));
+  });
+  component = mount(ConnectorPermissionList, { target: document.body, props: { state: refreshed } });
+  flushSync((): void => control('[aria-label="Capabilities for Reports"]').click());
   expect(control<HTMLInputElement>('[aria-label="Write permission"]').checked).toBe(true);
   expect(control<HTMLInputElement>('[aria-label="Send permission"]').checked).toBe(false);
   expect(document.body.textContent).toContain('2/3 granted');
-  expect(state.hasUnsavedChanges).toBe(false);
+  expect(refreshed.hasUnsavedChanges).toBe(false);
 });
 
-it('snapshots every displayed managed kind without creating connector access', (): void => {
+it('snapshots every displayed managed kind without creating connector access', async (): Promise<void> => {
   const id = 'sdk:ffde2caa-90a0-4b14-a533-71eff5238487';
-  const state = renderPicker({ ...connector, id });
+  const state = await renderPicker({ ...connector, id });
   flushSync((): void => control<HTMLInputElement>('input[type=checkbox]').click());
-  const changes = JSON.parse(state.selectedPermissionChangesJson) as unknown;
+  const changes = state.selectedChanges;
   const capabilities = connector.capabilities.map(({ kind, key }) => ({
     connector_id: id, capability_kind: kind, capability_key: key, permission_status: 'enabled'
   }));
@@ -115,21 +117,21 @@ it('snapshots every displayed managed kind without creating connector access', (
   expect(state.capabilityIsGranted({ connectorId: id, kind: 'tool', key: 'read' })).toBe(true);
 });
 
-it('selects forty tools in one action without granting prompts or resources', (): void => {
+it('selects forty tools in one action without granting prompts or resources', async (): Promise<void> => {
   const extra = Array.from({ length: 38 }, (_, index) => ({
     kind: 'tool' as const, key: `read_${index}`, label: `Read ${index}`, description: ''
   }));
-  const state = renderPicker({ ...connector, capabilities: [...connector.capabilities, ...extra] });
+  const state = await renderPicker({ ...connector, capabilities: [...connector.capabilities, ...extra] });
   const tools = control<HTMLInputElement>('[role=tabpanel]:not([hidden]) input[type=checkbox]');
   flushSync(() => tools.click());
   expect(state.grantedCapabilityCount('reports')).toBe(40);
-  expect(state.selectedPermissionSet?.capabilities.every((grant) => grant.kind === 'tool')).toBe(true);
+  expect(state.selectedChanges.capabilities.every((grant) => grant.capability_kind === 'tool')).toBe(true);
   expect(control<HTMLElement>('[role=tab][aria-selected=true]').textContent).toContain('40/40');
   expect(control<HTMLInputElement>('input[type=checkbox]').indeterminate).toBe(true);
 });
 
-it('limits select and clear to matching tools and keeps other grants intact', (): void => {
-  const state = renderPicker();
+it('limits select and clear to matching tools and keeps other grants intact', async (): Promise<void> => {
+  const state = await renderPicker();
   const master = control<HTMLInputElement>('input[type=checkbox]');
   const tools = control<HTMLInputElement>('[role=tabpanel]:not([hidden]) input[type=checkbox]');
   expect(master.indeterminate).toBe(true);
@@ -150,8 +152,8 @@ it('limits select and clear to matching tools and keeps other grants intact', ()
   expect(control<HTMLButtonElement>('button:not([role=tab])').disabled).toBe(true);
 });
 
-it('applies the global selection across tabs despite search and groups templates with resources', (): void => {
-  const state = renderPicker();
+it('applies the global selection across tabs despite search and groups templates with resources', async (): Promise<void> => {
+  const state = await renderPicker();
   filter('write');
   const master = control<HTMLInputElement>('input[type=checkbox]');
   flushSync(() => master.click());

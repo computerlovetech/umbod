@@ -4,7 +4,7 @@ from uuid import uuid4
 import httpx2
 import pytest
 
-from tests.support.connector_grant_http import patch_connector_grants
+from live_runtime_tests.support.group_target import GroupTarget, group_target
 from live_runtime_tests.support.deletion import delete_downstream
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 
@@ -29,9 +29,10 @@ def confidential_settings(secret: str) -> dict[str, object]:
 @pytest.fixture
 def personal_policy_client(
     runtime_endpoints: RuntimeEndpoints,
-) -> Iterator[tuple[httpx2.Client, str]]:
+) -> Iterator[tuple[httpx2.Client, str, GroupTarget]]:
     headers = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
     with httpx2.Client(base_url=runtime_endpoints.api_base_url, headers=headers) as client:
+        target = group_target(client, "admin")
         created = client.post("/api/admin/connectors/mcp/personal-oauth", json={
             "metadata": {
                 "display_name": "Personal provider policy runtime",
@@ -52,24 +53,16 @@ def personal_policy_client(
             assert overview["outcome"] == "ready"
             assert overview["setup"]["state"]["status"] == "validated"
             assert client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish").status_code == 200
-            patch_connector_grants(client, "admin", {"connectors": [{
+            target.patch_connectors(client, {"connectors": [{
                 "connector_id": connector_id, "permission_status": "enabled",
             }]})
-            yield client, connector_id
+            yield client, connector_id, target
         finally:
-            permissions = client.get(
-                "/api/admin/permissions/group-grants",
-                params={"group_id": "admin", "resource_kind": "connector_capability"},
-            )
-            assert permissions.status_code == 200
-            retained = [{
-                "connector_id": connector_id,
-                "capability_kind": resource["capability_kind"],
-                "capability_key": resource["capability_key"],
-                "permission_status": "disabled",
-            } for grant in permissions.json()["grants"]
-                if (resource := grant["resource"])["connector_id"] == connector_id]
-            patch_connector_grants(client, "admin", {
+            retained = [
+                {**resource, "permission_status": "disabled"} for resource in target.connectors(client)["direct"]
+                if resource["connector_id"] == connector_id
+            ]
+            target.patch_connectors(client, {
                 "capabilities": retained,
                 "connectors": [{"connector_id": connector_id, "permission_status": "disabled"}],
             })

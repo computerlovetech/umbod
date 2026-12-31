@@ -13,29 +13,29 @@ description: Shared application workflows, domain contracts and feature-local ad
 - [admin_overview](./admin_overview/README.md) — Administration summary contracts.
 - [administrator](./administrator/README.md) — Shared administrator discovery, inspection, and changes.
 - [agent_behaviour](./agent_behaviour/README.md) — Behaviour patterns, diagnostic playbooks and durable agent self-reports.
-- [agent_tokens](./agent_tokens/README.md) — Group-bound credentials for named MCP agents.
+- [agent_tokens](./agent_tokens/README.md) — Named MCP identities, credentials, and exact group memberships.
 - [caching](./caching/README.md) — Request-local result reuse.
 - [callers](./callers/README.md) — Transport-neutral caller facts.
 - [capabilities](./capabilities/README.md) — Capability identity and catalogues.
 - [cleanup](./cleanup/README.md) — Explicit one-shot jobs, sequential time bounds and safe failure continuation.
 - [configuration](./configuration/) — Encrypted connector configuration.
 - [connectors](./connectors/README.md) — Managed SDK and downstream MCP connectors.
-- [tool_exposure.py](./tool_exposure.py) — Built-in provider identities, exposure capabilities, group precedence and revisioned policy state.
-- [credential_expiry.py](./credential_expiry.py) — Shared finite and never-expiring credential lifetimes.
+- [tool_exposure.py](./tool_exposure.py) — Built-in identities, revisioned group policies and route precedence for enforced, target, group and deployment modes.
+- [credential_expiry.py](./credential_expiry.py) — UTC clock and shared finite and never-expiring credential lifetimes.
 - [diagnostics](./diagnostics/README.md) — Safe failure-event snapshots and signal publication contracts.
 - [filesystem](./filesystem/README.md) — Namespaces, content and access policy.
-- [group_grants](./group_grants/README.md) — Shared storage for explicit group assignments, independent of domain authorization.
+- [group_grants](./group_grants/README.md) — Typed recipient registration, exact grant sources and shared storage, separate from domain authorization.
 - [groups](./groups/README.md) — Group catalogue.
 - [harness_plugins](./harness_plugins/README.md) — Instance-bound installer rendering, harness packages, and deterministic ZIP delivery contracts.
 - [icons](./icons/README.md) — Favicon discovery.
-- [identity](./identity/) — Connector identity.
+- [identity](./identity/) — Connector identity and permission registrations for agents and observed upstream users.
 - [identity_directory](./identity_directory/README.md) — Observed identities and membership values.
 - [invocation](./invocation/README.md) — Invocation policy, approval, and transport-neutral failure assessment.
 - [key_value](./key_value/README.md) — Key-value storage contracts.
 - [mcp_registry](./mcp_registry/README.md) — Provider-independent remote MCP server lookup.
 - [messaging](./messaging/README.md) — Transactional runtime and routed event streams.
 - [network](./network/) — Shared network validation.
-- [permissions](./permissions/README.md) — Group grants and runtime access.
+- [permissions](./permissions/README.md) — Connector grants, recipient policies and runtime evidence.
 - [personal_access_tokens](./personal_access_tokens/README.md) — Owner-scoped bearer-token issuance, validation and revocation.
 - [persistence](./persistence/README.md) — Database ports and read plans.
 - [publishing](./publishing/README.md) — Connector publication.

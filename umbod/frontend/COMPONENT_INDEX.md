@@ -14,7 +14,7 @@ tags:
 
 - [Tools and catalogues](component-index/tools.md) — Complete administrator and dashboard listings, their tool cards, schema presenters and catalogue patterns.
 - [Connectors](component-index/connectors.md) — Workspace entry points, typed setup fields, connector identity and links to capability listings.
-- [Other domain components](component-index/domain-components.md) — Deletion and provider mapping reset reviews, Dashboard charts, Activity, agent reports, file previews and feature compositions.
+- [Other domain components](component-index/domain-components.md) — Review dialogs, Dashboard charts, Activity, agent reports, file previews and Access controls for group and replacement permissions.
 
 ## Controls and layout
 
@@ -24,4 +24,4 @@ tags:
 
 ## Ownership
 
-- [Component layers](src/lib/components/README.md) — Choose primitives, patterns or domains for reusable code. Keep permissions, fetching and save actions with the actor.
+- [Component layers](src/lib/components/README.md) — Choose primitives, patterns or domains for reusable code. Keep fetching, permissions and saves in actor-owned views such as Agents.

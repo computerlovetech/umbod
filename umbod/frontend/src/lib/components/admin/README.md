@@ -11,13 +11,12 @@ description: Actor-owned administration views and shared administration controls
 - [SDK connectors](./sdk-connectors/README.md) — SDK connector workspace with configuration, publication and capability activation.
 - [Personal MCP administration](./personal-mcp-servers/README.md) — Policy editing and pre-publication OAuth setup.
 - [Group management](./groups/README.md) — Central administrator group catalogue forms.
-- [Agent tokens](./agent-tokens/README.md) — Agent token inventory and lifecycle dialogs.
+- [Agents](./agent-tokens/README.md) — Identity inventory, membership editing and token lifecycle dialogs.
 - [Skill Sources](./skill-sources/SkillSourcesScreen.svelte) — Source inventory, reviewed deletion, unsupported providers and discovery-gated GitHub workflows.
 - [Group permissions](./group-permissions/README.md) — Persistent permissions workspace and tab editors.
-- [Shared namespaces](./filesystem/README.md) — Namespace metadata and revision-safe group access management.
+- [Shared namespaces](./filesystem/README.md) — Namespace metadata, revision-safe group access and managed permission rows.
 - [System settings](./system-settings/SystemSettingsContent.svelte) — Instance-wide filesystem, SDK connector, group mapping and reporting settings.
 - [Built-in icons](./tool-exposure/BuiltInIcon.svelte) — Area icons used in the group exposure list.
-- [Provider catalogue](./tool-exposure/provider-catalogue.svelte.ts) — Revisioned built-in policies and access handling for group overrides.
 - [Exposure modes](./tool-exposure/tool-exposure-state.svelte.ts) — Mode labels and supported options for group selection.
 
 # Shared controls

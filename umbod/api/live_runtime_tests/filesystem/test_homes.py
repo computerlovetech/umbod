@@ -1,7 +1,6 @@
 import asyncio
 import hashlib
 import os
-from typing import Any
 from uuid import uuid4
 
 import httpx2
@@ -16,6 +15,7 @@ from live_runtime_tests.support.filesystem.contracts import (
 from live_runtime_tests.support.filesystem.sharing import observed_recipient
 from live_runtime_tests.support.filesystem.transfers import assert_transfer_succeeded, forwarded_mcp_transfer, transfer_upload
 from live_runtime_tests.support.filesystem.homes import NAMESPACE_ADMIN, HomeRuntime, caller_namespaces
+from live_runtime_tests.support.group_target import GroupTarget, group_target
 
 pytestmark = pytest.mark.live_signed_identity
 
@@ -135,25 +135,10 @@ async def test_personal_upload_preserves_receipt_bytes_and_owner_sharing(home_ru
     assert runtime.api.get(path + "/content?delivery=stream").content == data
 
 
-def save_namespace(api: httpx2.Client, namespace: dict[str, Any], groups: list[dict[str, str]]) -> dict[str, Any]:
-    response = api.put(NAMESPACE_ADMIN + "/" + namespace["id"], json={
-        "expected_revision": namespace["revision"], "name": namespace["name"], "groups": groups,
-    })
-    assert response.status_code == 200
-    assert response.headers["cache-control"] == "no-store"
-    updated = response.json()
-    assert updated["revision"] == namespace["revision"] + 1
-    assert updated["root_node_id"] == namespace["root_node_id"]
-    assert updated["groups"] == groups
-    assert updated["description"] == namespace["description"]
-    assert updated["root_revision"] == namespace["root_revision"]
-    return updated
-
-
 @pytest.mark.asyncio
 async def test_one_namespace_can_be_created_before_groups_and_shared_by_multiple_groups_across_workers(home_runtime: HomeRuntime) -> None:
     runtime = home_runtime
-    created = runtime.api.post(NAMESPACE_ADMIN, json={"name": "independent-" + uuid4().hex, "groups": []})
+    created = runtime.api.post(NAMESPACE_ADMIN, json={"name": "independent-" + uuid4().hex})
     assert created.status_code == 201, created.text
     namespace = created.json()
     namespace_id = namespace["id"]
@@ -167,7 +152,10 @@ async def test_one_namespace_can_be_created_before_groups_and_shared_by_multiple
             assert response.status_code == 204, response.text
             registered.append(group_id)
         grants = [{"group_id": registered[0], "access": "read"}, {"group_id": registered[1], "access": "read_write"}]
-        namespace = save_namespace(runtime.api, namespace, grants)
+        catalogue = runtime.api.get("/api/admin/groups")
+        readers, writers = (GroupTarget.select(catalogue, group_id) for group_id in registered)
+        namespace = readers.set_namespace_access(runtime.api, namespace, "read")
+        namespace = writers.set_namespace_access(runtime.api, namespace, "read_write")
         observed = runtime.other_api.get(NAMESPACE_ADMIN)
         assert observed.status_code == 200, observed.text
         matches = [entry for entry in observed.json()["namespaces"] if entry["id"] == namespace_id]
@@ -176,7 +164,7 @@ async def test_one_namespace_can_be_created_before_groups_and_shared_by_multiple
         assert namespace["groups"] == grants
         for api in (runtime.api, runtime.other_api):
             assert api.get(FILESYSTEM + "/nodes/" + root_id).status_code == 403
-        namespace = save_namespace(runtime.other_api, namespace, [grants[1]])
+        namespace = readers.set_namespace_access(runtime.other_api, namespace, "none")
         assert namespace["id"] == namespace_id
         assert namespace["root_node_id"] == root_id
         assert namespace["groups"] == [grants[1]]
@@ -201,9 +189,10 @@ async def test_shared_namespace_policy_is_authoritative_across_workers_and_pendi
             delete_group(runtime.api, "admin")
 
     request.addfinalizer(remove_created_group)
+    target = group_target(runtime.api, "admin")
     file_id: str | None = None
     description = 'Shared project <scope>\nUse for team "drafts" 東京.'
-    created = runtime.api.post(NAMESPACE_ADMIN, json={"name": "runtime-shared-" + uuid4().hex, "description": description, "groups": []})
+    created = runtime.api.post(NAMESPACE_ADMIN, json={"name": "runtime-shared-" + uuid4().hex, "description": description})
     assert created.status_code == 201
     assert created.headers["cache-control"] == "no-store"
     namespace = created.json()
@@ -218,7 +207,7 @@ async def test_shared_namespace_policy_is_authoritative_across_workers_and_pendi
         assert namespace["id"] not in {item["id"] for item in caller_namespaces(runtime.api)}
         root_path = FILESYSTEM + "/nodes/" + namespace["root_node_id"]
         assert runtime.api.get(root_path).status_code == 403
-        namespace = save_namespace(runtime.api, namespace, [{"group_id": "admin", "access": "read_write"}])
+        namespace = target.set_namespace_access(runtime.api, namespace, "read_write")
         summaries = caller_namespaces(runtime.api)
         shared = next(item for item in summaries if item["id"] == namespace["id"])
         assert shared["kind"] == "shared"
@@ -285,9 +274,9 @@ async def test_shared_namespace_policy_is_authoritative_across_workers_and_pendi
         upload = pending.json()
         assert_transfer_succeeded(transfer_upload(runtime.api, upload["transfer"], b"abc"))
         stale_revision = namespace["revision"]
-        namespace = save_namespace(runtime.api, namespace, [{"group_id": "admin", "access": "read"}])
+        namespace = target.set_namespace_access(runtime.api, namespace, "read")
         stale = runtime.other_api.put(NAMESPACE_ADMIN + "/" + namespace["id"], json={
-            "expected_revision": stale_revision, "name": namespace["name"], "groups": [],
+            "expected_revision": stale_revision, "name": namespace["name"],
         })
         assert stale.status_code == 409
         assert stale.headers["cache-control"] == "no-store"
@@ -318,7 +307,7 @@ async def test_shared_namespace_policy_is_authoritative_across_workers_and_pendi
         }, raise_on_error=False)
         assert denied_write.is_error
         assert "filesystem_permission_denied" in denied_write.content[0].text
-        namespace = save_namespace(runtime.api, namespace, [])
+        namespace = target.set_namespace_access(runtime.api, namespace, "none")
         for api in (runtime.api, runtime.other_api):
             assert api.get(root_path).status_code == 403
             assert namespace["id"] not in {item["id"] for item in caller_namespaces(api)}
@@ -346,9 +335,9 @@ async def test_shared_namespace_policy_is_authoritative_across_workers_and_pendi
             "grants": [{"recipient": {"type": "user", "user_id": recipient["user_id"]}, "permissions": ["discover", "read"]}],
         })
         assert shared_again.status_code == 200
-        namespace = save_namespace(runtime.api, namespace, [{"group_id": "admin", "access": "read"}])
+        namespace = target.set_namespace_access(runtime.api, namespace, "read")
         assert namespace["id"] in {item["id"] for item in caller_namespaces(runtime.other_api)}
-        namespace = save_namespace(runtime.api, namespace, [])
+        namespace = target.set_namespace_access(runtime.api, namespace, "none")
         assert namespace["id"] not in {item["id"] for item in caller_namespaces(runtime.other_api)}
         assert runtime.other_api.get(root_path).status_code == 403
         assert runtime.other_api.get(file_path + "/content?delivery=stream").content == data.encode()
@@ -369,4 +358,5 @@ async def test_shared_namespace_policy_is_authoritative_across_workers_and_pendi
         current = runtime.api.get(NAMESPACE_ADMIN)
         assert current.status_code == 200
         namespace = next(item for item in current.json()["namespaces"] if item["id"] == namespace["id"])
-        save_namespace(runtime.api, namespace, [])
+        if namespace["groups"]:
+            target.set_namespace_access(runtime.api, namespace, "none")

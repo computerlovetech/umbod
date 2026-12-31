@@ -1,161 +1,159 @@
-import { SvelteMap } from 'svelte/reactivity';
-import type { GroupExposureChange } from '#lib/admin/group-permissions.js';
-import { ToolExposureConflictError, ToolExposureRejectedError, type ExposureMode, type InternalProviders } from '#lib/admin/tool-exposure.js';
-import { ProviderCatalogue, type ProviderExposure } from '../tool-exposure/provider-catalogue.svelte';
-import { modeLabels, supportedModes } from '../tool-exposure/tool-exposure-state.svelte';
-import type { GroupPermissionsState } from './group-permissions-state.svelte';
+import { HttpError } from '#lib/admin/infrastructure/transport.js';
+import type { ConnectorPermissionTarget, GroupExposureChange } from '#lib/admin/group-permissions.js';
+import type { GroupExposureView, GroupPermissionTarget, GroupTargetGrants } from '#lib/admin/permission-targets.js';
+import { ExposureEditor, type ExposureRow } from './exposure-editor.svelte';
+import { accessDenied, changedGroup, groupConflict } from './group-errors';
+import type { GroupPermissionsLoader } from './group-permissions-loader';
 
-type Choice = GroupExposureChange['mode'];
+type Provider = GroupExposureView['providers'][number];
+type ExposureApi = Pick<GroupTargetGrants, 'groupExposure' | 'patchGroupExposure' | 'patchGroupConnectors'>;
 
-export interface ExposureRow {
-  id: string;
-  name: string;
-  icon: { kind: 'builtin'; provider: string } | { kind: 'connector'; url: string | undefined };
-  defaultMode: ExposureMode;
-  mode: Choice;
-  modes?: readonly ExposureMode[];
-  directOnly?: boolean;
-  change: (choice: Choice) => void;
+function providerDraft(provider: Provider): string {
+  return provider.key + ':' + provider.revision;
 }
 
-export function modeOptions(row: ExposureRow): { value: Choice; label: string; triggerLabel?: string }[] {
-  return [
-    { value: 'inherit', label: `Use default · ${modeLabels[row.defaultMode]}`, triggerLabel: modeLabels[row.defaultMode] },
-    ...supportedModes(row.directOnly ? ['direct'] : row.modes)
-  ];
-}
-
-export class GroupExposureState {
-  private readonly drafts = new SvelteMap<ProviderExposure, Choice>();
+export class GroupExposureState extends ExposureEditor<string> {
+  readonly scope = 'group';
+  readonly editable = true;
   private readonly controller = new AbortController();
-  saving = $state(false);
-  message = $state('');
-  dirty = $derived.by(() => this.drafts.size > 0 || this.connectors.hasUnsavedChanges);
-  canEdit = $derived.by(() => !this.saving && this.connectors.editorStatus === 'ready' && this.connectors.groupInstance !== undefined);
-  canSave = $derived.by(() => this.canEdit && this.dirty && (!this.connectors.hasUnsavedChanges || this.connectors.canSave));
-  providers = $derived.by(() => this.catalogue.providers.filter((row) => row.provider.group_overrides));
-  unavailable = $derived(this.providers.filter((row) => !row.saved));
-  builtIns = $derived.by((): ExposureRow[] => this.providers.flatMap((row): ExposureRow[] => {
-    if (!row.policy) return [];
-    return [{
-      icon: { kind: 'builtin', provider: row.provider.name },
-      id: row.provider.key, name: row.provider.display_name, modes: row.provider.modes,
-      defaultMode: row.policy.mode, mode: this.drafts.get(row) ?? this.savedMode(row),
-      change: (choice: Choice): void => {
-        if (choice === this.savedMode(row)) this.drafts.delete(row);
-        else this.drafts.set(row, choice);
-      }
-    }];
-  }));
-  targets = $derived.by((): ExposureRow[] => this.connectors.connectors.flatMap((target): ExposureRow[] => {
-    if (!target.exposure || (!target.capabilities.some((item) => item.kind === 'tool') && this.connectors.savedMode(target) === 'inherit')) return [];
+  private view = $state.raw<GroupExposureView>();
+  private inventory = $state.raw<ConnectorPermissionTarget[]>([]);
+  private blocked = $state(false);
+  loading = $state(false);
+  ready = $derived(!!this.view);
+  dirty = $derived(this.drafts.size > 0);
+  canEdit = $derived(this.ready && !this.saving && !this.loading && !this.blocked);
+  canSave = $derived(this.canEdit && this.dirty);
+  retryable = $derived(!this.ready && !this.loading && !this.blocked);
+  private providers = $derived(this.view?.providers.filter((provider) => provider.group_overrides) ?? []);
+  builtIns = $derived(this.providers.map((provider): ExposureRow => ({
+    icon: { kind: 'builtin', provider: provider.name },
+    id: provider.key, name: provider.display_name, modes: provider.modes,
+    defaultMode: provider.default_mode, ...this.choice(providerDraft(provider), provider.mode)
+  })));
+  targets = $derived.by((): ExposureRow[] => this.inventory.flatMap((target): ExposureRow[] => {
+    const key = 'connector:' + target.id;
+    const mode = this.view?.overrides.find((item) => item.provider_key === key)?.mode ?? 'inherit';
+    if (!target.capabilities.some((item) => item.kind === 'tool') && mode === 'inherit') return [];
     return [{
       icon: { kind: 'connector', url: target.iconUrl },
       id: target.id, name: target.displayName, directOnly: target.directOnly,
-      defaultMode: target.directOnly ? 'direct' : target.exposure.policy.mode, mode: this.connectors.exposureMode(target),
-      change: (choice: Choice): void => this.connectors.setExposure(target.id, choice)
+      defaultMode: target.exposure.default_mode, ...this.choice(key, mode)
     }];
   }));
-  ready = $derived.by(() => this.catalogue.status === 'ready' && !this.unavailable.length && this.connectors.editorStatus === 'ready');
   overrides = $derived([...this.builtIns, ...this.targets].filter((row) => row.mode !== 'inherit'));
 
-  readonly catalogue: ProviderCatalogue;
-
-  constructor(readonly groupId: string, api: InternalProviders, readonly connectors: GroupPermissionsState) {
-    this.catalogue = new ProviderCatalogue(api);
-    void this.catalogue.load();
+  constructor(
+    private readonly recipient: GroupPermissionTarget,
+    private readonly api: ExposureApi,
+    private readonly loader: Pick<GroupPermissionsLoader, 'loadAssignableTargets'>
+  ) {
+    super();
+    void this.load();
   }
-
-  private savedMode(row: ProviderExposure): Choice {
-    const groups = row.policy?.groups;
-    return groups && Object.hasOwn(groups, this.groupId) ? groups[this.groupId].mode : 'inherit';
-  }
-
-  select = (row: ExposureRow, value: string): void => {
-    const option = modeOptions(row).find((item) => item.value === value);
-    if (!this.canEdit || !option) return;
-    this.message = '';
-    row.change(option.value);
-  };
-
-  reset = (): void => {
-    for (const row of this.overrides) this.select(row, 'inherit');
-  };
 
   discard = (): void => {
     if (this.saving) return;
     this.drafts.clear();
-    this.connectors.discardSelectedDraft();
-    this.message = '';
+    if (this.ready) this.message = '';
   };
+
+  retry = (): void => {
+    if (this.retryable) void this.load();
+  };
+
+  private async load(prefix = ''): Promise<void> {
+    const { signal } = this.controller;
+    this.loading = true;
+    try {
+      const inventory = await this.loader.loadAssignableTargets(signal);
+      if (signal.aborted) return;
+      const view = await this.api.groupExposure(this.recipient, signal);
+      if (signal.aborted) return;
+      this.inventory = inventory;
+      this.view = view;
+      this.message = '';
+      for (const key of this.drafts.keys()) {
+        const provider = this.providers.find((item) => providerDraft(item) === key);
+        if (!provider || provider.mode === this.drafts.get(key)) this.drafts.delete(key);
+      }
+    } catch (error) {
+      if (signal.aborted) return;
+      this.view = undefined;
+      this.inventory = [];
+      this.blocked = error instanceof HttpError && error.status === 404;
+      if (this.blocked || accessDenied(error)) this.drafts.clear();
+      this.message = prefix + (this.blocked ? changedGroup : 'Could not load tool exposure.');
+    } finally {
+      if (!signal.aborted) this.loading = false;
+    }
+  }
+
+  private changes(): GroupExposureChange[] {
+    return this.inventory.flatMap(({ id, exposure }) => {
+      const mode = this.drafts.get('connector:' + id);
+      return mode ? [{ connector_id: id, expected_revision: exposure.revision, mode }] : [];
+    });
+  }
 
   save = async (): Promise<void> => {
-    const instance = this.connectors.groupInstance;
-    if (!this.canSave || instance === undefined) return;
+    if (!this.canSave) return;
+    const { signal } = this.controller;
+    const completed: string[] = [];
+    let current: Provider | undefined;
+    const exposures = this.changes();
     this.saving = true;
     this.message = '';
-    const completed: string[] = [];
     try {
-      if (this.connectors.hasUnsavedChanges) {
-        const saved = await this.connectors.save((): void => {
-          if (this.controller.signal.aborted) return;
-          this.drafts.clear();
-          this.message = 'Group identity changed or could not be verified. Built-in changes were discarded.';
-          void this.catalogue.load();
-        });
-        if (!saved || this.controller.signal.aborted) return;
+      if (exposures.length) {
+        await this.api.patchGroupConnectors(this.recipient, {
+          operation: 'patch_connectors', connectors: [], capabilities: [], exposures
+        }, signal);
+        if (signal.aborted) return;
         completed.push('Connectors');
-      } else {
-        this.connectors.clearSaveFeedback();
+        for (const item of exposures) this.drafts.delete('connector:' + item.connector_id);
       }
-      for (const [row, mode] of [...this.drafts]) {
-        if (this.controller.signal.aborted || !row.saved) return;
-        const { revision, policy } = row.saved;
-        const groups = mode === 'inherit' ? { ...policy.groups } : { ...policy.groups, [this.groupId]: { mode } };
-        if (mode === 'inherit') delete groups[this.groupId];
-        try {
-          await row.save({ operation: 'set_tool_exposure', expected_revision: revision, policy: { ...policy, groups } }, this.controller.signal, instance);
-          this.drafts.delete(row);
-          completed.push(row.provider.display_name);
-        } catch (error) {
-          if (this.controller.signal.aborted) return;
-          const prefix = completed.length ? `Saved: ${completed.join(', ')}. ` : '';
-          this.message = prefix + row.provider.display_name + ': ' + this.failure(row, error);
-          return;
-        }
+      for (const provider of this.providers) {
+        const mode = this.drafts.get(providerDraft(provider));
+        if (!mode) continue;
+        current = provider;
+        await this.api.patchGroupExposure(this.recipient, {
+          provider_key: provider.key, mode, expected_revision: provider.revision
+        }, signal);
+        if (signal.aborted) return;
+        completed.push(provider.display_name);
+        this.drafts.delete(providerDraft(provider));
       }
+      await this.load('Saved: ' + completed.join(', ') + '. ');
+    } catch (error) {
+      if (signal.aborted) return;
+      const prefix = completed.length ? 'Saved: ' + completed.join(', ') + '. ' : '';
+      const conflict = groupConflict(error);
+      if (conflict === 'group_instance_changed' || accessDenied(error)) {
+        this.drafts.clear();
+        this.blocked = true;
+        this.view = undefined;
+        this.inventory = [];
+        this.message = prefix + (conflict ? changedGroup : 'Access lost. Remaining changes were not saved.');
+        return;
+      }
+      if (conflict === 'tool_exposure_revision_conflict') {
+        if (current) this.drafts.delete(providerDraft(current));
+        else for (const item of exposures) this.drafts.delete('connector:' + item.connector_id);
+      }
+      if (completed.length || conflict) {
+        await this.load(prefix);
+        if (!this.ready || signal.aborted) return;
+      }
+      const label = current?.display_name ?? 'Connectors';
+      this.message = prefix + label + (conflict ? ': Changed elsewhere. Review the refreshed modes.' : ': Could not save changes.');
     } finally {
-      this.saving = false;
+      if (!signal.aborted) this.saving = false;
     }
   };
-
-  private failure(row: ProviderExposure, error: unknown): string {
-    if (this.catalogue.handleAccessLoss(error)) {
-      this.drafts.clear();
-      return 'Access lost. Remaining changes were not saved.';
-    }
-    if (error instanceof ToolExposureConflictError) {
-      this.drafts.delete(row);
-      return 'Changed elsewhere. Review the refreshed mode and reapply your change.';
-    }
-    if (error instanceof ToolExposureRejectedError && error.code === 'group_instance_changed') {
-      this.drafts.clear();
-      this.connectors.refreshSelection();
-      void this.catalogue.load();
-      return 'Group identity changed. Remaining edits were discarded.';
-    }
-    if (error instanceof ToolExposureRejectedError && error.code === 'deployment_default_required') {
-      this.drafts.clear();
-      void this.catalogue.load();
-      return 'Deployment default changed. Review the refreshed settings before editing again.';
-    }
-    if (error instanceof ToolExposureRejectedError && error.code === 'unknown_group') return 'A group is no longer registered. Reload the page.';
-    return 'Could not save this provider. Try again.';
-  }
 
   dispose = (): void => {
     this.controller.abort();
-    this.catalogue.dispose();
-    this.connectors.dispose();
+    this.blocked = true;
   };
 }

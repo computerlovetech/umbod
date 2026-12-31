@@ -1,32 +1,21 @@
 import { describe, expect, it, vi } from 'vitest';
+import { RecordingTransport } from '../recording-transport.test-support';
 import { AdminApi } from '../infrastructure/admin-api';
 import { InMemoryPublicConfigurationProvider } from '../infrastructure/public-configuration';
-import { AuthenticationRequiredError, browserTransport, HttpError, SchemaValidationError, type Transport, type TransportRequest } from '../infrastructure/transport';
+import { AuthenticationRequiredError, browserTransport, HttpError, SchemaValidationError } from '../infrastructure/transport';
 import type { AgentTokenMetadata, CreateAgentTokenInput, IssuedAgentToken, RotateAgentTokenInput } from './domain/schemas';
 import type { AgentTokens } from './port';
 
 const path = '/admin/tokens/agents';
-const input: CreateAgentTokenInput = { display_name: 'Build agent', group_id: ' Release Team ', expires_at: '2099-01-01T00:00:00Z' };
+const pair = { group_id: ' Release Team ', instance_id: 'original' };
+const input: CreateAgentTokenInput = { display_name: 'Build agent', memberships: [pair], expires_at: '2099-01-01T00:00:00Z' };
 const rotation: RotateAgentTokenInput = { expires_at: '2099-02-01T00:00:00+01:00' };
-const metadata: AgentTokenMetadata = { ...input, agent_id: 'a'.repeat(32), credential_id: 'b'.repeat(32), status: 'active' };
+const metadata: AgentTokenMetadata = { ...input, revision: 1, stale_memberships: [], agent_id: 'a'.repeat(32), credential_id: 'b'.repeat(32), status: 'active' };
 const issued: IssuedAgentToken = { metadata, token: 'test-issued-token' };
 const rotated: IssuedAgentToken = {
   metadata: { ...metadata, expires_at: '2099-01-31T23:00:00Z', credential_id: 'c'.repeat(32) },
   token: 'test-rotated-token'
 };
-
-class RecordingTransport implements Transport {
-  readonly requests: TransportRequest<unknown>[] = [];
-
-  constructor(private readonly responses: readonly unknown[]) {}
-
-  async request<T>(request: TransportRequest<T>): Promise<T> {
-    const response = this.responses[this.requests.length];
-    this.requests.push(request);
-    if (request.requestBody?.kind === 'json') request.requestBody.schema.parse(request.requestBody.value);
-    return request.outputSchema ? request.outputSchema.parse(response) : undefined as T;
-  }
-}
 
 function browserClient(response: Response): { api: AgentTokens; fetch: ReturnType<typeof vi.fn<typeof globalThis.fetch>> } {
   const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(response);
@@ -55,6 +44,29 @@ describe('agent token HTTP adapter', (): void => {
       ['POST', `${path}/${metadata.agent_id}/rotate`, rotation],
       ['DELETE', `${path}/${metadata.agent_id}`, undefined]
     ]);
+  });
+
+  it('edits metadata independently of direct grants', async (): Promise<void> => {
+    const changes = { display_name: 'New name', memberships: [], expected_revision: 1 };
+    const updated = { ...metadata, display_name: changes.display_name, memberships: [], revision: 2 };
+    const transport = new RecordingTransport([updated]);
+    const api = new AdminApi(transport).agentTokens;
+
+    await expect(api.update(metadata.agent_id, changes)).resolves.toEqual(updated);
+    const target = `${path}/${metadata.agent_id}`;
+    expect(transport.requests.map(({ method, path, requestBody }) => [
+      method, path, requestBody?.kind === 'json' ? requestBody.value : undefined
+    ])).toEqual([
+      ['PUT', target, changes]
+    ]);
+  });
+
+  it('rejects malformed agent memberships and revisions', async (): Promise<void> => {
+    const other = 'e'.repeat(32);
+    await expect(browserClient(Response.json([{ ...metadata, memberships: [{ group_id: 'team' }] }])).api.list()).rejects.toMatchObject({ direction: 'inbound' });
+    const { api, fetch } = browserClient(Response.json(metadata));
+    await expect(api.update(other, { expected_revision: 0, memberships: [], display_name: 'Agent' })).rejects.toMatchObject({ direction: 'outbound' });
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it('sends and reads an explicit null expiration', async (): Promise<void> => {
@@ -101,7 +113,9 @@ describe('agent token HTTP adapter', (): void => {
 
   it.each([
     { ...input, display_name: ' \t' },
-    { ...input, group_id: '' },
+    { ...input, memberships: [{ ...pair, group_id: '' }] },
+    { ...input, memberships: [pair, { ...pair, instance_id: 'other' }] },
+    { ...input, expires_at: '2000-01-01T00:00:00Z' },
     { ...input, expires_at: '2099-01-01T00:00:00' },
     { ...input, status: 'active' }
   ])('rejects invalid creation bodies before fetch', async (body: CreateAgentTokenInput): Promise<void> => {
@@ -126,6 +140,7 @@ describe('agent token HTTP adapter', (): void => {
 
   it.each([
     { case: 'wrapped response', payload: { agents: [metadata] } },
+    { case: 'stale instance outside memberships', payload: [{ ...metadata, stale_memberships: [{ ...pair, instance_id: 'another' }] }] },
     { case: 'unknown status', payload: [{ ...metadata, status: 'unknown' }] },
     { case: 'credential in metadata', payload: [{ ...metadata, token: issued.token }] }
   ])('rejects an invalid list: $case', async ({ payload }: { payload: unknown }): Promise<void> => {

@@ -6,6 +6,8 @@ from umbod.core.filesystem.stores.namespaces import adopt_existing_homes
 from umbod.infrastructure.persistence.group_reconciliation import (
     reconcile_group_catalogue,
 )
+from umbod.core.persistence.runtime import PersistenceStartupError
+from umbod.infrastructure.persistence.migrations.agent_identities import upgraded_agent_metadata
 from umbod.infrastructure.persistence.migrations import (
     Migration,
     Revision,
@@ -25,6 +27,14 @@ from umbod.infrastructure.persistence.sqlite.legacy_schema import (
     upgrade_legacy_schema,
 )
 from umbod.infrastructure.persistence.sqlite.migrations import SQLiteMigrationHistory
+from umbod.infrastructure.persistence.sqlite.skill_grants import migrate_skill_grants
+from umbod.infrastructure.persistence.sqlite.grant_targets import (
+    RESOURCE_INDEX,
+    SCOPE_INDEX,
+    migrate_grant_scopes,
+    migrate_grant_targets,
+    validate_grant_tables,
+)
 from umbod.infrastructure.persistence.sqlite.sdk_connectors import migrate_sdk_connectors
 
 
@@ -42,6 +52,10 @@ SQLITE_REVISIONS: tuple[Revision, ...] = (
     Revision(version=10, name="sqlite_sdk_connectors"),
     Revision(version=11, name="sqlite_messaging_webhooks"),
     Revision(version=12, name="sqlite_filesystem_directory_boundaries"),
+    Revision(version=13, name="sqlite_agent_identities"),
+    Revision(version=14, name="sqlite_grant_targets"),
+    Revision(version=15, name="sqlite_skill_grants"),
+    Revision(version=16, name="sqlite_grant_scopes"),
 )
 
 
@@ -132,6 +146,34 @@ V12_BOUNDARIES = (
 )
 
 
+V13_AGENT_GRANTS = (
+    'CREATE TABLE "agent_connector_grants" ('
+    '"agent_id" TEXT NOT NULL, "revision" INTEGER NOT NULL, '
+    '"direct" TEXT NOT NULL, PRIMARY KEY ("agent_id"))'
+)
+
+
+async def _migrate_agents(connection: Connection) -> None:
+    await connection.execute(V13_AGENT_GRANTS)
+    async with connection.execute(
+        "SELECT agent_id, metadata, group_instance_id, digest, removed FROM agent_credentials"
+    ) as cursor:
+        rows = await cursor.fetchall()
+    for row in rows:
+        metadata = upgraded_agent_metadata(**row)
+        updated = await connection.execute(
+            "UPDATE agent_credentials SET metadata = ? WHERE agent_id = ?",
+            (metadata, row["agent_id"]),
+        )
+        if updated.rowcount != 1:
+            raise PersistenceStartupError("Incomplete agent identity migration")
+    await connection.execute(
+        "INSERT OR IGNORE INTO mcp_permission_group_instance_reservations (instance_id) "
+        "SELECT group_instance_id FROM agent_credentials"
+    )
+    await connection.execute("ALTER TABLE agent_credentials DROP COLUMN group_instance_id")
+
+
 async def _create_boundaries(connection: Connection) -> None:
     await connection.execute(V12_BOUNDARIES)
 
@@ -185,7 +227,7 @@ async def _establish_baseline(connection: Connection) -> None:
 
 
 def sqlite_migrations(connection: Connection) -> tuple[Migration, ...]:
-    baseline, filesystem_lookup, subscriptions, setups, catalogue, reviews, actions, installed, grant_ids, sdk, webhooks, boundaries = SQLITE_REVISIONS
+    baseline, filesystem_lookup, subscriptions, setups, catalogue, reviews, actions, installed, grant_ids, sdk, webhooks, boundaries, agents, targets, skills, scopes = SQLITE_REVISIONS
     return (
         Migration(baseline, lambda: _establish_baseline(connection)),
         Migration(
@@ -203,6 +245,10 @@ def sqlite_migrations(connection: Connection) -> tuple[Migration, ...]:
         Migration(sdk, lambda: migrate_sdk_connectors(connection)),
         Migration(webhooks, lambda: _create_webhooks(connection)),
         Migration(boundaries, lambda: _create_boundaries(connection)),
+        Migration(agents, lambda: _migrate_agents(connection)),
+        Migration(targets, lambda: migrate_grant_targets(connection)),
+        Migration(skills, lambda: migrate_skill_grants(connection)),
+        Migration(scopes, lambda: migrate_grant_scopes(connection)),
     )
 
 
@@ -223,8 +269,10 @@ class SQLiteCurrentSchemaPreparation:
     async def _migrate_locked(self) -> tuple[Revision, ...]:
         async with self._database.schema_connection() as connection:
             applied = await apply_migrations(SQLiteMigrationHistory(connection), sqlite_migrations(connection))
+            indexes = tuple(index for index in V1_INDEXES if index.table != "explicit_group_grants")
             await validate_current_schema(
-                connection, (*V1_INDEXES, V2_FILESYSTEM_PARENT_NAME, _SETUP_KEY, _REVIEW_TARGET, _WEBHOOK_EXPIRY)
+                connection, (*indexes, RESOURCE_INDEX, SCOPE_INDEX, V2_FILESYSTEM_PARENT_NAME, _SETUP_KEY, _REVIEW_TARGET, _WEBHOOK_EXPIRY)
             )
+            await validate_grant_tables(connection, revision=16)
             await backfill_group_instance_reservations(connection)
         return applied

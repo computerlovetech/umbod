@@ -14,6 +14,7 @@ from tests.support.sdk_deletion_grants import seed_existing_sdk_grants
 from tests.support.sdk_revision_application import RevisionApplyScenario, RevisionTestRuntime, prepare_apply_scenario
 from umbod.core.capabilities.domain import CapabilityKind
 from umbod.core.connectors.sdk.managed.catalog_store import DatabaseManagedConnectorCatalogStore
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.identity.sdk import sdk_permission_id
 from umbod.core.messaging import DatabaseEventStream
 from umbod.core.permissions.domain import GroupPermissionSet
@@ -26,8 +27,9 @@ from umbod.core.administrator.action_reviews.schema import INTERACTION_ID, Recor
 from umbod.core.administrator.human_interaction import Mechanism
 from umbod.core.invocation import ApprovalNonceConsumption, DatabaseApprovalNonceStore
 from umbod.core.permissions import (
-    CapabilityPermissionUpdate, ConnectorCapabilityRef, ConnectorPermissionUpdate, UpdateGroupPermissionsRequest,
+    ConnectorCapabilityRef,
 )
+from tests.support.connector_permissions import register_group_with_grants
 from umbod.core.permissions.factories import create_group_permission_store
 from umbod.core.persistence import (
     AllFields, Database, DatabaseSession, Equals, PersistenceOperationError, Query, TransactionMode, Unordered,
@@ -57,7 +59,7 @@ async def _prepare(database: Database) -> Case:
     target = await ConnectorDeletion(database).prepare("downstream_mcp", "alpha")
     if isinstance(target, DeletionRejected):
         pytest.fail(target.value)
-    return Case(database, harness, target, create_action_reviews(database))
+    return Case(database, harness, target, create_action_reviews(database, registry=DEFAULT_TARGET_REGISTRY))
 
 
 @pytest_asyncio.fixture
@@ -74,7 +76,7 @@ async def test_workspace_reserves_one_browser_review_per_actor_independently_of_
     service = case.reviews
     first, second = await asyncio.gather(
         service.prepare_workspace("downstream_mcp", "alpha", _INITIATOR),
-        create_action_reviews(case.database).prepare_workspace("downstream_mcp", "alpha", _INITIATOR),
+        create_action_reviews(case.database, registry=DEFAULT_TARGET_REGISTRY).prepare_workspace("downstream_mcp", "alpha", _INITIATOR),
     )
     assert isinstance(first, Review) and first == second
     assert first.mechanism == "browser_review" and first.status == "pending"
@@ -125,9 +127,8 @@ async def test_workspace_cancel_and_expiry_require_new_reviews_before_deletion(c
 async def test_workspace_rechecks_non_tool_grants_before_reuse_and_approval(case: Case) -> None:
     review = await case.reviews.prepare_workspace("downstream_mcp", "alpha", _INITIATOR)
     assert isinstance(review, Review)
-    store = await create_group_permission_store(case.database)
-    grant = CapabilityPermissionUpdate(ConnectorCapabilityRef("alpha", "prompt", "summarize"), "enabled")
-    await store.update_group_permissions(UpdateGroupPermissionsRequest("team", (), (grant,)))
+    grant = ConnectorCapabilityRef("alpha", "prompt", "summarize")
+    await register_group_with_grants(case.database, "team", (), (grant,))
     assert await case.reviews.prepare_workspace("downstream_mcp", "alpha", _INITIATOR) == DeletionRejected.HAS_GRANTS
     result = await case.reviews.decide_gui(review.interaction_id, _ADMIN, _APPROVE, operation="delete_connector")
     assert result and result.status == "stale" and result.mutation == "not_started"
@@ -137,7 +138,7 @@ async def test_workspace_rechecks_non_tool_grants_before_reuse_and_approval(case
 async def test_concurrent_reservations_cannot_start_competing_mechanisms(case: Case) -> None:
     requests = await asyncio.gather(
         case.reviews.reserve(case.target, _INITIATOR, _CLIENT, _BROWSER, ""),
-        create_action_reviews(case.database).reserve(case.target, _INITIATOR, _CLIENT, _FORM, "challenge"),
+        create_action_reviews(case.database, registry=DEFAULT_TARGET_REGISTRY).reserve(case.target, _INITIATOR, _CLIENT, _FORM, "challenge"),
     )
     assert sum(request.created for request in requests) == 1
     assert requests[0].attempt == requests[1].attempt
@@ -191,11 +192,11 @@ async def test_native_lookup_requires_issued_challenge_and_bound_identity_and_ha
     approve.assert_not_called()
     results = await asyncio.gather(*(
         reviews.decide_modern(attempt, "issued", _INITIATOR, _CLIENT, nonce, approve)
-        for reviews in (service, create_action_reviews(case.database))
+        for reviews in (service, create_action_reviews(case.database, registry=DEFAULT_TARGET_REGISTRY))
     ))
     approve.assert_called_once_with()
     assert not await DatabaseApprovalNonceStore(case.database).consume(nonce)
-    recovered = await create_action_reviews(case.database).native("issued", _INITIATOR, _CLIENT)
+    recovered = await create_action_reviews(case.database, registry=DEFAULT_TARGET_REGISTRY).native("issued", _INITIATOR, _CLIENT)
     assert recovered and recovered.review in results
     assert recovered.review.status == "completed"
     assert await service.decide_native(recovered, _APPROVE) is None
@@ -310,9 +311,7 @@ async def test_exact_deadline_ends_review_without_extension_or_execution(case: C
 async def test_changed_connector_is_permanently_stale(case: Case, change: str) -> None:
     attempt = (await case.reviews.reserve(case.target, _INITIATOR, _CLIENT, _BROWSER, "")).attempt
     if change == "grant":
-        store = await create_group_permission_store(case.database)
-        grants = (ConnectorPermissionUpdate("alpha", "enabled"),)
-        await store.update_group_permissions(UpdateGroupPermissionsRequest("team", grants, ()))
+        await register_group_with_grants(case.database, "team", ("alpha",), ())
     else:
         await case.harness.publishing.publish_connector("alpha")
     result = await case.reviews.decide_gui(attempt.interaction_id, _ADMIN, _APPROVE, operation="delete_connector")
@@ -334,7 +333,7 @@ async def test_rollback_restores_both_connector_and_pending_review(case: Case) -
     failing = Mock(spec=Database)
     failing.session.side_effect = fail_before_commit
     with pytest.raises(PersistenceOperationError, match="transaction aborted"):
-        await create_action_reviews(failing).decide_gui(attempt.interaction_id, _ADMIN, _APPROVE, operation="delete_connector")
+        await create_action_reviews(failing, registry=DEFAULT_TARGET_REGISTRY).decide_gui(attempt.interaction_id, _ADMIN, _APPROVE, operation="delete_connector")
     assert await case.reviews.inspect(attempt.interaction_id) == attempt.review
     assert await ConnectorDeletion(case.database).prepare("downstream_mcp", "alpha") == case.target
 
@@ -342,7 +341,7 @@ async def test_rollback_restores_both_connector_and_pending_review(case: Case) -
 @pytest.mark.asyncio
 async def test_new_services_recover_handoff_and_committed_receipt_without_deleting_replacement(case: Case) -> None:
     attempt = (await case.reviews.reserve(case.target, _INITIATOR, _CLIENT, _BROWSER, "")).attempt
-    deciding = create_action_reviews(case.database)
+    deciding = create_action_reviews(case.database, registry=DEFAULT_TARGET_REGISTRY)
     assert await deciding.inspect(attempt.interaction_id) == attempt.review
     await deciding.decide_gui(attempt.interaction_id, _ADMIN, _APPROVE, operation="delete_connector")
     replacement = await _prepare(case.database)
@@ -374,7 +373,7 @@ async def test_sdk_delete_transaction_failure_preserves_pending_review_connector
 ) -> None:
     database, connector = sdk_connector
     permission_id = sdk_permission_id(connector)
-    reviews = create_action_reviews(database)
+    reviews = create_action_reviews(database, registry=DEFAULT_TARGET_REGISTRY)
     review = await reviews.prepare_workspace("sdk", permission_id, _INITIATOR)
     assert isinstance(review, Review)
     catalog = DatabaseManagedConnectorCatalogStore(database)
@@ -392,7 +391,7 @@ async def test_sdk_delete_transaction_failure_preserves_pending_review_connector
     failing = Mock(spec=Database)
     failing.session.side_effect = fail_before_commit
     with pytest.raises(failure, match="transaction aborted"):
-        await create_action_reviews(failing).decide_gui(review.interaction_id, _ADMIN, _APPROVE, operation="delete_connector")
+        await create_action_reviews(failing, registry=DEFAULT_TARGET_REGISTRY).decide_gui(review.interaction_id, _ADMIN, _APPROVE, operation="delete_connector")
 
     assert await reviews.inspect(review.interaction_id) == review
     assert await catalog.read_configuration(connector) == saved
@@ -406,7 +405,7 @@ async def test_existing_sdk_grants_block_deletion_and_stale_approval_without_eve
 ) -> None:
     database, connector = sdk_connector
     permission_id = sdk_permission_id(connector)
-    reviews = create_action_reviews(database)
+    reviews = create_action_reviews(database, registry=DEFAULT_TARGET_REGISTRY)
     review = await reviews.prepare_workspace("sdk", permission_id, _INITIATOR)
     assert isinstance(review, Review)
     catalog = DatabaseManagedConnectorCatalogStore(database)

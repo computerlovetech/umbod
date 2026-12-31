@@ -8,6 +8,7 @@ from pydantic import SecretStr
 
 from live_runtime_tests.support.deletion import delete_group, workspace_client
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
+from live_runtime_tests.support.group_target import GroupTarget
 
 pytestmark = pytest.mark.live_unmapped_identity
 
@@ -81,13 +82,15 @@ def test_rest_agent_token_rotation_and_revocation_reach_public_mcp_workers(
             ).status_code
             == 204
         )
+        group_deleted = False
         try:
+            target = GroupTarget.select(client.get(primary_api + _GROUPS, headers=admin), group_id)
             created = client.post(
                 primary_api + _TOKENS,
                 headers=admin,
                 json={
                     "display_name": "Kind agent",
-                    "group_id": group_id,
+                    "memberships": [target.membership],
                     "expires_at": (
                         datetime.now(timezone.utc) + timedelta(hours=1)
                     ).isoformat(),
@@ -135,6 +138,25 @@ def test_rest_agent_token_rotation_and_revocation_reach_public_mcp_workers(
                         == 401
                     )
 
+                with workspace_client(runtime_endpoints) as workspace:
+                    delete_group(workspace, group_id)
+                group_deleted = True
+                for endpoint, session in sessions:
+                    assert client.post(endpoint, headers=session, json=_LIST_TOOLS).status_code == 401
+                edited = client.put(
+                    secondary_api + agent_path,
+                    headers=admin,
+                    json={
+                        "display_name": "Independent agent",
+                        "memberships": [],
+                        "expected_revision": issued["metadata"]["revision"],
+                    },
+                )
+                assert edited.status_code == 200
+                assert edited.json()["credential_id"] == issued["metadata"]["credential_id"]
+                for endpoint, session in sessions:
+                    result = client.post(endpoint, headers=session, json=_LIST_TOOLS)
+                    assert result.status_code == 200 and '"tools"' in result.text
                 rotation = client.post(
                     secondary_api + agent_path + "/rotate",
                     headers=admin,
@@ -178,5 +200,6 @@ def test_rest_agent_token_rotation_and_revocation_reach_public_mcp_workers(
             finally:
                 client.delete(secondary_api + agent_path, headers=admin)
         finally:
-            with workspace_client(runtime_endpoints) as workspace:
-                delete_group(workspace, group_id)
+            if not group_deleted:
+                with workspace_client(runtime_endpoints) as workspace:
+                    delete_group(workspace, group_id)

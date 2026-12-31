@@ -43,7 +43,11 @@ def test_explicit_application_is_idempotent_and_visible_to_status(
     assert database_path.is_file()
     status = runner.invoke(app, ["migrate", "status", "--check"])
     assert status.exit_code == 0, status.output
-    assert "applied=12 pending=0" in status.output
+    assert "applied=16 pending=0" in status.output
+    assert "applied 16 sqlite_grant_scopes" in status.output
+    assert "applied 15 sqlite_skill_grants" in status.output
+    assert "applied 14 sqlite_grant_targets" in status.output
+    assert "applied 13 sqlite_agent_identities" in status.output
     assert "applied 12 sqlite_filesystem_directory_boundaries" in status.output
     assert "applied 11 sqlite_messaging_webhooks" in status.output
     assert "applied 10 sqlite_sdk_connectors" in status.output
@@ -68,7 +72,7 @@ def test_apply_preserves_a_relative_filename_that_looks_like_a_memory_store(
     assert Path("./:memory:").is_file()
     status = runner.invoke(app, ["migrate", "status", "--check"])
     assert status.exit_code == 0, status.output
-    assert "applied=12 pending=0" in status.output
+    assert "applied=16 pending=0" in status.output
 
 
 def test_status_preserves_an_existing_unversioned_database(database_path: Path) -> None:
@@ -78,7 +82,7 @@ def test_status_preserves_an_existing_unversioned_database(database_path: Path) 
     original = database_path.read_bytes()
     result = CliRunner().invoke(app, ["migrate", "status"])
     assert result.exit_code == 0, result.output
-    assert "pending=12" in result.output
+    assert "pending=16" in result.output
     assert database_path.read_bytes() == original
 
 

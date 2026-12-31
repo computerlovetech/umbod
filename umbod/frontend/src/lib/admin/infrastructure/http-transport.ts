@@ -9,12 +9,9 @@ type TransportRequestBody =
   | { kind: 'raw'; value: File; schema: z.ZodType<File>; headers: Record<string, string> }
   | { kind: 'multipart'; form: FormData; metadata: unknown; metadataSchema: z.ZodType<unknown> };
 
-export const groupInstanceHeaderSchema = z.string().regex(/^[\x21-\x2b\x2d-\x7e]+$/);
-
 const conditionalHeadersSchema = z.strictObject({
   'X-Umbod-Setup-Id': z.uuid().optional(),
-  'If-Match': z.string().regex(/^"[\x21\x23-\x2b\x2d-\x7e]+"$/).optional(),
-  'Group-Instance': groupInstanceHeaderSchema.optional()
+  'If-Match': z.string().regex(/^"[\x21\x23-\x2b\x2d-\x7e]+"$/).optional()
 });
 
 export interface TransportRequest<TOut> {
@@ -28,7 +25,7 @@ export interface TransportRequest<TOut> {
   redirect?: 'error';
   privateSameOrigin?: true;
   expectedStatus?: number;
-  responseBody?: 'headers' | { kind: 'text' | 'bytes'; maxBytes: number } | { kind: 'json-with-headers'; headers: readonly string[] };
+  responseBody?: 'headers' | { kind: 'text' | 'bytes'; maxBytes: number };
   conditionalHeaders?: z.infer<typeof conditionalHeadersSchema>;
   apiEndpoint?: { method: HttpMethod; path: string };
 }
@@ -151,10 +148,6 @@ export class HttpTransport implements Transport {
     switch (mode?.kind) {
       case 'bytes': return this.readBytes(response, mode.maxBytes);
       case 'text': return this.readText(response, mode.maxBytes);
-      case 'json-with-headers': {
-        const body: unknown = await response.json();
-        return { body, headers: Object.fromEntries(mode.headers.map((name) => [name, response.headers.get(name)])) };
-      }
       default: return response.json();
     }
   }

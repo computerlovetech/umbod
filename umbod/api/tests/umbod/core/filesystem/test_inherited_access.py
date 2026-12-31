@@ -1,8 +1,8 @@
 import pytest
 
-from umbod.core.filesystem import AccessGrant, Permission, Principal, PrincipalType
+from umbod.core.filesystem import AccessGrant, InvalidMove, Permission, Principal, PrincipalType
 from umbod.core.filesystem.access import AccessMetadataService
-from umbod.core.filesystem.authorization import PermissionDenied, VerifiedIdentityResolver, allows_resolved, permitted_operations
+from umbod.core.filesystem.authorization import VerifiedIdentityResolver, allows_resolved, permitted_operations
 from umbod.core.filesystem.authorization.discovery import FilesystemOperation
 from umbod.core.filesystem.stores import DatabaseFilesystemAuthorizationReader
 from umbod.core.filesystem.updates import NodeChanges, NodeUpdateService
@@ -72,7 +72,7 @@ async def test_moves_within_namespace_preserve_provenance_and_independent_grants
 @pytest.mark.asyncio
 @pytest.mark.parametrize("destination_recursive", [False, True])
 @pytest.mark.parametrize("preserve_direct", [False, True])
-async def test_guest_move_replaces_outer_inheritance_and_can_lose_discovery(
+async def test_guest_move_cannot_change_outer_inheritance_even_with_direct_grants(
     content_context: ContentContext, destination_recursive: bool, preserve_direct: bool,
 ) -> None:
     context = content_context
@@ -86,17 +86,21 @@ async def test_guest_move_replaces_outer_inheritance_and_can_lose_discovery(
     if preserve_direct:
         await context.policies.add_grant(AccessGrant(node_id=subtree.id, principal=guest, permissions={Permission.DISCOVER, Permission.SHARE}, recursive=False))
     actor = snapshot("bob", "issuer", ())
-    updated = await NodeUpdateService(VerifiedIdentityResolver(), context.transactions).update_node(
-        actor, subtree.id, NodeChanges(parent_id=destination.id).to_core_patch(), expected_revision=subtree.revision,
-    )
-    assert updated.permissions.can_discover == (destination_recursive or preserve_direct)
-    assert not updated.permissions.can_read
-    assert updated.permissions.can_write == destination_recursive
+    service = NodeUpdateService(VerifiedIdentityResolver(), context.transactions)
+    patch = NodeChanges(parent_id=destination.id).to_core_patch()
+    with pytest.raises(InvalidMove):
+        await service.update_node(actor, subtree.id, patch, expected_revision=subtree.revision)
+    unchanged = await context.namespace.get_node(subtree.id)
+    assert unchanged.parent_id == source.id and unchanged.revision == subtree.revision
+    await context.policies.add_grant(AccessGrant(
+        node_id=destination.id, principal=guest,
+        permissions={Permission.DISCOVER, Permission.WRITE, Permission.READ}, recursive=True,
+    ))
+    updated = await service.update_node(actor, subtree.id, patch, expected_revision=subtree.revision)
+    assert updated.parent_id == destination.id
+    assert updated.permissions.can_discover and updated.permissions.can_read and updated.permissions.can_write
     assert updated.permissions.can_share == preserve_direct
     assert updated.visible_to.type == "restricted"
-    if not updated.permissions.can_discover:
-        with pytest.raises(PermissionDenied):
-            await AccessMetadataService(VerifiedIdentityResolver(), context.transactions).enrich_nodes(actor, [updated])
     identity = await VerifiedIdentityResolver().resolve(actor)
-    assert await allows_resolved(identity, leaf.id, Permission.DISCOVER, context.namespace, context.policies) == destination_recursive
-    assert not await allows_resolved(identity, leaf.id, Permission.READ, context.namespace, context.policies)
+    assert await allows_resolved(identity, leaf.id, Permission.DISCOVER, context.namespace, context.policies)
+    assert await allows_resolved(identity, leaf.id, Permission.READ, context.namespace, context.policies)

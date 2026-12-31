@@ -23,6 +23,7 @@ from umbod.core.persistence import (
     Field,
     IntegerCodec,
     KeyCodec,
+    NoFilter,
     PersistenceDecodingError,
     Query,
     ReadSession,
@@ -110,6 +111,15 @@ def connector_invocation_policy_record(
         mode=row.mode,
         revision=row.revision,
     )
+
+
+async def read_ask_policy_keys(database: Database) -> frozenset[ConnectorInvocationPolicyKey]:
+    async with database.read_session() as session:
+        rows = await session.find_many(
+            CONNECTOR_INVOCATION_POLICY_TABLE, Query(NoFilter(), _ALL, Unordered()),
+        )
+    records = map(connector_invocation_policy_record, rows)
+    return frozenset(record.key for record in records if record.mode == "ask")
 
 
 async def read_connector_invocation_policy(
@@ -273,6 +283,7 @@ __all__ = [
     "connector_invocation_policy_query",
     "connector_invocation_policy_record",
     "delete_connector_invocation_policies",
+    "read_ask_policy_keys",
     "read_connector_invocation_policy",
     "read_effective_connector_invocation_policy",
 ]

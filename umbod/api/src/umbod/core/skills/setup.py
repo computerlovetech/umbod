@@ -1,11 +1,12 @@
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from enum import StrEnum
 from hashlib import sha256
 from typing import Literal, cast
 from uuid import UUID, uuid4
 
+from umbod.core.group_grants.registry import GrantTargetRegistry
 from umbod.core.persistence import (
     AllFields,
     Database,
@@ -128,7 +129,7 @@ async def _current(session: ReadSession, proposal: SourceProposal) -> bool:
     )
 
 
-async def _save(session: DatabaseSession, approval: _Approval) -> Saved | SetupFailure:
+async def _save(session: DatabaseSession, approval: _Approval, *, registry: GrantTargetRegistry) -> Saved | SetupFailure:
     proposal = approval.reviewed.proposal
     configured: ConfiguredSkillSource | SkillSourceConfigurationFailure | SkillSourceVersionConflict
     if isinstance(proposal, CreateSource):
@@ -139,6 +140,7 @@ async def _save(session: DatabaseSession, approval: _Approval) -> Saved | SetupF
             proposal.source_id,
             proposal.expected_configuration_version,
             approval.source,
+            registry=registry,
         )
     if not isinstance(configured, ConfiguredSkillSource):
         return SetupFailure.UNAVAILABLE
@@ -210,7 +212,7 @@ async def _prepare(
 
 
 async def _resolve(
-    session: DatabaseSession, row: SetupRow, action: _Action, now: datetime
+    session: DatabaseSession, row: SetupRow, action: _Action, now: datetime, *, registry: GrantTargetRegistry
 ) -> _Result:
     record = row.record
     if isinstance(action, _Prepare) and record.fingerprint != action.fingerprint():
@@ -224,7 +226,7 @@ async def _resolve(
         if isinstance(action, _Approval):
             if action.reviewed != state:
                 return SetupFailure.CHANGED
-            result = await _save(session, action)
+            result = await _save(session, action, registry=registry)
             if isinstance(result, SetupFailure):
                 return result
             state = result
@@ -247,6 +249,7 @@ async def _resolve(
 class SkillSourceSetup:
     database: Database
     clock: Callable[[], datetime]
+    registry: GrantTargetRegistry = field(kw_only=True)
 
     async def prepare(
         self, owner: str, idempotency_key: UUID, proposal: SourceProposal
@@ -297,7 +300,7 @@ class SkillSourceSetup:
                 row = await _lookup(session, field, identifier, self.clock())
                 now = self.clock()
                 if row is not None:
-                    result = await _resolve(session, row, action, now)
+                    result = await _resolve(session, row, action, now, registry=self.registry)
                     committing = (
                         not isinstance(result, SetupFailure)
                         and result != row.record.state

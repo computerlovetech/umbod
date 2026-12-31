@@ -16,6 +16,13 @@ class SkillResource(GrantResource):
     source_id: UUID
     name: SkillName
 
+    @property
+    def storage_scope(self) -> str:
+        return str(self.source_id)
+
+    def reference(self) -> "SkillRef":
+        return SkillRef(source_id=self.source_id, name=self.name)
+
     def canonical_identity_fields(self) -> dict[str, JsonValue]:
         return {"source_id": str(self.source_id), "name": self.name}
 
@@ -24,10 +31,13 @@ SkillAction = Literal["use"]
 
 
 class SkillRef(Model):
-    model_config = ConfigDict(frozen=True, extra="forbid")
+    model_config = ConfigDict(frozen=True, extra="forbid", revalidate_instances="always")
 
     source_id: UUID
     name: SkillName
+
+    def as_resource(self) -> SkillResource:
+        return SkillResource(kind="skill", source_id=self.source_id, name=self.name)
 
 
 class SkillGrantFailure(StrEnum):

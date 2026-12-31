@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from tests.persistence_runtime import prepared_inmemory_runtime
+from tests.support.system_settings import read_raw_settings, save_raw_settings
 from tests.support.personal_runtime_cases import create_runtime_case, install_authorization
 from tests.support.downstream_mcp_aggregates import command, database_harness
 from tests.support.sdk_revision_application import RevisionApplyScenario, RevisionTestRuntime, prepare_apply_scenario
@@ -23,10 +24,9 @@ from umbod.core.connectors.downstream_mcp.personal.connections.models import Aut
 from umbod.core.connectors.downstream_mcp.personal.oauth.configuration import (
     PersonalOAuthConfigurationQuery, PersonalOAuthSettings, ReplacePersonalOAuthConfiguration,
 )
-from umbod.core.groups.stores.reads import read_group_instance
-from umbod.core.permissions import (
-    ConnectorPermissionUpdate, GroupPermissionManagementService, NoopPermissionChangeNotifier, UpdateGroupPermissionsRequest,
-)
+from tests.support.connector_permissions import patch_group_permissions
+from tests.support.explicit_group_grants import register_group_instance
+from umbod.core.permissions import ConnectorPermissionUpdate, NoopPermissionChangeNotifier
 from umbod.core.permissions.domain import ConnectorPermissionPatch, ConnectorPermissionPatchFailure
 from umbod.core.permissions.factories import create_existing_group_permission_patcher, create_group_permission_store
 from umbod.core.permissions.ports import ConnectorCapabilityPermissionCatalog
@@ -81,10 +81,10 @@ async def test_commit_revalidates_exact_deletion_snapshot_and_emits_only_on_succ
 async def test_personal_deletion_does_not_remove_new_authorizations_or_settings(change: str) -> None:
     runtime = await prepared_inmemory_runtime()
     try:
+        group = await register_group_instance(runtime.database, "team")
         case = await create_runtime_case(runtime.database)
-        store = await create_group_permission_store(runtime.database)
-        await store.update_group_permissions(UpdateGroupPermissionsRequest(
-            "team", (ConnectorPermissionUpdate("personal", "disabled"),), (),
+        await patch_group_permissions(runtime.database, group, ConnectorPermissionPatch(
+            (ConnectorPermissionUpdate("personal", "disabled"),), (),
         ))
         service = ConnectorDeletion(runtime.database)
         target = await service.prepare("downstream_mcp", "personal")
@@ -106,15 +106,14 @@ async def test_personal_deletion_does_not_remove_new_authorizations_or_settings(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("existing_group", [True, False])
 @pytest.mark.parametrize("recreate", [True, False])
-async def test_grant_validated_before_deletion_cannot_commit_afterward(existing_group: bool, recreate: bool) -> None:
+async def test_grant_validated_before_deletion_cannot_commit_afterward(recreate: bool) -> None:
     runtime = await prepared_inmemory_runtime()
     try:
         harness = await database_harness(runtime.database, lambda phase: None)
         await harness.unit_of_work.create(command())
         store = await create_group_permission_store(runtime.database)
-        await store.update_group_permissions(UpdateGroupPermissionsRequest("team", (), ()))
+        group = await register_group_instance(runtime.database, "team")
         service = ConnectorDeletion(runtime.database)
 
         async def delete_after_lookup(connector_id: str) -> bool:
@@ -128,19 +127,47 @@ async def test_grant_validated_before_deletion_cannot_commit_afterward(existing_
         catalog = AsyncMock(spec=ConnectorCapabilityPermissionCatalog)
         catalog.has_connector.side_effect = delete_after_lookup
         grants = (ConnectorPermissionUpdate("alpha", "enabled"),)
-        if existing_group:
-            async with runtime.database.read_session() as session:
-                group = await read_group_instance(session, "team")
-            assert group is not None
-            patcher = create_existing_group_permission_patcher(runtime.database, catalog, NoopPermissionChangeNotifier())
-            result = await patcher.patch_existing_group(group, ConnectorPermissionPatch(grants, ()))
-            assert result == ConnectorPermissionPatchFailure.CONNECTOR_NOT_FOUND
-        else:
-            management = GroupPermissionManagementService(store, catalog, NoopPermissionChangeNotifier())
-            outcome = await management.update_group_permissions(UpdateGroupPermissionsRequest("team", grants, ()))
-            assert outcome.status == "rejected"
+        patcher = create_existing_group_permission_patcher(runtime.database, catalog, NoopPermissionChangeNotifier())
+        result = await patcher.patch_existing_group(group, ConnectorPermissionPatch(grants, ()))
+        assert result == ConnectorPermissionPatchFailure.CONNECTOR_NOT_FOUND
         catalog.has_connector.assert_awaited_once_with("alpha")
         assert not (await store.list_group_permissions("team")).connector_ids
+    finally:
+        await runtime.shutdown()
+
+
+async def _abort_deletion(database: Database, target: PreparedConnectorDeletion) -> None:
+    async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        assert await ConnectorDeletion.delete_in_session(session, target) == target
+        raise RuntimeError("abort")
+
+
+@pytest.mark.asyncio
+async def test_deletion_purges_only_that_provider_across_kinds_and_rolls_back() -> None:
+    runtime = await prepared_inmemory_runtime()
+    try:
+        database = runtime.database
+        harness = await database_harness(database, lambda phase: None)
+        await harness.unit_of_work.create(command())
+        receipt, _, _ = await prepare_apply_scenario(RevisionApplyScenario(database, RevisionTestRuntime()))
+        sdk_id = sdk_permission_id(receipt.connector_id)
+        keys = {"connector:alpha": "direct", f"connector:{sdk_id}": "deferred"}
+        choices = {kind: {"a" * 32: keys} for kind in ("agent", "worker")}
+        await save_raw_settings(database, {"target_exposure": choices})
+        service = ConnectorDeletion(database)
+        for kind, connector_id in (("downstream_mcp", "alpha"), ("sdk", sdk_id)):
+            target = await service.prepare(kind, connector_id)
+            assert isinstance(target, PreparedConnectorDeletion)
+            before = await harness.events.list_after(0, 100)
+            with pytest.raises(RuntimeError, match="abort"):
+                await _abort_deletion(database, target)
+            assert await read_raw_settings(database) == [{"target_exposure": choices}]
+            assert await harness.events.list_after(0, 100) == before
+            assert await _delete(database, target) == target
+            del keys[f"connector:{connector_id}"]
+            assert await read_raw_settings(database) == ([{"target_exposure": choices}] if keys else [])
+        await harness.unit_of_work.create(command())
+        assert await read_raw_settings(database) == []
     finally:
         await runtime.shutdown()
 

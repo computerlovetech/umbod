@@ -25,6 +25,7 @@ from umbod.core.identity_directory.models import IdentityObservation
 from umbod.core.identity_directory.ports import IdentityDirectoryStore, ObservedUserDirectory
 from umbod.core.identity_directory.store import DatabaseIdentityDirectory
 from umbod.core.identity_directory.user_models import ObservedUserIdentity, SubjectUsersLookup, UserLookup
+from umbod.core.groups import GroupManagementService
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.umbod.core.filesystem.test_authorized_content import caller
 from tests.umbod.core.filesystem.test_verified_identity import snapshot
@@ -38,6 +39,7 @@ class UserDirectory(IdentityDirectoryStore, ObservedUserDirectory, Protocol):
 
 @dataclass(frozen=True)
 class UserContext:
+    groups: GroupManagementService
     service: FilesystemSharing
     directory: UserDirectory
     policies: AccessControlDriver
@@ -71,7 +73,7 @@ async def user_context() -> AsyncIterator[UserContext]:
     try:
         context = await sharing_context(runtime.database)
         yield UserContext(
-            context.service, DatabaseIdentityDirectory(runtime.database), context.policies,
+            context.groups, context.service, DatabaseIdentityDirectory(runtime.database), context.policies,
             context.namespace, context.node,
         )
     finally:

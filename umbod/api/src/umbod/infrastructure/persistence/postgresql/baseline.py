@@ -4,6 +4,8 @@ from typing import Literal
 from psycopg import AsyncConnection, sql
 from psycopg.rows import DictRow
 
+from umbod.infrastructure.persistence.migrations.grant_targets import LEGACY_KEYS
+from umbod.infrastructure.persistence.migrations.skill_grants import RETIRED_GRANT_TABLES
 from umbod.infrastructure.persistence.migrations.sdk_connectors import SDK_TABLES
 from umbod.infrastructure.persistence.postgresql.sdk_connectors import SDK_DESCRIPTION_KIND
 from umbod.infrastructure.persistence.postgresql.baseline_ddl import (
@@ -223,11 +225,19 @@ async def _ensure_key_history(
         )
 
 
+async def validate_legacy_grant_indexes(connection: AsyncConnection[DictRow], schema: str) -> None:
+    for index in _INDEXES:
+        if index.table in LEGACY_KEYS:
+            await ensure_index(connection, schema, index, method="btree", create=False)
+
+
 async def ensure_baseline(
     connection: AsyncConnection[DictRow], schema: str, *, create: bool
 ) -> None:
     await _ensure_key_history(connection, schema, create=create)
     for name, definition in TABLE_DEFINITIONS:
+        if not create and name in RETIRED_GRANT_TABLES:
+            continue
         if not create:
             name = SDK_TABLES.get(name, name)
         if await table_exists(connection, sql.Identifier(schema, name)):
@@ -235,11 +245,14 @@ async def ensure_baseline(
         if not create:
             raise ValueError(f"PostgreSQL application table {name!r} is missing")
         await connection.execute(create_table(schema, name, definition))
-    await check_grant_key(
-        connection, schema, "explicit_group_grants",
-        ["group_instance_id", "resource_kind", "resource_key", "action"],
-    )
+    if create:
+        await check_grant_key(
+            connection, schema, "explicit_group_grants",
+            ["group_instance_id", "resource_kind", "resource_key", "action"],
+        )
     for index in _INDEXES:
+        if not create and index.table in LEGACY_KEYS:
+            continue
         await ensure_index(connection, schema, index, method="btree", create=create)
     for check in _CHECKS:
         if not create and check.name == "__umbod_description_kind":

@@ -7,6 +7,7 @@ import pytest
 from fastapi import HTTPException, Request
 from pydantic import ValidationError
 
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY, GrantTargetRegistry
 from umbod.core.callers import CallerSnapshot
 from umbod.core.filesystem import AccessGrant, Permission, Principal, PrincipalType
 from umbod.core.filesystem.authorization import FilesystemIdentityResolver
@@ -76,7 +77,7 @@ def test_owner_can_replace_and_revoke_with_authoritative_etag(
     initial = client.get(path, params={"recipient_type": "group"})
     assert initial.status_code == 200, initial.text
     assert set(initial.json()) == {
-        "node_id", "revision", "grants", "blocked_recipients", "inheritance", "can_edit_inheritance",
+        "node_id", "revision", "managed_kinds", "grants", "blocked_recipients", "inheritance", "can_edit_inheritance",
     }
     assert initial.json()["inheritance"] is None
     assert initial.json()["can_edit_inheritance"] is False
@@ -182,6 +183,23 @@ def test_replace_node_access_rejects_malformed_body(
     with pytest.raises(ValidationError) as rejected:
         ReplaceNodeAccessRequest.model_validate(body)
     assert (location, error_type) in {(error["loc"], error["type"]) for error in rejected.value.errors()}
+
+
+def test_unknown_managed_recipient_rejects_replacement_without_disclosing_registry_details(
+    sharing_http: FilesystemHttp, private_node: dict[str, object],
+) -> None:
+    path = access_path(private_node)
+    before = sharing_http.client.get(path)
+    target = {"kind": "unknown", "target_id": uuid4().hex}
+    response = sharing_http.client.put(
+        path, params={"recipient_type": "managed"}, headers={"If-Match": before.headers["etag"]},
+        json={"grants": [{"recipient": {"type": "managed", "target": target}, "permissions": ["read"]}]},
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"] == {
+        "code": "filesystem_sharing_invalid", "message": "Invalid filesystem sharing policy.",
+    }
+    assert sharing_http.client.get(path).headers["etag"] == before.headers["etag"]
 
 
 def _rejected_group_replacement(
@@ -295,10 +313,12 @@ def test_sharing_factory_is_request_scoped_with_exact_configured_issuer(
     services: list[FilesystemSharing] = []
     factory = deps.create_filesystem_sharing
 
-    def track(*, database: Database, resolver: FilesystemIdentityResolver, issuer: str) -> FilesystemSharing:
+    def track(
+        *, database: Database, resolver: FilesystemIdentityResolver, issuer: str, registry: GrantTargetRegistry,
+    ) -> FilesystemSharing:
         assert issuer == expected_issuer
         assert database is sharing_http.runtime.persistence_runtime.database
-        service = factory(database=database, resolver=resolver, issuer=issuer)
+        service = factory(database=database, resolver=resolver, issuer=issuer, registry=registry)
         services.append(service)
         return service
 
@@ -349,7 +369,7 @@ def test_nonadmin_owner_can_select_registered_groups_without_admin_catalogue_acc
     sharing_http = filesystem_full_http
     sharing_http.runtime.settings.admin_authentication.mode = "jwt"
     namespaces = deps.get_filesystem_namespaces(
-        sharing_http.runtime.persistence_runtime.database, deps.get_filesystem_identity_resolver(sharing_http.runtime),
+        sharing_http.runtime.persistence_runtime.database, deps.get_filesystem_identity_resolver(sharing_http.runtime, registry=DEFAULT_TARGET_REGISTRY),
     )
     home = sharing_http.client.portal.call(namespaces.list, alice_caller())[0]
     private_node = caller_node_json(sharing_http, create_directory(sharing_http, home.root_node_id))
@@ -384,7 +404,7 @@ def test_recipient_search_requires_both_permissions_and_hides_missing_target(
     if permissions:
         grant_recipient(sharing_http, private_node, permissions)
     headers = {"Authorization": "Bearer bob"}
-    for recipient_type in ("group", "user", ""):
+    for recipient_type in ("group", "user", "managed", ""):
         with subtests.test(recipient_type=recipient_type or "omitted"):
             params = {"query": "team"}
             if recipient_type:
@@ -398,7 +418,7 @@ def test_recipient_search_requires_both_permissions_and_hides_missing_target(
 
 class RecordingSharing:
     def __init__(self, node_id: UUID) -> None:
-        self.view = NodePolicyView(node_id=node_id, revision="before", grants=(), blocked_recipients=(), inheritance="ineligible", can_edit_inheritance=False)
+        self.view = NodePolicyView(node_id=node_id, revision="before", managed_kinds=("service",), grants=(), blocked_recipients=(), inheritance="ineligible", can_edit_inheritance=False)
         self.commands: list[ReplaceNodePolicy] = []
         self.scopes: list[SharingScope] = []
         self.searches: list[SharingRecipientSearchQuery] = []
@@ -426,7 +446,7 @@ class RecordingSharing:
         assert snapshot.caller
         self.commands.append(command)
         self.view = NodePolicyView(
-            node_id=node_id, revision="after", inheritance="ineligible", can_edit_inheritance=False, grants=tuple(
+            node_id=node_id, revision="after", managed_kinds=("service",), inheritance="ineligible", can_edit_inheritance=False, grants=tuple(
                 SharingGrantSummary.model_validate({
                     "recipient": {**grant.recipient.model_dump(), "label": "Authoritative label"},
                     "permissions": grant.permissions, "recursive": grant.recursive,
@@ -459,22 +479,23 @@ def test_recipient_search_passes_default_scope_and_returns_authoritative_results
         "type": "group", "group_id": " Exact ", "label": "Display label",
     }], "has_more": True}
     assert service.searches == [SharingRecipientSearchQuery(
-        query="Display", scope=SharingScope(recipient_types=frozenset(("group", "user"))),
+        query="Display", scope=SharingScope(recipient_types=frozenset(("group", "user", "managed"))),
     )]
     assert "etag" not in eligible.headers
     assert eligible.headers["cache-control"] == "no-store"
 
 
-@pytest.mark.parametrize("recipient_type", ["group", "user"])
+@pytest.mark.parametrize("recipient_type", ["group", "user", "managed"])
 def test_routes_use_sharing_port_and_return_its_authoritative_projection(
     sharing_http: FilesystemHttp, recording_sharing: RecordingSharing, recipient_type: SharingRecipientType,
 ) -> None:
     service = recording_sharing
     path = f"{BASE}/nodes/{service.view.node_id}/access"
-    recipient = (
-        {"type": "group", "group_id": " Exact "}
-        if recipient_type == "group" else {"type": "user", "user_id": "observed"}
-    )
+    recipient = {
+        "group": {"type": "group", "group_id": " Exact "},
+        "user": {"type": "user", "user_id": "observed"},
+        "managed": {"type": "managed", "target": {"kind": "service", "target_id": uuid4().hex}},
+    }[recipient_type]
     saved = sharing_http.client.put(path, params={"recipient_type": recipient_type}, json={"grants": [
         {"recipient": recipient, "permissions": ["read"]},
     ]}, headers={"If-Match": '"before"'})
@@ -589,7 +610,7 @@ def mixed_policy(
 ) -> dict[str, object]:
     runtime = sharing_http.runtime
     sharing = get_filesystem_sharing(
-        runtime.persistence_runtime.database, deps.get_filesystem_identity_resolver(runtime), runtime,
+        runtime.persistence_runtime.database, deps.get_filesystem_identity_resolver(runtime, registry=DEFAULT_TARGET_REGISTRY), runtime, DEFAULT_TARGET_REGISTRY,
     )
     node_id = UUID(str(private_node["id"]))
     scope = SharingScope(recipient_types=frozenset(("group", "user")))
@@ -623,7 +644,7 @@ def test_get_returns_canonical_labeled_recipients_with_one_global_revision(
     policy = complete.json()
     assert policy == {
         "node_id": mixed_policy["id"], "revision": policy["revision"],
-        "grants": expected, "blocked_recipients": [], "inheritance": None, "can_edit_inheritance": False,
+        "managed_kinds": ["agent"], "grants": expected, "blocked_recipients": [], "inheritance": None, "can_edit_inheritance": False,
     }
     assert complete.headers["etag"] == '"' + policy["revision"] + '"'
     assert complete.headers["cache-control"] == "no-store"
@@ -798,7 +819,8 @@ def test_observed_user_id_binds_to_subject_for_direct_authorization_and_revocati
 
 
 @pytest.mark.parametrize("query,types", [
-    ("", frozenset(("group", "user"))),
+    ("", frozenset(("group", "user", "managed"))),
+    ("?recipient_type=managed", frozenset(("managed",))),
     ("?recipient_type=group", frozenset(("group",))),
     ("?recipient_type=user", frozenset(("user",))),
 ])

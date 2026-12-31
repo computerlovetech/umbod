@@ -3,6 +3,7 @@ from typing import Annotated, Literal, Self
 from pydantic import ConfigDict, Field, field_serializer, model_validator
 
 from umbod.proxies import Model
+from umbod.core.group_grants.models import GrantTarget
 from umbod.core.groups.models import GroupDescription, RegisterGroup
 from umbod.core.identity_directory.user_models import SearchText, UserIdentifier
 
@@ -20,9 +21,24 @@ class UserSharingTarget(Model):
     user_id: UserIdentifier
 
 
+class ManagedSharingTarget(Model):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    type: Literal["managed"]
+    target: GrantTarget
+
+
 SharingTarget = Annotated[
-    GroupSharingTarget | UserSharingTarget, Field(discriminator="type"),
+    GroupSharingTarget | UserSharingTarget | ManagedSharingTarget, Field(discriminator="type"),
 ]
+
+
+def recipient_key(recipient: SharingTarget) -> tuple[str, str, str]:
+    if isinstance(recipient, ManagedSharingTarget):
+        return recipient.type, recipient.target.kind, recipient.target.target_id
+    if isinstance(recipient, GroupSharingTarget):
+        return recipient.type, "", recipient.group_id
+    return recipient.type, "", recipient.user_id
 
 
 def default_recursive_scope() -> bool:
@@ -55,8 +71,12 @@ class UserSharingRecipient(UserSharingTarget):
     label: str
 
 
+class ManagedSharingRecipient(ManagedSharingTarget):
+    label: str
+
+
 SharingRecipient = Annotated[
-    GroupSharingRecipient | UserSharingRecipient, Field(discriminator="type"),
+    GroupSharingRecipient | UserSharingRecipient | ManagedSharingRecipient, Field(discriminator="type"),
 ]
 
 
@@ -110,7 +130,8 @@ class EligibleSharingGroups(Model):
     groups: tuple[EligibleSharingGroup, ...]
 
 
-SharingRecipientType = Literal["group", "user"]
+SharingRecipientType = Literal["group", "user", "managed"]
+ALL_RECIPIENT_TYPES: frozenset[SharingRecipientType] = frozenset({"group", "user", "managed"})
 
 
 class SharingScope(Model):
@@ -147,8 +168,7 @@ class ReplaceNodePolicy(Model):
             target = grant.recipient
             if target.type != self.recipient_type:
                 raise ValueError("Policy targets must match recipient type")
-            identifier = target.group_id if isinstance(target, GroupSharingTarget) else target.user_id
-            identities.add((target.type, identifier))
+            identities.add(recipient_key(target))
         if len(identities) != len(self.grants):
             raise ValueError("Policy keys must be unique")
         return self
@@ -170,6 +190,7 @@ class NodePolicyView(Model):
     can_edit_inheritance: bool
     grants: tuple[SharingGrantSummary, ...]
     blocked_recipients: tuple[SharingTarget, ...]
+    managed_kinds: tuple[str, ...]
 
 
 class NodePolicyState(Model):

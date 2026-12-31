@@ -7,15 +7,15 @@ from fastmcp import Client
 from jsonschema import Draft202012Validator, FormatChecker
 from mcp.types import Tool
 
-from tests.support.connector_permissions import permission_grants
-from tests.support.skill_grant_persistence import publish_skills, register_skill_group
+from tests.support.connector_permissions import register_group_with_grants
+from tests.support.skill_grant_persistence import publish_skills
 from tests.support.skill_snapshot_persistence import configure_skill_source
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.filesystem.models import AccessGrant, Ownership, Permission, Principal, PrincipalType
-from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceGroupAccess, SharedNamespaceView
+from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceAccessChange, SharedNamespaceView
 from umbod.core.filesystem.stores.access_control import DatabaseAccessControl
 from umbod.core.filesystem.stores.namespaces import DatabaseNamespaceRegistry
 from umbod.core.permissions.domain import ConnectorCapabilityRef
-from umbod.core.permissions.factories import create_group_permission_store
 from umbod.core.permissions.stores.schema import CONNECTOR_PERMISSION_TABLE, GroupConnectorPermissionRecord
 from umbod.core.persistence import Database, InsertCommand, PersistenceOperationError, TransactionMode
 from umbod.core.skills.grant_store import DatabaseSkillGrantService
@@ -35,7 +35,7 @@ from tests.umbod.mcp.administrator.application_support import (
 )
 
 GROUP_ID = " Téam "
-OPERATION = "read_group_permissions"
+OPERATION = "read_group_grants"
 RESOURCE_KINDS = ("connector", "connector_capability", "skill", "filesystem_node", "filesystem_namespace")
 SELECTORS = ("all", *RESOURCE_KINDS)
 ISSUER = "https://issuer.example.test"
@@ -62,27 +62,19 @@ async def _inspect_output_schema(client: Client[Any], tool_schemas: CheckedToolS
     return Draft202012Validator(descriptor.output_schema, format_checker=FormatChecker())
 
 
-async def _seed_connector_and_skill_assignments(database: Database) -> UUID:
-    group = await register_skill_group(database, GROUP_ID)
-    other = await register_skill_group(database, GROUP_ID.strip())
-    connector_permissions = await create_group_permission_store(database)
-    await connector_permissions.update_group_permissions(permission_grants(
-        group_id=group.group_id,
-        connector_ids=("stale-connector",),
-        capabilities=(ConnectorCapabilityRef(
-            connector_id="stale-connector", capability_kind="resource_template", capability_key="details",
-        ),),
-    ))
-    await connector_permissions.update_group_permissions(permission_grants(
-        group_id=other.group_id, connector_ids=("other-connector",), capabilities=(),
-    ))
+async def _seed_connector_and_skill_assignments(database: Database) -> tuple[UUID, str]:
+    group = await register_group_with_grants(
+        database, GROUP_ID, ("stale-connector",),
+        (ConnectorCapabilityRef(connector_id="stale-connector", capability_kind="resource_template", capability_key="details"),),
+    )
+    await register_group_with_grants(database, GROUP_ID.strip(), ("other-connector",), ())
     source = await configure_skill_source(database)
-    await publish_skills(DatabaseSkillSnapshotStore(database), source, "private skill instructions", "review")
-    assert await DatabaseSkillGrantService(database).grant(group, SkillRef(source_id=source.id, name="review"))
-    return source.id
+    await publish_skills(DatabaseSkillSnapshotStore(database, registry=DEFAULT_TARGET_REGISTRY), source, "private skill instructions", "review")
+    assert await DatabaseSkillGrantService(database, registry=DEFAULT_TARGET_REGISTRY).grant(group, SkillRef(source_id=source.id, name="review"))
+    return source.id, group.instance_id
 
 
-async def _seed_filesystem_assignments(database: Database) -> SharedNamespaceView:
+async def _seed_filesystem_assignments(database: Database, instance_id: str) -> SharedNamespaceView:
     group = Principal(type=PrincipalType.GROUP, issuer=ISSUER, id=GROUP_ID)
     access = DatabaseAccessControl(database)
     await access.add_grant(AccessGrant(
@@ -99,7 +91,7 @@ async def _seed_filesystem_assignments(database: Database) -> SharedNamespaceVie
     await access.set_owner(Ownership(node_id=uuid4(), owner=group))
     namespace = await DatabaseNamespaceRegistry(database).create(CreateSharedNamespace(
         name="Shared", description="Private namespace description",
-        groups=[NamespaceGroupAccess(group_id=GROUP_ID, access="read")],
+        access_changes=[NamespaceAccessChange(group_id=GROUP_ID, instance_id=instance_id, access="read")],
     ), ISSUER)
     assert isinstance(namespace, SharedNamespaceView)
     return namespace
@@ -108,12 +100,14 @@ async def _seed_filesystem_assignments(database: Database) -> SharedNamespaceVie
 @asynccontextmanager
 async def _assigned_group(
     telemetry: McpTelemetryDependencies,
-) -> AsyncIterator[tuple[Client[Any], list[dict[str, Any]]]]:
+) -> AsyncIterator[tuple[Client[Any], str, list[dict[str, Any]]]]:
+    instance_id: str
     expected: list[dict[str, Any]] = []
 
     async def provision(database: Database) -> None:
-        source_id = await _seed_connector_and_skill_assignments(database)
-        namespace = await _seed_filesystem_assignments(database)
+        nonlocal instance_id
+        source_id, instance_id = await _seed_connector_and_skill_assignments(database)
+        namespace = await _seed_filesystem_assignments(database, instance_id)
         expected.extend([
             _grant("connector", "access", connector_id="stale-connector"),
             _grant("connector_capability", "use", connector_id="stale-connector",
@@ -132,68 +126,45 @@ async def _assigned_group(
         application(settings, telemetry, provision=provision) as app,
         Client(transport(app, settings.mcp.test_bearer_token)) as client,
     ):
-        yield client, expected
+        yield client, instance_id, expected
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("selector", SELECTORS)
-async def test_read_group_permissions_returns_only_stored_assignments_of_selected_kinds(
+async def test_read_group_grants_returns_only_stored_assignments_of_selected_kinds(
     telemetry: McpTelemetryDependencies, selector: str,
     tool_schemas: CheckedToolSchemas,
 ) -> None:
-    async with _assigned_group(telemetry) as (client, assignments):
+    async with _assigned_group(telemetry) as (client, instance_id, assignments):
         output = await _inspect_output_schema(client, tool_schemas)
         result = await client.call_tool("admin_inspect", _arguments(GROUP_ID, resource_kind=selector))
 
     assert result.structured_content == _response(
-        GROUP_ID, resource_kind=selector,
+        GROUP_ID, instance_id=instance_id, resource_kind=selector,
         grants=[grant for grant in assignments if selector in ("all", grant["resource"]["kind"])],
     )
     output.validate(result.structured_content)
 
 
 @pytest.mark.asyncio
-async def test_read_group_permissions_omission_keeps_connector_only_wire_shape(
-    telemetry: McpTelemetryDependencies,
-    tool_schemas: CheckedToolSchemas,
+async def test_read_group_grants_omission_returns_all_and_preserves_exact_id(
+    telemetry: McpTelemetryDependencies, tool_schemas: CheckedToolSchemas,
 ) -> None:
-    async with _assigned_group(telemetry) as (client, _):
+    async with _assigned_group(telemetry) as (client, identity, assignments):
         output = await _inspect_output_schema(client, tool_schemas)
         result = await client.call_tool("admin_inspect", _arguments(GROUP_ID))
-
-    assert result.structured_content == _response(
-        GROUP_ID, connector_ids=["stale-connector"], capabilities=[{
-            "connector_id": "stale-connector", "capability_kind": "resource_template", "capability_key": "details",
-        }],
-    )
-    output.validate(result.structured_content)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "group_id, selector, expected",
-    [
-        (GROUP_ID.strip(), "skill", {"grants": []}),
-        (GROUP_ID.strip(), "all", {"grants": [_grant("connector", "access", connector_id="other-connector")]}),
-        (GROUP_ID.lower(), "all", {"grants": []}),
-        ("unknown", None, {"connector_ids": [], "capabilities": []}),
-    ],
-)
-async def test_read_group_permissions_preserves_exact_id_and_returns_empty_when_no_grants_match(
-    telemetry: McpTelemetryDependencies, group_id: str, selector: str | None, expected: dict[str, Any],
-    tool_schemas: CheckedToolSchemas,
-) -> None:
-    selection = {} if selector is None else {"resource_kind": selector}
-    async with _assigned_group(telemetry) as (client, _):
-        output = await _inspect_output_schema(client, tool_schemas)
-        result = await client.call_tool("admin_inspect", _arguments(group_id, **selection))
-
-    assert result.structured_content == _response(group_id, **selection, **expected)
-    output.validate(result.structured_content)
+        assert result.structured_content == _response(GROUP_ID, instance_id=identity, resource_kind="all", grants=assignments)
+        output.validate(result.structured_content)
+        other = await client.call_tool("admin_inspect", _arguments(GROUP_ID.strip(), resource_kind="skill"))
+        selected = other.structured_content["result"]["result"]
+        assert selected["instance_id"] != identity
+        assert selected["grants"] == []
+        missing = await client.call_tool("admin_inspect", _arguments(GROUP_ID.lower()), raise_on_error=False)
+        assert missing.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "group_not_found"
 
 
 @pytest.mark.asyncio
-async def test_read_group_permissions_discovery_accepts_only_omission_or_public_selectors(
+async def test_read_group_grants_discovery_accepts_only_omission_or_public_selectors(
     telemetry: McpTelemetryDependencies,
     tool_schemas: CheckedToolSchemas,
 ) -> None:
@@ -202,7 +173,8 @@ async def test_read_group_permissions_discovery_accepts_only_omission_or_public_
         descriptor = next(tool for tool in await client.list_tools() if tool.name == "admin_inspect")
         tool_schemas.check(descriptor.input_schema, Draft202012Validator)
         validator = Draft202012Validator(descriptor.input_schema)
-        validator.validate(_arguments(""))
+        validator.validate(_arguments(GROUP_ID))
+        assert not validator.is_valid(_arguments(" "))
         for selector in SELECTORS:
             validator.validate(_arguments(GROUP_ID, resource_kind=selector))
         assert "not effective access" in descriptor.description
@@ -215,7 +187,7 @@ async def test_read_group_permissions_discovery_accepts_only_omission_or_public_
 
 
 @pytest.mark.asyncio
-async def test_read_group_permissions_reports_failure_without_partial_assignments(
+async def test_read_group_grants_reports_failure_without_partial_assignments(
     telemetry: McpTelemetryDependencies, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     def unavailable_namespace_reader(group_read: object) -> object:
@@ -225,7 +197,7 @@ async def test_read_group_permissions_reports_failure_without_partial_assignment
         "umbod.core.administrator.grants.group_grants.bound_filesystem_namespace_grant_reader",
         unavailable_namespace_reader,
     )
-    async with _assigned_group(telemetry) as (client, assignments):
+    async with _assigned_group(telemetry) as (client, _, assignments):
         assert any(grant["resource"]["kind"] == "connector" for grant in assignments)
         result = await client.call_tool(
             "admin_inspect", _arguments(GROUP_ID, resource_kind="all"), raise_on_error=False,
@@ -236,7 +208,7 @@ async def test_read_group_permissions_reports_failure_without_partial_assignment
     assert "Private storage failure" not in str(result.content)
 
 
-def test_read_group_permissions_output_schema_pairs_resource_identity_with_stored_actions(
+def test_read_group_grants_output_schema_pairs_resource_identity_with_stored_actions(
     descriptors: dict[str, Tool],
 ) -> None:
     schema = descriptors["admin_inspect"].output_schema
@@ -248,7 +220,7 @@ def test_read_group_permissions_output_schema_pairs_resource_identity_with_store
         _grant("skill", "use", source_id="not-a-uuid", name="review"),
         _grant("all", "access", connector_id="stale-connector"),
     ):
-        assert not validator.is_valid(_response(GROUP_ID, resource_kind="all", grants=[invalid]))
+        assert not validator.is_valid(_response(GROUP_ID, instance_id="a" * 32, resource_kind="all", grants=[invalid]))
 
 
 async def _seed_pre_catalogue_connector_assignments(database: Database) -> None:
@@ -256,12 +228,12 @@ async def _seed_pre_catalogue_connector_assignments(database: Database) -> None:
     async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
         for connector_id in ("stale-z", "stale-a"):
             await session.insert(CONNECTOR_PERMISSION_TABLE, InsertCommand(
-                row=GroupConnectorPermissionRecord(group_id="", connector_id=connector_id),
+                row=GroupConnectorPermissionRecord(group_id="stale", connector_id=connector_id),
             ))
 
 
 @pytest.mark.asyncio
-async def test_read_group_permissions_startup_recovers_stale_legacy_connector_assignments(
+async def test_read_group_grants_startup_recovers_stale_legacy_connector_assignments(
     telemetry: McpTelemetryDependencies,
     tool_schemas: CheckedToolSchemas,
 ) -> None:
@@ -271,13 +243,10 @@ async def test_read_group_permissions_startup_recovers_stale_legacy_connector_as
         Client(transport(app, settings.mcp.test_bearer_token)) as client,
     ):
         output = await _inspect_output_schema(client, tool_schemas)
-        legacy = await client.call_tool("admin_inspect", _arguments(""))
-        selected = await client.call_tool("admin_inspect", _arguments("", resource_kind="all"))
+        selected = await client.call_tool("admin_inspect", _arguments("stale"))
 
-    assert legacy.structured_content == _response("", connector_ids=["stale-a", "stale-z"], capabilities=[])
-    assert selected.structured_content == _response("", resource_kind="all", grants=[
+    assert selected.structured_content["result"]["result"]["grants"] == [
         _grant("connector", "access", connector_id="stale-a"),
         _grant("connector", "access", connector_id="stale-z"),
-    ])
-    output.validate(legacy.structured_content)
+    ]
     output.validate(selected.structured_content)

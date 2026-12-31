@@ -1,5 +1,8 @@
 from collections.abc import AsyncIterator, Sequence
-from typing import Protocol
+from contextlib import AbstractAsyncContextManager
+from typing import Protocol, runtime_checkable
+
+from umbod.core.persistence import ReadSession
 
 from .namespaces.models import NamespacePolicy
 from .models import (
@@ -24,9 +27,12 @@ class NodeReader(Protocol):
     async def get_node(self, node_id: NodeId) -> Node: ...
 
 
-class NamespaceDriver(NodeReader, Protocol):
-    async def get_root(self) -> Node: ...
+class NamespaceReader(NodeReader, Protocol):
     async def list_children(self, parent_id: NodeId) -> Sequence[Node]: ...
+
+
+class NamespaceDriver(NamespaceReader, Protocol):
+    async def get_root(self) -> Node: ...
     async def create_node(
         self,
         parent_id: NodeId,
@@ -57,6 +63,18 @@ class AccessControlReader(Protocol):
     async def get_owner(self, node_id: NodeId) -> Ownership: ...
     async def list_grants(self, node_id: NodeId) -> Sequence[AccessGrant]: ...
     async def list_granted_node_ids(self, principals: frozenset[Principal]) -> frozenset[NodeId]: ...
+
+
+@runtime_checkable
+class SessionAccess(AccessControlReader, Protocol):
+    @property
+    def authorization_session(self) -> ReadSession: ...
+    async def independent_ids(self, node_ids: tuple[NodeId, ...]) -> frozenset[NodeId]: ...
+
+
+@runtime_checkable
+class AuthorizationReadSource(Protocol):
+    def authorization_read(self) -> AbstractAsyncContextManager[tuple[NodeReader, SessionAccess]]: ...
 
 
 class AccessControlDriver(AccessControlReader, Protocol):

@@ -25,7 +25,9 @@ class FilesystemViewUrls:
         return f"{self.site_base_url}/files?node={node_id}"
 
 
-def project_view_node(node: CallerNodeSummary, view_url: Callable[[UUID], str]) -> FilesystemViewNodeSummary:
+def project_view_node(
+    node: CallerNodeSummary, view_url: Callable[[UUID], str],
+) -> FilesystemViewNodeSummary:
     return FilesystemViewNodeSummary(
         **node.model_dump(), view_url=view_url(node.id) if node.permissions.can_discover else None,
     )

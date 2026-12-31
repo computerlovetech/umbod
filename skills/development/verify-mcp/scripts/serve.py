@@ -127,6 +127,8 @@ async def ordinary() -> AsyncIterator[Lab]:
 @asynccontextmanager
 async def administrator() -> AsyncIterator[Lab]:
     """The dedicated administrator server as the application builds it, with in-memory storage."""
+    from umbod.config.identity_policy import application_identities
+
     settings = MCPAppSettings(
         mcp=MCPSettings(auth_mode="single_test_user", metrics_enabled=False, downstream_discovery_enabled=False, _env_file=None),
         mcp_administrator={"hosting": "separate"}, _env_file=None,
@@ -140,7 +142,7 @@ async def administrator() -> AsyncIterator[Lab]:
             invocation_log_sink=InMemoryMcpToolInvocationLogSink(StructuredMcpToolInvocationLogFormatter()),
             metrics_server_factory=RecordingMetricsServerFactory(), application_failures=failures,
         )
-        server = await build_administrator_mcp(settings, persistence, telemetry=telemetry)
+        server = await build_administrator_mcp(settings, persistence, telemetry=telemetry, registry=application_identities(settings).registry)
         # There is no identity provider here, and draft authoring needs a verified identity,
         # so sign-in is replaced by a fixed token of a verified administrator.
         server.auth = StaticTokenVerifier(tokens={TOKEN: {

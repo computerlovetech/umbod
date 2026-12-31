@@ -4,7 +4,6 @@ from umbod.core.groups.ports import GroupUsage
 from umbod.core.groups.service import GroupManagementService
 from umbod.core.filesystem.stores.group_usage import FilesystemGroupUsage
 from umbod.core.permissions.stores.group_usage import PermissionGroupUsage
-from umbod.core.skills.grant_usage import SkillGrantGroupUsage
 from umbod.core.system_settings.provider_group_mappings.group_deletion import (
     ProviderMappingGroupDeletionPolicy,
 )
@@ -27,7 +26,6 @@ def shared_group_usage(session: DatabaseSession) -> GroupUsage:
         (
             PermissionGroupUsage(session),
             FilesystemGroupUsage(session),
-            SkillGrantGroupUsage(session),
             ExplicitGrantGroupUsage(session),
         )
     )

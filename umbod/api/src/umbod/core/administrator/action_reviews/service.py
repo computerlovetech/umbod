@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from time import time
 from typing import Literal, TypedDict, Unpack, cast, overload
@@ -15,6 +15,7 @@ from umbod.core.filesystem.namespaces import NamespaceDeletionRejection, Prepare
 from umbod.core.filesystem.stores.namespaces import (
     delete_prepared_namespace_in_session, prepare_delete_namespace_in_session, recheck_namespace_deletion_in_session,
 )
+from umbod.core.group_grants.registry import GrantTargetRegistry
 from umbod.core.groups import (
     GroupDeleted, GroupDeletionRejection, PreparedGroupDeletion,
     delete_prepared_group_in_session, prepare_delete_group_in_session, recheck_group_deletion_in_session,
@@ -97,6 +98,7 @@ def _pending(target: PreparedAction, state: ReviewState, owner: ReviewOwner, dig
 
 async def _outcome(
     session: DatabaseSession, payload: ActionPayload, decision: ReviewDecision, namespace_issuer: str,
+    *, registry: GrantTargetRegistry,
 ) -> ActionReview:
     review = payload.review
     if decision is not ReviewDecision.APPROVE:
@@ -114,7 +116,7 @@ async def _outcome(
     elif isinstance(payload, (SkillSourcePayload, BindingPayload)):
         result = (
             await delete_binding_in_session(session, payload.target) if isinstance(payload, BindingPayload)
-            else await delete_prepared_skill_source_in_session(session, payload.target)
+            else await delete_prepared_skill_source_in_session(session, payload.target, registry=registry)
         )
         if isinstance(result, (SourceDeletionFailure, BindingFailure)):
             return review.model_copy(update={
@@ -122,7 +124,7 @@ async def _outcome(
             })
     else:
         if isinstance(payload, NamespacePayload):
-            result = await delete_prepared_namespace_in_session(session, payload.target, namespace_issuer)
+            result = await delete_prepared_namespace_in_session(session, payload.target, namespace_issuer, registry=registry)
         else:
             result = await delete_prepared_group_in_session(group_catalogue_session(session), payload.target)
         if result is not True and not isinstance(result, GroupDeleted):
@@ -142,16 +144,18 @@ def _bound(payload: ActionPayload, digest: str, initiator: ReviewActor, client_i
 async def _finish(
     session: DatabaseSession, row: ReviewRow, actor: ReviewActor, decision: ReviewDecision, now: int,
     namespace_issuer: str,
+    *, registry: GrantTargetRegistry,
 ) -> ActionReview:
     if row.deletion.review.status != "pending" or row.expires_at <= now:
         return store.current_deletion(row, now)
-    outcome = await _outcome(session, row.deletion, decision, namespace_issuer)
+    outcome = await _outcome(session, row.deletion, decision, namespace_issuer, registry=registry)
     await store.record(session, row, outcome, RecordedDecision(actor=actor, decided_at=now, decision=decision))
     return outcome
 
 
 @dataclass(frozen=True)
 class ActionReviews(BindingBatchReviews):
+    registry: GrantTargetRegistry = field(kw_only=True)
     namespace_issuer: str = ""
 
     async def inspect(self, interaction_id: UUID) -> ActionReview | None:
@@ -230,13 +234,17 @@ class ActionReviews(BindingBatchReviews):
         self, source_id: UUID, expected_configuration_version: ConfigurationVersion,
     ) -> SourceDeletionTarget | SourceDeletionFailure:
         async with self.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-            return await prepare_delete_skill_source_in_session(session, source_id, expected_configuration_version)
+            return await prepare_delete_skill_source_in_session(
+                session, source_id, expected_configuration_version, registry=self.registry,
+            )
 
     async def prepare_workspace_skill_source(
         self, source_id: UUID, expected_configuration_version: ConfigurationVersion, actor: ReviewActor,
     ) -> SkillSourceReview | SourceDeletionFailure:
         async with self.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-            target = await prepare_delete_skill_source_in_session(session, source_id, expected_configuration_version)
+            target = await prepare_delete_skill_source_in_session(
+                session, source_id, expected_configuration_version, registry=self.registry,
+            )
             if isinstance(target, SourceDeletionFailure):
                 return target
             owner = ReviewOwner("workspace", actor, "")
@@ -316,7 +324,7 @@ class ActionReviews(BindingBatchReviews):
                 if isinstance(current, BindingFailure):
                     return current
             elif isinstance(target, SourceDeletionTarget):
-                current = await recheck_skill_source_deletion_in_session(session, target)
+                current = await recheck_skill_source_deletion_in_session(session, target, registry=self.registry)
                 if isinstance(current, SourceDeletionFailure):
                     return current
             owner = ReviewOwner("mcp", initiator, client_id)
@@ -382,7 +390,7 @@ class ActionReviews(BindingBatchReviews):
                 return store.current_deletion(row, now)
             if not await DatabaseApprovalNonceStore.consume_in_session(session, consumption):
                 return store.current_deletion(row, now)
-            return await _finish(session, row, initiator, decide(), now, self.namespace_issuer)
+            return await _finish(session, row, initiator, decide(), now, self.namespace_issuer, registry=self.registry)
 
     async def decide_gui(
         self, interaction_id: UUID, actor: ReviewActor, decision: ReviewDecision, *,
@@ -395,7 +403,7 @@ class ActionReviews(BindingBatchReviews):
             row = await store.lookup(session, interaction_id)
             if not row or row.action.review.operation != operation or row.action.review.mechanism == "form_confirmation":
                 return None
-            return await _finish(session, row, actor, decision, int(self.clock()), self.namespace_issuer)
+            return await _finish(session, row, actor, decision, int(self.clock()), self.namespace_issuer, registry=self.registry)
 
     async def decide_native(self, attempt: Attempt, decision: ReviewDecision) -> ActionReview | None:
         if attempt.mechanism is not Mechanism.FORM_CONFIRMATION or attempt.review.mechanism != "form_confirmation":
@@ -407,12 +415,14 @@ class ActionReviews(BindingBatchReviews):
                 return None
             if row.action.target != attempt.target or row.action.review != attempt.review:
                 return None
-            return await _finish(session, row, row.action.initiator, decision, now, self.namespace_issuer)
+            return await _finish(session, row, row.action.initiator, decision, now, self.namespace_issuer, registry=self.registry)
 
 
 class _ReviewOptions(TypedDict, total=False):
     namespace_issuer: str
 
 
-def create_action_reviews(database: Database, **options: Unpack[_ReviewOptions]) -> ActionReviews:
-    return ActionReviews(database, time, uuid4, **options)
+def create_action_reviews(
+    database: Database, *, registry: GrantTargetRegistry, **options: Unpack[_ReviewOptions]
+) -> ActionReviews:
+    return ActionReviews(database, time, uuid4, registry=registry, **options)

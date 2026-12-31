@@ -30,7 +30,7 @@ from pydantic import JsonValue
 from umbod_sdk.connectors.api.http import HttpRequest, HttpTransport, RawHttpResponse
 
 from tests.support import sdk_provider as harness
-from tests.support.connector_permissions import permission_grants
+from tests.support.connector_permissions import patch_group_permissions
 from umbod.core.activation.domain import ActivationStatus, CapabilityRef
 from umbod.core.activation.factories import create_capability_activation_store
 from umbod.core.capabilities.descriptions import (
@@ -92,12 +92,12 @@ from umbod.core.connectors.sdk.ports import SdkExecutionError, SdkOutputError
 from umbod.core.identity.sdk import sdk_permission_id
 from umbod.core.invocation.failure_evidence import InvocationExceptionEvidence
 from umbod.core.invocation.policy import ConnectorInvocationDenied
+from umbod.core.invocation.policy_store import read_ask_policy_keys
 from umbod.core.permissions.domain import (
     CapabilityPermissionUpdate,
     ConnectorCapabilityRef,
-    UpdateGroupPermissionsRequest,
+    ConnectorPermissionPatch,
 )
-from umbod.core.permissions.factories import create_group_permission_store
 from umbod.core.permissions.stores.schema import CONNECTOR_PERMISSION_TABLE, GroupConnectorPermissionRecord
 from umbod.core.persistence import InsertCommand, TransactionMode
 from umbod.core.publishing.factories import create_connector_publishing_store
@@ -248,9 +248,7 @@ async def test_stale_wildcard_cannot_expose_an_enabled_sibling_or_authorize_a_kn
 
 
 async def _revoke_exact_tool_grant(session: harness.Session, operation: str) -> None:
-    grants = await create_group_permission_store(session.database)
-    await grants.update_group_permissions(UpdateGroupPermissionsRequest(
-        group_id=harness.GROUP,
+    await patch_group_permissions(session.database, session.group, ConnectorPermissionPatch(
         connectors=(),
         capabilities=(CapabilityPermissionUpdate(
             ConnectorCapabilityRef(session.permission_id, "tool", operation), "disabled",
@@ -422,11 +420,7 @@ async def test_sdk_http_post_rechecks_access_before_sending(
         assert name not in {tool.name for tool in await session.client.list_tools()}
 
         if withdrawal == "grant":
-            grants = await create_group_permission_store(session.database)
-            await grants.update_group_permissions(permission_grants(
-                harness.GROUP, (), (ConnectorCapabilityRef(session.permission_id, "tool", "hallo_world"),),
-            ))
-            await session.refresh_permissions()
+            await session.grant_capabilities(ConnectorCapabilityRef(session.permission_id, "tool", "hallo_world"))
         else:
             administration = await create_managed_sdk_administration(
                 session.database, session.guest, authentication, supported_deployment=True,
@@ -1115,11 +1109,7 @@ async def test_code_mode_aliases_preserve_exact_operation_and_json_argument_keys
 
         other_id, = session.other_ids
         other_permission = sdk_permission_id(other_id)
-        grants = await create_group_permission_store(session.database)
-        await grants.update_group_permissions(permission_grants(
-            harness.GROUP, (), (ConnectorCapabilityRef(other_permission, "tool", "read-item"),),
-        ))
-        await session.refresh_permissions()
+        await session.grant_capabilities(ConnectorCapabilityRef(other_permission, "tool", "read-item"))
         await session.server.managed_sdk_provider.reconcile()
         response = await session.client.call_tool("search_tools", {"query": "read item", "connector_ids": [other_permission]})
         assert response.structured_content is not None
@@ -1356,10 +1346,30 @@ async def test_stale_discovery_cannot_admit_tools_after_runtime_state_is_withdra
         assert not session.guest.invocations
 
 
-async def _grant_capabilities(session: harness.Session, *refs: ConnectorCapabilityRef) -> None:
-    store = await create_group_permission_store(session.database)
-    await store.update_group_permissions(permission_grants(harness.GROUP, (), refs))
-    await session.refresh_permissions()
+@pytest.mark.asyncio
+async def test_agent_direct_sdk_read_grants_replace_each_other_without_sibling_access(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async with harness.session(monkeypatch, "exact", "agent", inventory="reads") as session:
+        name = session.public_name("hallo_world")
+        root = f"umbod-managed://{session.connector_id}/hello/world"
+        await session.replace_agent_grants(0, ConnectorCapabilityRef(session.permission_id, "prompt", "hallo_world"))
+        assert (await session.client.get_prompt(name)).messages[0].content.text == "Prompt greeting"
+        with pytest.raises(MCPError):
+            await session.client.read_resource(root)
+        await session.replace_agent_grants(1, ConnectorCapabilityRef(session.permission_id, "resource", "hello://world"))
+        assert (await session.client.read_resource(root))[0].text == "hello://world"
+        with pytest.raises(MCPError):
+            await session.client.get_prompt(name)
+        with pytest.raises(MCPError):
+            await session.client.read_resource(root + "/Ada")
+        await session.replace_agent_grants(
+            2, ConnectorCapabilityRef(session.permission_id, "resource_template", "hello://world/{person}"),
+        )
+        assert (await session.client.read_resource(root + "/Ada"))[0].text == "hello://world/Ada"
+        with pytest.raises(MCPError):
+            await session.client.read_resource(root)
+        assert session.guest.invocations == ["prompt:hallo_world", "hello://world", "hello://world/Ada"]
 
 
 @pytest.mark.asyncio
@@ -1377,7 +1387,7 @@ async def test_read_only_projection_and_fresh_revocation_for_every_read_kind(
             ConnectorCapabilityRef(identity, "resource", "hello://world"),
             ConnectorCapabilityRef(identity, "resource_template", "hello://world/{person}"),
         )
-        await _grant_capabilities(session, *refs)
+        await session.grant_capabilities(*refs)
         assert name in {prompt.name for prompt in await session.client.list_prompts()}
         assert root in {str(entry.uri) for entry in await session.client.list_resources()}
         assert root + "/{person}" in {entry.uri_template for entry in await session.client.list_resource_templates()}
@@ -1385,9 +1395,8 @@ async def test_read_only_projection_and_fresh_revocation_for_every_read_kind(
         assert (await session.client.get_prompt(name)).messages[0].content.text == "Prompt greeting"
         assert (await session.client.read_resource(root))[0].text == "hello://world"
         assert (await session.client.read_resource(root + "/Ada"))[0].text == "hello://world/Ada"
-        store = await create_group_permission_store(session.database)
-        await store.update_group_permissions(UpdateGroupPermissionsRequest(
-            group_id=harness.GROUP, connectors=(), capabilities=tuple(CapabilityPermissionUpdate(ref, "disabled") for ref in refs),
+        await patch_group_permissions(session.database, session.group, ConnectorPermissionPatch(
+            connectors=(), capabilities=tuple(CapabilityPermissionUpdate(ref, "disabled") for ref in refs),
         ))
         with pytest.raises(MCPError):
             await session.client.get_prompt(name)
@@ -1427,7 +1436,7 @@ async def test_exact_regrant_does_not_restore_pending_ask(monkeypatch: pytest.Mo
         pending = await session.client.session.call_tool(name, {}, allow_input_required=True)
         assert isinstance(pending, mt.InputRequiredResult)
         await _revoke_exact_tool_grant(session, operation)
-        await _grant_capabilities(session, ConnectorCapabilityRef(session.permission_id, "tool", operation))
+        await session.grant_capabilities(ConnectorCapabilityRef(session.permission_id, "tool", operation))
         result = await session.client.session.call_tool(
             name, {}, request_state=pending.request_state,
             input_responses={"connector_approval": mt.ElicitResult(action="accept", content={"value": True})},
@@ -1449,12 +1458,52 @@ async def test_changed_inactive_sibling_contract_rejects_the_whole_runtime_manif
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("upload_bundle")
+async def test_ask_hides_managed_upload_workflow_but_not_sibling_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    async with harness.session(monkeypatch, "exact", "agent", inventory="mixed") as session:
+        identity = session.permission_id
+        await session.grant_capabilities(
+            ConnectorCapabilityRef(identity, "tool", "upload"),
+            ConnectorCapabilityRef(identity, "prompt", "hallo_world"),
+            ConnectorCapabilityRef(identity, "resource", "hello://world"),
+            ConnectorCapabilityRef(identity, "resource_template", "hello://world/{person}"),
+        )
+        activation = await create_capability_activation_store(session.database)
+        await activation.set_status(CapabilityRef("sdk", identity, "tool", "upload"), ActivationStatus.ENABLED)
+        await session.server.managed_sdk_provider.reconcile()
+        picker = session.public_name("upload")
+        client = session.client
+        opened = await client.call_tool(picker, {})
+        assert opened.structured_content is not None
+        submit = opened.structured_content["submit"]
+        read = session.public_name("hallo_world")
+        tools = {tool.name: tool for tool in await client.list_tools()}
+        assert set(tools) == {picker, submit, read}
+        ui = tools[picker].meta["ui"]["resourceUri"]
+        root = f"umbod-managed://{session.connector_id}/hello/world"
+        assert {str(entry.uri) for entry in await client.list_resources()} == {root, ui}
+
+        await harness.set_policy(session, "upload", "ask", 0)
+        session.server.caller_snapshot_middleware.replace_ask_policies(await read_ask_policy_keys(session.database))
+        assert [tool.name for tool in await client.list_tools()] == [read]
+        assert [prompt.name for prompt in await client.list_prompts()] == [read]
+        assert [str(entry.uri) for entry in await client.list_resources()] == [root]
+        assert [entry.uri_template for entry in await client.list_resource_templates()] == [root + "/{person}"]
+        with pytest.raises(MCPError):
+            await client.read_resource(ui)
+        for name in (picker, submit):
+            with pytest.raises(ToolError, match="not found or not authorized"):
+                await client.call_tool(name, {})
+        assert not session.guest.invocations
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("upload_bundle")
 async def test_submit_rechecks_ticket_and_ask_and_dispatches_only_identical_bytes(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
 ) -> None:
     async with harness.session(monkeypatch, "exact", inventory="mixed") as session:
         assert session.guest.maximum_bytes == 8
-        await _grant_capabilities(session, ConnectorCapabilityRef(session.permission_id, "tool", "upload"))
+        await session.grant_capabilities(ConnectorCapabilityRef(session.permission_id, "tool", "upload"))
         activation = await create_capability_activation_store(session.database)
         await activation.set_status(CapabilityRef("sdk", session.permission_id, "tool", "upload"), ActivationStatus.ENABLED)
         await session.server.managed_sdk_provider.reconcile()
@@ -1475,7 +1524,7 @@ async def test_submit_rechecks_ticket_and_ask_and_dispatches_only_identical_byte
 
         old_grant = await open_picker()
         await _revoke_exact_tool_grant(session, "upload")
-        await _grant_capabilities(session, ConnectorCapabilityRef(session.permission_id, "tool", "upload"))
+        await session.grant_capabilities(ConnectorCapabilityRef(session.permission_id, "tool", "upload"))
         await session.server.managed_sdk_provider.reconcile()
         assert (await session.client.call_tool(submit, {"ticket": old_grant, "file": file}, raise_on_error=False)).is_error
         assert not session.guest.invocations
@@ -1488,8 +1537,8 @@ async def test_submit_rechecks_ticket_and_ask_and_dispatches_only_identical_byte
         await harness.set_policy(session, "upload", "ask", 0)
         assert (await session.client.call_tool(submit, {"ticket": stale, "file": file}, raise_on_error=False)).is_error
         arguments = {"ticket": await open_picker(), "file": file}
-        await _grant_capabilities(
-            session, ConnectorCapabilityRef(session.permission_id, "tool", "upload"),
+        await session.grant_capabilities(
+            ConnectorCapabilityRef(session.permission_id, "tool", "upload"),
             ConnectorCapabilityRef(session.permission_id, "prompt", "hallo_world"),
         )
         pending = await session.client.session.call_tool(submit, arguments, allow_input_required=True)

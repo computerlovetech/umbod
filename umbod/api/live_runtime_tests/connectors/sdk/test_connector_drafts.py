@@ -12,7 +12,7 @@ import pytest
 from fastmcp import Client
 from mcp.types import TextResourceContents
 
-from tests.support.connector_grant_http import patch_connector_grants, register_group
+from live_runtime_tests.support.group_target import group_target
 from umbod.core.connectors.sdk.managed.tool_names import sdk_public_tool_name
 from umbod.core.connectors.sdk.source import make_source, source_digest
 from umbod.core.identity.sdk import managed_id_from_permission_id
@@ -312,9 +312,10 @@ async def _extend_published_items(
     group_id = f"finance-{uuid4().hex}"
     capability = {"connector_id": reference["connector_id"], "capability_kind": "tool", "capability_key": "rename"}
     added = {**capability, "capability_key": "list_items"}
-    register_group(admin, group_id)
+    checked(admin.post("/api/admin/groups", json={"group_id": group_id}), 204)
+    target = group_target(admin, group_id)
     try:
-        patch_connector_grants(admin, group_id, {"capabilities": [{**capability, "permission_status": "enabled"}]})
+        target.patch_connectors(admin, {"capabilities": [{**capability, "permission_status": "enabled"}]})
         saved = await author.call_tool(SAVE, {
             "draft_id": draft_id, "expected_revision_id": receipt["revision_id"], "source": _extended_items_source(source),
         })
@@ -335,17 +336,16 @@ async def _extend_published_items(
         assert {item["capability_key"] for item in activated["capabilities"]
                 if item["activation_status"] == "enabled"} == {"rename", "list_items"}
         await author.call_tool("admin_apply", {"request": {
-            "operation": "update_group_permissions", "group_id": group_id,
-            "capabilities": [{"capability": added, "permission_status": "enabled"}],
+            "operation": "patch_group_grant", **target.membership,
+            "patch": {"operation": "patch_connectors", "capabilities": [{**added, "permission_status": "enabled"}]},
         }})
-        grants_url = "/api/admin/permissions/group-grants"
-        grants = checked(admin.get(grants_url, params={"group_id": group_id}))["grants"]
+        grants = target.connectors(admin)["direct"]
         for item in (capability, added):
-            assert {"resource": {"kind": "connector_capability", **item}, "action": "use"} in grants
+            assert item in grants
         await _check_item_capability_changes(author, admin, reference, capabilities)
-        assert checked(admin.get(grants_url, params={"group_id": group_id}))["grants"] == grants
+        assert target.connectors(admin)["direct"] == grants
     finally:
-        patch_connector_grants(admin, group_id, {"capabilities": [
+        target.patch_connectors(admin, {"capabilities": [
             {**item, "permission_status": "disabled"} for item in (capability, added)
         ]})
         delete_group(admin, group_id)
@@ -501,13 +501,14 @@ async def current_project(*, configuration: dict[str, str], context: HttpContext
                     "connector_id": receipt.structured_content["connector_id"], "capability_kind": "tool",
                     "capability_key": "current_project",
                 }
-                patch_connector_grants(admin, "admin", {"capabilities": [{**capability, "permission_status": "enabled"}]})
+                target = group_target(admin, "admin")
+                target.patch_connectors(admin, {"capabilities": [{**capability, "permission_status": "enabled"}]})
                 try:
                     url = os.environ["UMBOD_TEST_MCP_B_URL"]
                     async with mcp_client(url, proxy_token(url, runtime_endpoints.bearer_token, identity)) as consumer:
                         await _rotate_revoke_and_repair(admin, author, consumer, receipt.structured_content, metadata)
                 finally:
-                    patch_connector_grants(admin, "admin", {"capabilities": [{**capability, "permission_status": "disabled"}]})
+                    target.patch_connectors(admin, {"capabilities": [{**capability, "permission_status": "disabled"}]})
             finally:
                 set_sdk_authoring(admin, False)
 

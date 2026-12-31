@@ -134,9 +134,9 @@ describe('browser submissions', () => {
     expect(setup.dependencies.replaceFeedback).not.toHaveBeenCalled();
     expect(setup.dependencies.invalidate).not.toHaveBeenCalled();
   });
-  test('dispatches registration from nested connector permissions with route-owned feedback', async (): Promise<void> => {
-    const name = 'registerPermissionGroup';
-    const status = 'registered';
+  test('dispatches a nested operation without a connector ID with route-owned feedback', async (): Promise<void> => {
+    const name = 'saveMetadata';
+    const status = 'saved';
     const setup = fixture();
     const operation = vi.fn<BrowserOperation>().mockResolvedValue({ status, groupId: 'team' });
     setup.dependencies.operations['group-permissions'] = { [name]: operation };

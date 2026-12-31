@@ -7,7 +7,7 @@ from unittest.mock import Mock
 
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.umbod.mcp.connectors.downstream_mcp.signal_support import invocation_signals
-from umbod.core.activation import ActivationStatus, CapabilityRef, create_capability_activation_store
+from umbod.core.activation import ActivationStatus, ActivationStore, CapabilityRef, create_capability_activation_store
 from umbod.core.capabilities.descriptions import SystemConnectorCapabilityDescriptionOverrideStore
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.downstream_mcp.models import DiscoveredToolWithoutOutputSchema, NoAuthConnectorDefinition, NoAuthCredentialState, ToolCatalogSnapshot, ToolIdentity
@@ -35,13 +35,10 @@ class DiscoveryQueryCase:
     runtime: DownstreamDiscoveryRuntime
 
 
-async def discovery_query_case(tool_count: int) -> DiscoveryQueryCase:
-    database = create_inmemory_runtime().database
-    definitions = ConnectorDefinitionStoreService(database, CONNECTOR_DEFINITION_TABLE)
-    credentials = EncryptedCredentialStoreService(database, CONNECTOR_CREDENTIAL_TABLE, AuthenticatedTextCipher("test-key"))
-    catalogs = ToolCatalogStoreService(database, TOOL_CATALOG_TABLE)
-    publishing = ConnectorPublishingStoreService(database, PUBLICATION_STATE_TABLE)
-    activations = await create_capability_activation_store(database)
+async def publish_shared_tools(
+    tool_count: int, definitions: ConnectorDefinitionStore, credentials: EncryptedCredentialStore,
+    catalogs: ToolCatalogStore, publishing: ConnectorPublishingStore, activations: ActivationStore,
+) -> None:
     await definitions.save(SaveConnectorDefinition(definition=NoAuthConnectorDefinition(connector_id="shared", display_name="Shared", endpoint_url="https://shared.example/mcp")))
     await credentials.save(SaveCredential(credential=NoAuthCredentialState(connector_id="shared")))
     tools = tuple(DiscoveredToolWithoutOutputSchema(identity=ToolIdentity(connector_id="shared", downstream_name=f"tool_{index}"), title=f"Tool {index}", description="Shared tool", input_schema={"type": "object", "properties": {}}) for index in range(tool_count))
@@ -49,6 +46,16 @@ async def discovery_query_case(tool_count: int) -> DiscoveryQueryCase:
     await publishing.publish_connector("shared")
     for tool in tools:
         await activations.set_status(CapabilityRef(connector_kind="downstream_mcp", connector_id="shared", capability_kind="tool", capability_key=tool.identity.downstream_name), ActivationStatus.ENABLED)
+
+
+async def discovery_query_case(tool_count: int) -> DiscoveryQueryCase:
+    database = create_inmemory_runtime().database
+    definitions = ConnectorDefinitionStoreService(database, CONNECTOR_DEFINITION_TABLE)
+    credentials = EncryptedCredentialStoreService(database, CONNECTOR_CREDENTIAL_TABLE, AuthenticatedTextCipher("test-key"))
+    catalogs = ToolCatalogStoreService(database, TOOL_CATALOG_TABLE)
+    publishing = ConnectorPublishingStoreService(database, PUBLICATION_STATE_TABLE)
+    activations = await create_capability_activation_store(database)
+    await publish_shared_tools(tool_count, definitions, credentials, catalogs, publishing, activations)
     counted_definitions = Mock(spec=ConnectorDefinitionStore, wraps=definitions)
     counted_catalogs = Mock(spec=ToolCatalogStore, wraps=catalogs)
     counted_credentials = Mock(spec=EncryptedCredentialStore, wraps=credentials)

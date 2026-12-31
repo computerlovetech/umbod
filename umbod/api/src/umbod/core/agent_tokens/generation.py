@@ -1,11 +1,5 @@
-from datetime import datetime, timezone
 from secrets import token_bytes
 from uuid import UUID, uuid4
-
-
-class SystemAgentCredentialClock:
-    def now(self) -> datetime:
-        return datetime.now(timezone.utc)
 
 
 class SecureAgentCredentialGenerator:

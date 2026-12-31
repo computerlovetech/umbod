@@ -1,72 +1,61 @@
-from umbod.core.callers import CallerSnapshot
-
-from ..authorization import (
-    FilesystemIdentityResolver, PermissionDenied, ResolvedIdentity, UnresolvedIdentity,
-)
-from ..authorization.service import resolved_authority
+from ..authorization import FilesystemIdentityResolver, PermissionDenied
+from ..authorization.managed import FilesystemCaller, FilesystemIdentity
+from ..authorization.service import NodeAuthority, resolved_authority
 from ..access import CallerNodeSummary
 from ..access.service import project_mutation_result_access
-from ..browsing import summary
+from ..browsing.service import summary
 from ..errors import InvalidMove, RootMutation, WrongNodeKind
-from ..models import DirectoryInheritance, Node, NodeId, NodeKind, NodeMetadata, NodeUpdate, Permission, RootParent, UnchangedContentType
-from ..transactions import FilesystemSession, FilesystemTransactions
+from ..models import Node, NodeId, NodeKind, NodeMetadata, NodeUpdate, Permission, RootParent, UnchangedContentType
+from ..transactions import FilesystemSession, FilesystemTransactions, WriteTransactions
 from .models import NodePatch, Unchanged
+from .placement import recursive_rights, require_writable_tree
 
 
 class NodeUpdateService:
     def __init__(
         self, resolver: FilesystemIdentityResolver, transactions: FilesystemTransactions,
     ) -> None:
-        self._resolver = resolver
-        self._transactions = transactions
-
-    async def _identity(self, snapshot: CallerSnapshot) -> ResolvedIdentity:
-        identity = await self._resolver.resolve(snapshot)
-        if isinstance(identity, UnresolvedIdentity):
-            raise PermissionDenied()
-        return identity
+        self._transactions = WriteTransactions(transactions.transaction, resolver)
 
     async def _require_write(
-        self, session: FilesystemSession, identity: ResolvedIdentity, node_id: NodeId,
-    ) -> NodeId:
+        self, session: FilesystemSession, identity: FilesystemIdentity, node_id: NodeId,
+    ) -> NodeAuthority:
         authority = await resolved_authority(identity, node_id, session.namespace, session.access_control)
         if authority is None or not {Permission.DISCOVER, Permission.WRITE}.issubset(authority.permissions):
             raise PermissionDenied()
-        return authority.zone
+        return authority
 
-    async def check_update_eligibility(self, snapshot: CallerSnapshot, node_id: NodeId) -> None:
-        identity = await self._identity(snapshot)
-        async with self._transactions.transaction() as session:
+    async def check_update_eligibility(self, snapshot: FilesystemCaller, node_id: NodeId) -> None:
+        async with self._transactions.authorized(snapshot) as (session, identity):
             await self._require_write(session, identity, node_id)
 
-    async def _authorize_move(
-        self, session: FilesystemSession, identity: ResolvedIdentity, node: Node, destination: NodeId,
+    async def _require_placement(
+        self, session: FilesystemSession, identity: FilesystemIdentity,
+        authority: NodeAuthority, node: Node, patch: NodePatch,
     ) -> None:
-        if isinstance(node.parent_id, RootParent):
+        if isinstance(patch.name, Unchanged) and isinstance(patch.parent_id, Unchanged):
+            return
+        if isinstance(node.parent_id, RootParent) or node.id == authority.policy.root_node_id:
             raise RootMutation()
-        source_zone = await self._require_write(session, identity, node.parent_id)
-        destination_zone = await self._require_write(session, identity, destination)
+        source_access = await self._require_write(session, identity, node.parent_id)
+        if isinstance(patch.parent_id, Unchanged) or patch.parent_id == node.parent_id:
+            return
+        destination_access = await self._require_write(session, identity, patch.parent_id)
         source = await session.namespace.get_node(node.parent_id)
-        target = await session.namespace.get_node(destination)
+        target = await session.namespace.get_node(patch.parent_id)
         if source.kind != NodeKind.DIRECTORY or target.kind != NodeKind.DIRECTORY:
             raise WrongNodeKind()
-        if destination == node.parent_id:
-            return
-        if source_zone != destination_zone:
+        if not (
+            authority.zone == source_access.zone == destination_access.zone
+            and authority.policy.id == source_access.policy.id == destination_access.policy.id
+        ):
+            raise InvalidMove()
+        if await recursive_rights(session, source, source_access) != await recursive_rights(
+            session, target, destination_access,
+        ):
             raise InvalidMove()
         if node.kind == NodeKind.DIRECTORY:
-            await self._require_movable_tree(session, node.id)
-
-    async def _require_movable_tree(self, session: FilesystemSession, node_id: NodeId) -> None:
-        pending = [node_id]
-        visited: set[NodeId] = set()
-        while pending:
-            current_id = pending.pop()
-            if current_id in visited or await session.access_control.get_inheritance(current_id) is not DirectoryInheritance.INHERIT:
-                raise InvalidMove()
-            visited.add(current_id)
-            children = await session.namespace.list_children(current_id)
-            pending.extend(child.id for child in children if child.kind == NodeKind.DIRECTORY)
+            await require_writable_tree(session, identity, node.id, authority.zone)
 
     def _metadata(self, node: Node, patch: NodePatch) -> NodeMetadata:
         if isinstance(patch.metadata, Unchanged):
@@ -81,19 +70,12 @@ class NodeUpdateService:
         return NodeMetadata(attributes=attributes, content_type=content_type)
 
     async def update_node(
-        self, snapshot: CallerSnapshot, node_id: NodeId, patch: NodePatch, *, expected_revision: int,
+        self, snapshot: FilesystemCaller, node_id: NodeId, patch: NodePatch, *, expected_revision: int,
     ) -> CallerNodeSummary:
-        identity = await self._identity(snapshot)
-        async with self._transactions.transaction() as session:
-            await self._require_write(session, identity, node_id)
+        async with self._transactions.authorized(snapshot) as (session, identity):
+            authority = await self._require_write(session, identity, node_id)
             node = await session.namespace.get_node(node_id)
-            placement_requested = not isinstance(patch.name, Unchanged) or not isinstance(patch.parent_id, Unchanged)
-            if placement_requested:
-                namespace_roots = {policy.root_node_id for policy in await session.access_control.list_namespace_policies()}
-                if isinstance(node.parent_id, RootParent) or node.id in namespace_roots:
-                    raise RootMutation()
-            if not isinstance(patch.parent_id, Unchanged):
-                await self._authorize_move(session, identity, node, patch.parent_id)
+            await self._require_placement(session, identity, authority, node, patch)
             details = NodeUpdate(
                 name=node.name if isinstance(patch.name, Unchanged) else patch.name,
                 parent_id=node.parent_id if isinstance(patch.parent_id, Unchanged) else patch.parent_id,

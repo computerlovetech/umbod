@@ -132,7 +132,7 @@ async def test_legacy_sqlite_groups_are_backfilled_and_metadata_survives_reopen(
         ) == saved_mappings
         store = await create_group_permission_store(reopened.database)
         assert (
-            tuple(group.group_id for group in await store.list_group_identifiers())
+            tuple(group.group_id for group in await store.list_all_group_permissions())
             == _LEGACY_IDS
         )
     finally:

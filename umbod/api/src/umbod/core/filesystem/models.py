@@ -1,10 +1,11 @@
 from datetime import datetime
 from enum import StrEnum
-from typing import Annotated, Union
+from typing import Annotated, Literal, Self, Union
 from uuid import UUID
 
-from pydantic import ConfigDict, Field, WithJsonSchema
+from pydantic import ConfigDict, Field, WithJsonSchema, field_validator, model_validator
 
+from umbod.core.group_grants.models import GrantTarget, validate_grant_target
 from umbod.proxies import Model
 
 NodeId = UUID
@@ -23,6 +24,7 @@ InputName = Annotated[
 class PrincipalType(StrEnum):
     USER = "user"
     GROUP = "group"
+    MANAGED = "managed"
     SYSTEM = "system"
 
 
@@ -34,12 +36,37 @@ class Permission(StrEnum):
     SHARE = "share"
 
 
+_LEGACY_MANAGED_PERMISSIONS = frozenset({Permission.DISCOVER, Permission.READ, Permission.WRITE})
+
+
 class Principal(Model):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     type: PrincipalType
     issuer: str
     id: str
+
+
+def managed_principal_id(target: GrantTarget) -> str:
+    target = validate_grant_target(target)
+    return f"{target.kind}:{target.target_id}"
+
+
+def managed_principal(target: GrantTarget, issuer: str) -> Principal:
+    return Principal(type=PrincipalType.MANAGED, issuer=issuer, id=managed_principal_id(target))
+
+
+def managed_target(principal: Principal) -> GrantTarget:
+    if principal.type is not PrincipalType.MANAGED or not isinstance(principal.id, str) or not principal.issuer.strip():
+        raise ValueError("Invalid managed principal")
+    kind, _, target_id = principal.id.partition(":")
+    try:
+        target = GrantTarget(kind=kind, target_id=target_id)
+    except ValueError:
+        raise ValueError("Invalid managed principal") from None
+    if managed_principal_id(target) != principal.id:
+        raise ValueError("Invalid managed principal")
+    return target
 
 
 SYSTEM_ROOT_OWNER = Principal(
@@ -53,9 +80,21 @@ class Ownership(Model):
     node_id: NodeId
     owner: Principal
 
+    @field_validator("owner")
+    @classmethod
+    def validate_owner(cls, owner: Principal) -> Principal:
+        if owner.type == PrincipalType.MANAGED:
+            managed_target(owner)
+        return owner
+
 
 class NoOwnership:
     __slots__ = ()
+
+
+def _new_rights_version(data: dict[str, object]) -> Literal["v1", "v2"]:
+    principal = data["principal"]
+    return "v2" if isinstance(principal, Principal) and principal.type is PrincipalType.MANAGED else "v1"
 
 
 class AccessGrant(Model):
@@ -64,7 +103,32 @@ class AccessGrant(Model):
     node_id: NodeId
     principal: Principal
     permissions: set[Permission]
-    recursive: bool
+    recursive: bool = Field(strict=True)
+    rights_version: Literal["v1", "v2"] = Field(default_factory=_new_rights_version)
+
+    @model_validator(mode="after")
+    def validate_version(self) -> Self:
+        if self.rights_version == "v2" and (self.principal.type is not PrincipalType.MANAGED or not self.supported):
+            raise ValueError("Invalid versioned managed grant")
+        return self
+
+    @property
+    def supported(self) -> bool:
+        return (
+            isinstance(self.recursive, bool)
+            and bool(self.permissions)
+            and (self.principal.type != PrincipalType.MANAGED or self._managed_supported())
+            and all(isinstance(permission, Permission) for permission in self.permissions)
+        )
+
+    def _managed_supported(self) -> bool:
+        try:
+            managed_target(self.principal)
+        except ValueError:
+            return False
+        return self.rights_version == "v2" or (
+            self.rights_version == "v1" and self.permissions <= _LEGACY_MANAGED_PERMISSIONS
+        )
 
 
 class DirectoryInheritance(StrEnum):

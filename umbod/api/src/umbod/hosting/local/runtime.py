@@ -12,6 +12,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from umbod.config import AppConfig
 from umbod.config.derive import build_app_config
+from umbod.config.identity_policy import application_identities
 from umbod.config.operator import OperatorSettings
 from umbod.hosting.servers.api import serve_configured_api, validate_listener_ports
 from umbod.hosting.transport.listeners import ListenerStartup, capture_shutdown_signals
@@ -97,6 +98,7 @@ async def serve_local_runtime(
         _restrict_local_host(app)
         configure_frontend(app)
 
+    identities = application_identities(settings)
     shutdown_requested = asyncio.Event()
     ready_services = 0
 
@@ -110,9 +112,9 @@ async def serve_local_runtime(
         async with asyncio.TaskGroup() as services:
             services.create_task(serve_configured_api(
                 settings, sockets.bind_host, settings.rest.port, shutdown_requested, configure_app=configure_rest,
-                listener_startup=ListenerStartup(lambda _: sockets.workspace, service_ready),
+                listener_startup=ListenerStartup(lambda _: sockets.workspace, service_ready), identities=identities,
             ))
             services.create_task(serve_configured_mcp(
                 settings, sockets.bind_host, settings.mcp.port, shutdown_requested, configure_app=_restrict_local_host,
-                listener_startup=ListenerStartup(lambda _: sockets.mcp, service_ready),
+                listener_startup=ListenerStartup(lambda _: sockets.mcp, service_ready), identities=identities,
             ))

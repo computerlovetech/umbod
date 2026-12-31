@@ -8,6 +8,8 @@ from fastapi.testclient import TestClient
 from httpx2 import Response
 
 from tests.persistence_runtime import create_inmemory_runtime
+from tests.support.explicit_group_grants import register_group_instance
+from tests.support.groups import delete_group
 from umbod.config import AppConfig
 from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.infrastructure import AppPersistenceRuntime
@@ -30,14 +32,21 @@ def _expiry(days: int) -> str:
     return (datetime.now(timezone.utc) + timedelta(days=days)).isoformat()
 
 
-def _register_group(client: TestClient, headers: dict[str, str]) -> None:
-    response = client.post("/api/admin/groups", headers=headers, json={"group_id": GROUP})
-    assert response.status_code == 204
+@pytest.fixture
+def factories(settings: AppConfig) -> ConnectorApiDependencyFactories:
+    return ConnectorApiDependencyFactories.from_settings(settings, create_inmemory_runtime())
+
+
+@pytest.fixture
+def membership(client: TestClient, factories: ConnectorApiDependencyFactories) -> dict[str, str]:
+    assert client.portal is not None
+    group = client.portal.call(register_group_instance, factories.persistence_runtime.database, GROUP)
+    return group.model_dump()
 
 
 def _create_agent(client: TestClient, headers: dict[str, str], **overrides: object) -> Response:
     return client.post(BASE, headers=headers, json={
-        "display_name": "Read-only worker", "group_id": GROUP, "expires_at": _expiry(30), **overrides,
+        "display_name": "Read-only worker", "memberships": [], "expires_at": _expiry(30), **overrides,
     })
 
 
@@ -62,8 +71,8 @@ def admin_headers() -> dict[str, str]:
 
 
 @pytest.fixture
-def client(settings: AppConfig) -> Iterator[TestClient]:
-    with TestClient(create_app(settings)) as transport:
+def client(factories: ConnectorApiDependencyFactories) -> Iterator[TestClient]:
+    with TestClient(create_app_with_dependency_factories(factories)) as transport:
         yield transport
 
 
@@ -99,14 +108,15 @@ def test_readiness_errors_return_sanitized_uncached_responses(
 def test_administrator_issues_and_rotates_secrets_but_lists_only_metadata(
     client: TestClient, admin_headers: dict[str, str],
 ) -> None:
-    _register_group(client, admin_headers)
     created = _create_agent(client, admin_headers)
     assert created.status_code == 201
     issued = created.json()
     assert set(issued) == {"metadata", "token"}
     metadata = issued["metadata"]
-    assert set(metadata) == {"agent_id", "display_name", "group_id", "credential_id", "expires_at", "status"}
-    assert metadata["group_id"] == GROUP
+    assert set(metadata) == {"agent_id", "display_name", "memberships", "stale_memberships", "revision", "credential_id", "expires_at", "status"}
+    assert metadata["memberships"] == []
+    assert metadata["stale_memberships"] == []
+    assert metadata["revision"] == 1
     assert metadata["status"] == "active"
     assert metadata["display_name"] == "Read-only worker"
     agent_path = f"{BASE}/{metadata['agent_id']}"
@@ -131,7 +141,6 @@ def test_administrator_issues_and_rotates_secrets_but_lists_only_metadata(
 def test_explicit_null_creation_is_listed_as_active_without_expiry(
     client: TestClient, admin_headers: dict[str, str],
 ) -> None:
-    _register_group(client, admin_headers)
 
     created = _create_agent(client, admin_headers, expires_at=None)
 
@@ -147,7 +156,6 @@ def test_explicit_null_creation_is_listed_as_active_without_expiry(
 def test_rotation_to_explicit_null_replaces_a_finite_expiry(
     client: TestClient, admin_headers: dict[str, str],
 ) -> None:
-    _register_group(client, admin_headers)
     created = _create_agent(client, admin_headers)
     assert created.status_code == 201
     original = created.json()["metadata"]
@@ -169,7 +177,6 @@ def test_rotation_to_explicit_null_replaces_a_finite_expiry(
 def test_revoke_reports_already_revoked_and_unknown_credentials_as_not_found(
     client: TestClient, admin_headers: dict[str, str],
 ) -> None:
-    _register_group(client, admin_headers)
     created = _create_agent(client, admin_headers)
     assert created.status_code == 201
     agent_id = created.json()["metadata"]["agent_id"]
@@ -188,7 +195,6 @@ def test_revoke_reports_already_revoked_and_unknown_credentials_as_not_found(
 def test_delete_removes_only_the_current_revoked_credential_from_later_lists(
     client: TestClient, admin_headers: dict[str, str],
 ) -> None:
-    _register_group(client, admin_headers)
     target = _create_agent(client, admin_headers).json()["metadata"]
     other = _create_agent(client, admin_headers, display_name="Other worker").json()["metadata"]
     agent_path = f"{BASE}/{target['agent_id']}"
@@ -209,7 +215,6 @@ def test_delete_removes_only_the_current_revoked_credential_from_later_lists(
 def test_delete_rejects_the_current_non_revoked_credential(
     client: TestClient, admin_headers: dict[str, str],
 ) -> None:
-    _register_group(client, admin_headers)
     target = _create_agent(client, admin_headers).json()["metadata"]
 
     response = client.delete(
@@ -224,7 +229,6 @@ def test_delete_rejects_the_current_non_revoked_credential(
 def test_delete_rejects_a_credential_under_the_wrong_agent(
     client: TestClient, admin_headers: dict[str, str],
 ) -> None:
-    _register_group(client, admin_headers)
     target = _create_agent(client, admin_headers).json()["metadata"]
     other = _create_agent(client, admin_headers, display_name="Other worker").json()["metadata"]
     agent_path = f"{BASE}/{target['agent_id']}"
@@ -242,7 +246,6 @@ def test_delete_rejects_a_credential_under_the_wrong_agent(
 def test_delete_requires_administrator_membership_and_csrf_without_mutation(
     client: TestClient, admin_headers: dict[str, str], denial: str,
 ) -> None:
-    _register_group(client, admin_headers)
     target = _create_agent(client, admin_headers).json()["metadata"]
     agent_path = f"{BASE}/{target['agent_id']}"
     assert client.delete(agent_path, headers=admin_headers).status_code == 204
@@ -256,10 +259,13 @@ def test_delete_requires_administrator_membership_and_csrf_without_mutation(
 
     assert response.status_code == 403
     assert response.headers["cache-control"] == "no-store"
-    assert client.get(BASE, headers=admin_headers).json() == [{**target, "status": "revoked"}]
+    assert client.get(BASE, headers=admin_headers).json() == [{**target, "status": "revoked", "revision": 2}]
 
 
-@pytest.mark.parametrize("method,path", [("GET", BASE), ("POST", BASE), ("POST", BASE + "/invalid/rotate"), ("DELETE", BASE + "/invalid")])
+@pytest.mark.parametrize("method,path", [
+    ("GET", BASE), ("POST", BASE), ("POST", BASE + "/invalid/rotate"),
+    ("DELETE", BASE + "/invalid"), ("PUT", BASE + "/invalid"),
+])
 def test_agent_management_requires_the_configured_admin_claim(
     client: TestClient, method: str, path: str,
 ) -> None:
@@ -267,6 +273,43 @@ def test_agent_management_requires_the_configured_admin_claim(
     response = client.request(method, path, headers=headers)
     assert response.status_code == 403
     assert response.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize("method", ["GET", "PUT"])
+def test_agent_permissions_require_administrator_access(
+    client: TestClient, admin_headers: dict[str, str], method: str,
+) -> None:
+    metadata = _create_agent(client, admin_headers).json()["metadata"]
+    path = f"/api/admin/permissions/targets/agent/{metadata['agent_id']}/connector-grants"
+    body = {"expected_revision": 0, "direct": []}
+    denied = _jwt_headers({ADMIN_CLAIM: ["other"]})
+    for headers, status in (({}, 401), (denied, 403)):
+        response = client.request(method, path, headers=headers, json=body)
+        assert response.status_code == status
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json() == {"detail": "Unauthorized" if status == 401 else "Forbidden"}
+    assert client.get(path, headers=admin_headers).json()["revision"] == 0
+
+
+@pytest.mark.parametrize(("domain", "entries"), [("skill-grants", "direct"), ("tool-exposure", "overrides")])
+def test_managed_permissions_require_admin_and_disallow_semantic_edits_and_agent_credentials(
+    client: TestClient, admin_headers: dict[str, str], domain: str, entries: str,
+) -> None:
+    issued = _create_agent(client, admin_headers).json()
+    path = f"/api/admin/permissions/targets/agent/{issued['metadata']['agent_id']}/{domain}"
+    before = client.get(path, headers=admin_headers)
+    assert before.status_code == 200
+    request = {"expected_etag": before.json()["etag"], "enabled": True, entries: []}
+    denied = _jwt_headers({ADMIN_CLAIM: ["other"]})
+    agent = {"Authorization": f"Bearer {issued['token']}"}
+    for headers, status in (({}, 401), (agent, 401), (denied, 403)):
+        for response in (client.get(path, headers=headers), client.put(path, headers=headers, json=request)):
+            assert response.status_code == status
+            assert response.headers["cache-control"] == "no-store"
+    semantic = client.put(path, headers=admin_headers, json=request)
+    assert semantic.status_code == 401
+    assert semantic.headers["cache-control"] == "no-store"
+    assert client.get(path, headers=admin_headers).json() == before.json()
 
 
 def test_agent_management_fails_closed_when_admin_authentication_is_disabled(
@@ -277,7 +320,7 @@ def test_agent_management_fails_closed_when_admin_authentication_is_disabled(
     })
     with TestClient(create_app(settings)) as disabled:
         assert disabled.get("/api/admin/groups").status_code == 200
-        for method, path in (("GET", BASE), ("POST", BASE), ("POST", BASE + "/invalid/rotate"), ("DELETE", BASE + "/invalid")):
+        for method, path in (("GET", BASE), ("POST", BASE), ("POST", BASE + "/invalid/rotate"), ("DELETE", BASE + "/invalid"), ("GET", "/api/admin/permissions/targets/agent/invalid/connector-grants")):
             response = disabled.request(method, path, headers=admin_headers)
             assert response.status_code == 401
             assert response.headers["cache-control"] == "no-store"
@@ -291,16 +334,17 @@ def test_cookie_authenticated_mutations_retain_csrf_protection(
     assert response.headers["cache-control"] == "no-store"
 
 
-@pytest.mark.parametrize("wire_expiry", ["past", "naive", "invalid", "never"])
+@pytest.mark.parametrize("wire_expiry", ["past", "naive", "invalid", "never", "epoch", "overflow"])
 def test_issuance_rejects_invalid_expiry_without_echoing_input(
     client: TestClient, admin_headers: dict[str, str], wire_expiry: str,
 ) -> None:
-    _register_group(client, admin_headers)
     expiry = {
         "past": _expiry(-1),
         "naive": "2100-01-01T00:00:00",
         "invalid": "sensitive-input",
         "never": "never",
+        "epoch": "4102444800",
+        "overflow": "9999-12-31T23:59:59-05:00",
     }[wire_expiry]
     response = _create_agent(client, admin_headers, expires_at=expiry)
     assert response.status_code == 422
@@ -311,21 +355,19 @@ def test_issuance_rejects_invalid_expiry_without_echoing_input(
 def test_creation_requires_an_explicit_expiry_field(
     client: TestClient, admin_headers: dict[str, str],
 ) -> None:
-    _register_group(client, admin_headers)
 
     response = client.post(
-        BASE, headers=admin_headers, json={"display_name": "Read-only worker", "group_id": GROUP},
+        BASE, headers=admin_headers, json={"display_name": "Read-only worker", "memberships": []},
     )
 
     assert response.status_code == 422
     assert response.json() == {"detail": "Invalid agent token request"}
 
 
-@pytest.mark.parametrize("body", [{}, {"expires_at": "2100-01-01T00:00:00"}])
+@pytest.mark.parametrize("body", [{}, {"expires_at": "2100-01-01T00:00:00"}, {"expires_at": 4102444800}])
 def test_rotation_requires_an_explicit_null_or_timezone_aware_expiry(
     client: TestClient, admin_headers: dict[str, str], body: dict[str, object],
 ) -> None:
-    _register_group(client, admin_headers)
     created = _create_agent(client, admin_headers)
     assert created.status_code == 201
     metadata = created.json()["metadata"]
@@ -340,7 +382,6 @@ def test_rotation_requires_an_explicit_null_or_timezone_aware_expiry(
 def test_rotation_rejects_past_expiry(
     client: TestClient, admin_headers: dict[str, str],
 ) -> None:
-    _register_group(client, admin_headers)
     created = _create_agent(client, admin_headers)
     assert created.status_code == 201
     metadata = created.json()["metadata"]
@@ -375,7 +416,7 @@ def test_invalid_agent_id_is_rejected_without_echoing_the_path(
 def test_unknown_group_and_agent_have_fixed_not_found_responses(
     client: TestClient, admin_headers: dict[str, str],
 ) -> None:
-    create_failure = _create_agent(client, admin_headers, group_id="unknown-private-group")
+    create_failure = _create_agent(client, admin_headers, memberships=[{"group_id": "unknown-private-group", "instance_id": "0" * 32}])
     rotate_failure = client.post(
         f"{BASE}/{'0' * 32}/rotate", headers=admin_headers, json={"expires_at": _expiry(30)},
     )
@@ -396,7 +437,6 @@ def test_issued_agent_bearer_is_not_a_rest_identity(
         rest = clients.enter_context(TestClient(create_app(rest_settings)))
         issuer = clients.enter_context(TestClient(create_app(settings))) if mode == "disabled" else rest
         issuance_headers = {} if mode == "simulation" else admin_headers
-        _register_group(issuer, issuance_headers)
         issued = _create_agent(issuer, issuance_headers)
         assert issued.status_code == 201
         bearer = "Bearer " + issued.json()["token"]
@@ -412,10 +452,73 @@ def test_issued_agent_bearer_is_not_a_rest_identity(
         assert rest.get("/api/system/health", headers={"Authorization": bearer}).status_code == 200
 
 
+def test_catalogue_membership_and_revision_checked_updates(
+    client: TestClient, admin_headers: dict[str, str], membership: dict[str, str],
+) -> None:
+    catalogue = client.get("/api/admin/groups", headers=admin_headers)
+    assert catalogue.json() == {
+        "groups": [{**membership, "label": GROUP, "description": "", "revision": 1}],
+    }
+    metadata = _create_agent(client, admin_headers).json()["metadata"]
+    path = f"{BASE}/{metadata['agent_id']}"
+    update = {"display_name": "  Edited  ", "memberships": [membership], "expected_revision": 1}
+
+    saved = client.put(path, headers=admin_headers, json=update)
+
+    assert saved.status_code == 200
+    assert saved.headers["cache-control"] == "no-store"
+    assert saved.json() == {**metadata, "display_name": "Edited", "memberships": [membership], "revision": 2}
+    conflict = client.put(path, headers=admin_headers, json={**update, "memberships": []})
+    assert conflict.status_code == 409
+    assert conflict.headers["cache-control"] == "no-store"
+    assert client.get(BASE, headers=admin_headers).json() == [saved.json()]
+
+
+def test_recreated_group_requires_explicit_membership_repair(
+    client: TestClient, admin_headers: dict[str, str], membership: dict[str, str],
+    factories: ConnectorApiDependencyFactories,
+) -> None:
+    metadata = _create_agent(client, admin_headers, memberships=[membership]).json()["metadata"]
+    path = f"{BASE}/{metadata['agent_id']}"
+    database = factories.persistence_runtime.database
+    assert client.portal is not None
+    client.portal.call(delete_group, database, GROUP)
+    client.portal.call(register_group_instance, database, GROUP)
+
+    assert client.get(BASE, headers=admin_headers).json() == [{**metadata, "stale_memberships": [membership]}]
+    assert client.post(path + "/rotate", headers=admin_headers, json={"expires_at": None}).status_code == 404
+    grants = f"/api/admin/permissions/targets/agent/{metadata['agent_id']}/connector-grants"
+    for response in (
+        client.get(grants, headers=admin_headers),
+        client.get(grants.replace("connector-grants", "skill-grants"), headers=admin_headers),
+        client.put(grants, headers=admin_headers, json={"expected_revision": 0, "direct": []}),
+    ):
+        assert response.status_code == 409
+        assert response.headers["cache-control"] == "no-store"
+        assert response.json() == {"detail": "Reload permissions and repair any stale memberships before retrying"}
+    edit = {"display_name": "Repaired", "expected_revision": 1, "memberships": [membership]}
+    assert client.put(path, headers=admin_headers, json=edit).status_code == 404
+    repaired = client.put(path, headers=admin_headers, json={**edit, "memberships": []})
+    assert repaired.status_code == 200
+    assert repaired.json()["stale_memberships"] == []
+    assert client.get(grants, headers=admin_headers).json()["inherited"] == []
+
+
+def test_membership_validation_does_not_disclose_the_body(
+    client: TestClient, admin_headers: dict[str, str], membership: dict[str, str],
+) -> None:
+    for body in ({"group_id": GROUP}, {"memberships": [membership, membership]}, {}):
+        failure = client.post(BASE, headers=admin_headers, json={
+            "display_name": "private name", "expires_at": None, **body,
+        })
+        assert failure.status_code == 422
+        assert failure.json() == {"detail": "Invalid agent token request"}
+    assert client.get(BASE, headers=admin_headers).json() == []
+
+
 def test_agent_detection_respects_configured_header_precedence(
     client: TestClient, admin_headers: dict[str, str],
 ) -> None:
-    _register_group(client, admin_headers)
     issued = _create_agent(client, admin_headers)
     assert issued.status_code == 201
     bearer = "Bearer " + issued.json()["token"]

@@ -6,6 +6,7 @@ from mcp.client.subscriptions import ToolsListChanged
 from tests.support.explicit_group_grants import register_group_instance
 from tests.support.mcp_http import streaming_transport
 from tests.support.tool_exposure import seed_provider_exposure
+from umbod.config.identity_policy import application_identities
 from umbod.core.persistence import Database
 from umbod.core.tool_exposure import Exposure, ProviderExposure
 from umbod.hosting.servers.administrator import build_administrator_app
@@ -38,21 +39,27 @@ async def test_admin_can_change_only_builtin_exposure(
         direct = {"mode": "direct", "groups": {}}
         assert before.structured_content["result"]["result"] == {"revision": 0, "policy": direct}
         policy = {"mode": "direct", "groups": {"team": {"mode": "code_mode"}}}
+        group = await client.call_tool("admin_inspect", {"request": {"operation": "read_group_grants", "group_id": "team"}})
+        patch = {"operation": "set_internal_exposure", "provider_key": f"internal:{provider}", "expected_revision": 0, "mode": "code_mode"}
         update = {
-            "operation": "update_internal_tool_exposure", "provider": provider,
-            "expected_revision": 0, "policy": policy,
+            "operation": "patch_group_grant", "group_id": "team",
+            "instance_id": group.structured_content["result"]["result"]["instance_id"], "patch": patch,
         }
         forbidden = await client.call_tool(
-            "admin_apply", {"request": {**update, "provider": "unknown"}}, raise_on_error=False,
+            "admin_apply", {"request": {**update, "patch": {**patch, "provider_key": "connector:unknown"}}}, raise_on_error=False,
         )
         assert forbidden.is_error
+        mismatched = await client.call_tool(
+            "admin_apply", {"request": {**update, "group_id": "Team"}}, raise_on_error=False,
+        )
+        assert mismatched.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "group_instance_changed"
         changed = await client.call_tool("admin_apply", {"request": update})
-        assert changed.structured_content["result"]["result"] == {"revision": 1, "policy": policy}
+        assert changed.structured_content["result"]["result"] == {"group_id": "team", "status": "applied"}
         stale = await client.call_tool("admin_apply", {"request": update}, raise_on_error=False)
-        assert stale.is_error
+        assert stale.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "tool_exposure_revision_conflict"
         assert "read_internal_tool_exposure" in repr(stale)
         after = await client.call_tool("admin_inspect", read)
-        assert after.structured_content["result"]["result"] == changed.structured_content["result"]["result"]
+        assert after.structured_content["result"]["result"] == {"revision": 1, "policy": policy}
 
 
 @pytest.mark.asyncio
@@ -84,12 +91,12 @@ async def test_dedicated_admin_reloads_its_own_policy_and_notifies_connected_cli
     persistence = ConfiguredPersistenceRuntimeProvider(settings.connector_store).create()
     try:
         await persistence.readiness.ensure_ready()
-        await register_group_instance(persistence.database, "administrators")
+        group = await register_group_instance(persistence.database, "administrators")
         await seed_provider_exposure(persistence.database, {
             "internal:filesystem": ProviderExposure(groups={"administrators": Exposure(mode="code_mode")}),
             "connector:unrelated": ProviderExposure(groups={"administrators": Exposure(mode="deferred")}),
         })
-        app = await build_administrator_app(settings, persistence, telemetry=telemetry, api_base_url="")
+        app = await build_administrator_app(settings, persistence, telemetry=telemetry, api_base_url="", registry=application_identities(settings).registry)
         async with (
             streaming_transport(app, settings.mcp.test_bearer_token) as http,
             Client(http) as client,
@@ -97,15 +104,15 @@ async def test_dedicated_admin_reloads_its_own_policy_and_notifies_connected_cli
         ):
             original = {tool.name for tool in await client.list_tools()}
             assert "admin_apply" in original and "search_tools" not in original
-            operation = {"operation": "update_internal_tool_exposure", "provider": "administrator"}
-            policy = {"mode": "direct", "groups": {"administrators": {"mode": "deferred"}}}
-            deferred = {"request": {**operation, "expected_revision": 0, "policy": policy}}
+            operation = {"operation": "patch_group_grant", **group.model_dump()}
+            patch = {"operation": "set_internal_exposure", "provider_key": "internal:administrator"}
+            deferred = {"request": {**operation, "patch": {**patch, "expected_revision": 0, "mode": "deferred"}}}
             assert not (await client.call_tool("admin_apply", deferred)).is_error
             async with timeout(5):
                 assert isinstance(await anext(changes), ToolsListChanged)
             assert {tool.name for tool in await client.list_tools()} == {"search_tools", "execute_tool"}
             assert (await client.call_tool("admin_apply", deferred, raise_on_error=False)).is_error
-            direct = {"request": {**operation, "expected_revision": 1, "policy": {"mode": "direct", "groups": {}}}}
+            direct = {"request": {**operation, "patch": {**patch, "expected_revision": 1, "mode": "inherit"}}}
             restored = await client.call_tool("execute_tool", {"tool_name": "admin_apply", "arguments": direct})
             assert not restored.is_error
             async with timeout(5):

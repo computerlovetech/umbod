@@ -32,21 +32,19 @@ class SkillSourceRow(SkillSourceKey):
 
 _IDENTITY = TableIdentity("skill_sources")
 SKILL_SOURCE_ID = Field[SkillSourceRow, str](_IDENTITY, "id", TextCodec())
-_VERSION = Field[SkillSourceRow, int](
+SKILL_CONFIGURATION_VERSION = Field[SkillSourceRow, int](
     _IDENTITY, "configuration_version", IntegerCodec()
 )
 SKILL_SOURCE_DEFINITION = Field[SkillSourceRow, StoredSkillSourceDefinition](
     _IDENTITY, "definition", PydanticJsonCodec(StoredSkillSourceDefinition)
 )
+SKILL_SOURCE_DEFINITION_FIELDS = cast(
+    tuple[Field[SkillSourceRow, object], ...],
+    (SKILL_SOURCE_ID, SKILL_CONFIGURATION_VERSION, SKILL_SOURCE_DEFINITION),
+)
 SKILL_SOURCE_TABLE = Table(
     _IDENTITY,
-    RowCodec(
-        SkillSourceRow,
-        cast(
-            tuple[Field[SkillSourceRow, object], ...],
-            (SKILL_SOURCE_ID, _VERSION, SKILL_SOURCE_DEFINITION),
-        ),
-    ),
+    RowCodec(SkillSourceRow, SKILL_SOURCE_DEFINITION_FIELDS),
     KeyCodec(
         SkillSourceKey,
         cast(tuple[Field[SkillSourceRow, object], ...], (SKILL_SOURCE_ID,)),

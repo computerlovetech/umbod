@@ -1,11 +1,12 @@
 from umbod.core.persistence import DatabaseSession, Query, Equals, Unordered
+from .reads import recipient_filter
 from .schema import (
     CONNECTOR_PERMISSION_TABLE,
     CONNECTOR_PERMISSION_GROUP_ID,
     CONNECTOR_PERMISSION_GROUP_ID_PROJECTION,
     CAPABILITY_PERMISSION_TABLE,
-    CAPABILITY_PERMISSION_GROUP_ID,
-    CAPABILITY_PERMISSION_GROUP_ID_PROJECTION,
+    CapabilityRecipient,
+    CAPABILITY_RECIPIENT_PROJECTION,
 )
 
 
@@ -25,8 +26,8 @@ class PermissionGroupUsage:
         capability = await self._session.find_one(
             CAPABILITY_PERMISSION_TABLE,
             Query(
-                Equals(CAPABILITY_PERMISSION_GROUP_ID, group_id),
-                CAPABILITY_PERMISSION_GROUP_ID_PROJECTION,
+                recipient_filter(CapabilityRecipient(target_kind="group", target_id=group_id)),
+                CAPABILITY_RECIPIENT_PROJECTION,
                 Unordered(),
             ),
         )

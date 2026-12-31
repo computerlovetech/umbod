@@ -1,11 +1,8 @@
 from dataclasses import dataclass
-from typing import Literal
 
 from messaging.models import MessagingEvent
-from umbod.core.groups.models import GroupInstanceId
-from umbod.core.groups.stores.reads import group_instance_exists, read_registered_group_ids
 from umbod.core.messaging.stores.event_stream import append_event_in_session
-from umbod.core.persistence import Database, DatabaseSession, ReadSession, TransactionMode
+from umbod.core.persistence import Database, DatabaseSession, ReadSession
 from umbod.core.tool_exposure import (
     CONFIGURABLE_INTERNAL_PROVIDERS,
     ExposureDefaults,
@@ -44,31 +41,26 @@ class ExposureRejection:
     message: str
 
 
-async def prepare_exposure(
-    session: DatabaseSession, key: str, expected_revision: int, policy: ProviderExposure,
-    default_mode: ExposureMode,
-) -> ExposureState | ExposureRejection | None:
-    current = await read_exposure_state(session, key, default_mode)
+def revise_exposure(
+    current: ExposureState, expected_revision: int, policy: ProviderExposure,
+) -> ExposureState | ExposureRejection:
     if expected_revision != current.revision:
         return ExposureRejection("tool_exposure_revision_conflict", "Tool exposure changed concurrently")
-    if policy.mode != default_mode:
+    if policy.mode != current.policy.mode:
         return ExposureRejection("deployment_default_required", "The default exposure mode is managed by the deployment")
-    if policy.groups:
-        unknown = policy.groups.keys() - await read_registered_group_ids(session)
-        if any(current.policy.groups.get(key) != policy.groups[key] for key in unknown):
-            return ExposureRejection("unknown_group", "Exposure policy refers to an unknown group")
-        if unknown:
-            policy = ProviderExposure(
-                mode=policy.mode,
-                groups={group: rule for group, rule in policy.groups.items() if group not in unknown},
-            )
     if policy == current.policy:
-        return None
+        return current
     return ExposureState(revision=current.revision + 1, policy=policy)
 
 
 async def save_exposure_state(session: DatabaseSession, key: str, state: ExposureState) -> None:
     settings = await read_settings_in_session(session)
+    await save_provider_state(session, settings, key, state)
+
+
+async def save_provider_state(
+    session: DatabaseSession, settings: SystemSettings, key: str, state: ExposureState,
+) -> None:
     stored = ExposureState(revision=state.revision, policy=ProviderExposure(groups=state.policy.groups))
     await _save_exposures(session, settings, {**settings.provider_exposure, key: stored})
 
@@ -94,6 +86,10 @@ async def _save_exposures(
 ) -> None:
     updated = SystemSettings.model_validate({**settings.model_dump(exclude_unset=True), "provider_exposure": states})
     await save_settings_in_session(session, updated)
+    await emit_exposure_change(session)
+
+
+async def emit_exposure_change(session: DatabaseSession) -> None:
     await append_event_in_session(
         session,
         MessagingEvent(event_type="mcp.provider_exposure.changed", subject="provider-exposure"),
@@ -119,24 +115,3 @@ class InternalExposureSettings:
         definition = CONFIGURABLE_INTERNAL_PROVIDERS[provider]
         async with self._database.read_session() as session:
             return await read_exposure_state(session, definition.key, self._default_mode)
-
-    async def update(
-        self, provider: InternalProvider, expected_revision: int, policy: ProviderExposure,
-        *, group_instance: GroupInstanceId | Literal["all"],
-    ) -> ExposureState | ExposureRejection:
-        if provider not in CONFIGURABLE_INTERNAL_PROVIDERS:
-            return ExposureRejection("unknown_provider", "Unknown internal provider")
-        definition = CONFIGURABLE_INTERNAL_PROVIDERS[provider]
-        if not definition.supports(policy):
-            return ExposureRejection("unsupported_exposure", "Provider does not support this exposure policy")
-        key = definition.key
-        async with self._database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-            if group_instance != "all" and not await group_instance_exists(session, group_instance):
-                return ExposureRejection("group_instance_changed", "The selected group has changed")
-            change = await prepare_exposure(session, key, expected_revision, policy, self._default_mode)
-            if isinstance(change, ExposureRejection):
-                return change
-            if change is None:
-                return await read_exposure_state(session, key, self._default_mode)
-            await save_exposure_state(session, key, change)
-            return change

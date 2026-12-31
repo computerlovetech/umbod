@@ -15,7 +15,10 @@ from umbod.core.filesystem.authorization.discovery import EffectivePermissionEva
 from umbod.core.filesystem.errors import PolicyRevisionConflict
 from umbod.core.filesystem.namespaces import (
     CreateSharedNamespace,
+    NamespaceAccessChange,
     NamespaceGroupAccess,
+    SaveSharedNamespaceDescription,
+    UnknownNamespaceGroup,
     NamespaceGroupAccessChange,
     NamespaceGroupAccessFailure,
     NamespacePolicy,
@@ -68,7 +71,10 @@ async def _shared(database: Database, access: Access) -> tuple[SharedNamespaceVi
     for group_id in (_TARGET_ID, _SIBLING_ID):
         await groups.register_group(RegisterGroup(group_id=group_id))
     view = await create_filesystem_namespace_management(database=database, issuer=_ISSUER).create(
-        CreateSharedNamespace(name="Shared", description="Workspace notes", groups=_groups(access)),
+        CreateSharedNamespace(name="Shared", description="Workspace notes", access_changes=[
+            NamespaceAccessChange(**(await _instance(database, entry.group_id)).model_dump(), access=entry.access)
+            for entry in _groups(access)
+        ]),
     )
     assert isinstance(view, SharedNamespaceView)
     return view, await _instance(database, _TARGET_ID)
@@ -185,6 +191,40 @@ async def test_deleted_recreated_and_foreign_group_instances_fail_before_namespa
 
 
 @pytest.mark.asyncio
+async def test_combined_changes_reject_recreated_group_and_notify_only_on_commit(filesystem_runtime: PersistenceRuntime) -> None:
+    database = filesystem_runtime.database
+    view, retired = await _shared(database, "none")
+    sibling = await _instance(database, _SIBLING_ID)
+    assert await delete_group(database, retired.group_id) == GroupDeleted()
+    await create_group_management(database).register_group(RegisterGroup(group_id=retired.group_id))
+    current = await _instance(database, retired.group_id)
+    assert current != retired
+    management = create_filesystem_namespace_management(database=database, issuer=_ISSUER)
+    events = DatabaseEventStream(database)
+    before = await events.list_after(0, 100)
+    remove = NamespaceAccessChange(**sibling.model_dump(), access="none")
+    stale = NamespaceAccessChange(**retired.model_dump(), access="read")
+    command = SaveSharedNamespaceDescription(
+        name="Changed", description="", expected_revision=view.revision, expected_root_revision=view.root_revision,
+        access_changes=[remove, stale],
+    )
+    assert await management.save(view.id, command) == UnknownNamespaceGroup()
+    assert await management.create(CreateSharedNamespace(name="New", access_changes=[remove, stale])) == UnknownNamespaceGroup()
+    assert await management.list() == [view]
+    assert await events.list_after(0, 100) == before
+
+    changes = [remove, NamespaceAccessChange(**current.model_dump(), access="read")]
+    saved = await management.save(view.id, command.model_copy(update={"access_changes": changes}))
+    assert saved == view.model_copy(update={
+        "name": "Changed", "description": "", "revision": view.revision + 1, "root_revision": view.root_revision + 1,
+        "groups": [NamespaceGroupAccess(group_id=current.group_id, access="read")],
+    })
+    unchanged = SaveSharedNamespace(name=saved.name, expected_revision=saved.revision, access_changes=changes)
+    assert await management.save(saved.id, unchanged) == saved
+    assert [entry.event.event_type for entry in await events.list_after(before[-1].sequence, 100)] == [FILESYSTEM_DISCOVERY_CHANGED]
+
+
+@pytest.mark.asyncio
 async def test_personal_namespace_and_missing_id_conflict_identically(filesystem_runtime: PersistenceRuntime) -> None:
     database = filesystem_runtime.database
     view, group = await _shared(database, "none")
@@ -260,7 +300,7 @@ async def test_legacy_save_and_patch_contend_for_the_same_revision(filesystem_ru
     view, group = await _shared(database, "none")
     management = create_filesystem_namespace_management(database=database, issuer=_ISSUER)
     patcher = create_namespace_group_access_patcher(database=database, issuer=_ISSUER)
-    rename = SaveSharedNamespace(name="Renamed", expected_revision=view.revision, groups=view.groups)
+    rename = SaveSharedNamespace(name="Renamed", expected_revision=view.revision)
 
     saved, patched = await asyncio.gather(
         management.save(view.id, rename), patcher.patch_group_access(group, _change(view, "read")),

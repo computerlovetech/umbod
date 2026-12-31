@@ -1,5 +1,7 @@
 from uuid import uuid4
 
+from umbod.core.groups import RegisterGroup
+
 import pytest
 
 from umbod.core.callers import AuthenticationProvenance, CallerSnapshot
@@ -40,6 +42,7 @@ async def test_combined_summaries_preserve_groups_and_append_sorted_current_user
     for identifier in identifiers:
         await context.service.share(caller(), context.node.id, user_command(identifier, Permission.READ))
     await context.directory.observe(observation("issuer", "first", "Current label"))
+    await context.groups.register_group(RegisterGroup(group_id="team"))
     await context.policies.add_grant(AccessGrant(
         node_id=context.node.id, principal=Principal(type=PrincipalType.GROUP, issuer="issuer", id="team"),
         permissions={Permission.WRITE}, recursive=False,

@@ -76,8 +76,6 @@ class SystemSettingsRoute(APIRoute):
 class SettingsNamespaceRoute(SystemSettingsRoute):
     def matches(self, scope: Scope) -> tuple[Match, Scope]:
         match, child = super().matches(scope)
-        if child.get("path_params", {}).get("namespace") in {
-            "internal-providers", "provider-group-mappings"
-        }:
+        if child.get("path_params", {}).get("namespace") == "provider-group-mappings":
             return Match.NONE, {}
         return match, child

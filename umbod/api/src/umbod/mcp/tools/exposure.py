@@ -1,5 +1,4 @@
 from collections.abc import Sequence
-from re import fullmatch
 from typing import Protocol, TypedDict, Unpack, runtime_checkable
 
 from fastmcp import FastMCP
@@ -7,10 +6,13 @@ from fastmcp.server.transforms import GetToolNext, Transform
 from fastmcp.tools import Tool
 from fastmcp.utilities.versions import VersionSpec
 
-from umbod.core.identity.sdk import SDK_PERMISSION_ID_PATTERN
+from umbod.core.permissions.authority import ConnectorGrantSnapshot
+from umbod.core.system_settings.target_exposure import NO_TARGET_EXPOSURE, TargetExposure
 from umbod.core.tool_exposure import (
     BuiltinProvider, Exposure, ExposureMode, ProviderExposure, ProviderExposureMap, deployment_policy, exposure_options,
+    resolve_exposure,
 )
+from umbod.mcp.auth.membership import current_restricted_grants
 from umbod.mcp.connector_scope import current_request_connector_scope
 from umbod.mcp.tools.exposure_groups import granting_groups
 
@@ -69,32 +71,40 @@ class ProviderRouting:
 
     @property
     def unconditional_gateways(self) -> frozenset[str]:
-        if self._group_overrides or current_request_connector_scope():
+        if self._group_overrides or current_request_connector_scope() or current_restricted_grants(self._server) is not None:
             return frozenset()
         return self._unconditional
 
     @property
     def caller_specific(self) -> bool:
-        return self.gateways != self.unconditional_gateways
+        return current_restricted_grants(self._server) is not None or self.gateways != self.unconditional_gateways
 
     def _policy(self, key: str) -> ProviderExposure:
         if key.startswith("connector:"):
             return self._policies.get(key, self._connector_default)
         return self._policies.get(key, self._internal_default)
 
+    def _target_exposure(self, key: str) -> TargetExposure:
+        if key.startswith("connector:"):
+            grants = current_restricted_grants(self._server)
+            if isinstance(grants, ConnectorGrantSnapshot):
+                return grants.target_exposure
+        return NO_TARGET_EXPOSURE
+
     def searchable(self, key: str) -> bool:
+        override = self._target_exposure(key).active(key)
+        if override is not None:
+            return key not in self._managed_direct and override != "direct"
         return any(option.searchable for option in self._policy(key).options)
 
     def resolve(self, connector_id: str, operation: str) -> Exposure:
-        if connector_id.startswith("internal:"):
-            key = connector_id
-        else:
-            key = f"connector:{connector_id}"
+        key = connector_id if connector_id.startswith("internal:") else f"connector:{connector_id}"
         policy = self._policy(key)
-        if not policy.groups:
-            return policy
-        grant_key = connector_id if fullmatch(SDK_PERMISSION_ID_PATTERN, connector_id) else key
-        return policy.effective(granting_groups(self._server, grant_key, operation))
+        groups = granting_groups(self._server, key, operation) if policy.groups else frozenset()
+        decision = resolve_exposure(
+            policy, groups, direct_only=key in self._managed_direct, override=self._target_exposure(key).active(key),
+        )
+        return Exposure(mode=decision.mode)
 
 
 class DirectToolExposure(Transform):

@@ -12,6 +12,10 @@ from umbod.core.filesystem import (
     PrincipalType, RevisionConflict, StorageFailure, WrongNodeKind,
 )
 from umbod.core.filesystem.authorization import PermissionDenied, VerifiedIdentityResolver
+from umbod.core.filesystem.authorization.managed import ManagedFilesystemCaller
+from umbod.core.filesystem.models import managed_principal
+from tests.umbod.core.filesystem.test_creation_acceptance import CreationContext, creation_context as creation_context
+from tests.umbod.core.filesystem.test_managed_operations import item_writer as item_writer, writer as writer
 from umbod.core.filesystem.deletion import DeletionService, FilesystemDeletion
 from tests.umbod.core.filesystem.test_authorized_content import ContentContext, alice, caller, metadata, stream
 from tests.umbod.core.filesystem.test_authorized_content import content_context as content_context
@@ -141,6 +145,31 @@ async def test_authorized_directories_and_root_cannot_be_removed(content_context
     with pytest.raises(WrongNodeKind):
         await deletion(context).delete_file(caller(), node.id, expected_revision=999)
     assert await context.namespace.get_node(node.id)
+
+
+@pytest.mark.asyncio
+async def test_managed_deletion_rechecks_item_rights_in_the_removal_session(
+    creation_context: CreationContext, item_writer: ManagedFilesystemCaller,
+) -> None:
+    context = creation_context
+    service = DeletionService(VerifiedIdentityResolver(), context.transactions)
+    node = await context.creation.create_file(caller(), context.root_id, "target", metadata())
+    principal = managed_principal(item_writer.credential.target, item_writer.issuer)
+    grant = AccessGrant(
+        node_id=node.id, principal=principal, permissions={Permission.DISCOVER, Permission.DELETE}, recursive=False,
+    )
+    await context.policies.add_grant(grant)
+    await service.check_delete_eligibility(item_writer, node.id)
+    await context.policies.add_grant(grant.model_copy(update={"permissions": {Permission.DISCOVER, Permission.WRITE}}))
+    with pytest.raises(PermissionDenied):
+        await service.delete_file(item_writer, node.id, expected_revision=node.revision)
+    with pytest.raises(PermissionDenied):
+        await service.check_delete_eligibility(item_writer, node.id)
+    await context.policies.add_grant(grant)
+    await service.delete_file(item_writer, node.id, expected_revision=node.revision)
+    with pytest.raises(MissingNode):
+        await context.namespace.get_node(node.id)
+    assert await context.policies.list_grants(node.id) == []
 
 
 class GatedDeletionTransactions:

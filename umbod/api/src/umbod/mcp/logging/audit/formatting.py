@@ -27,6 +27,8 @@ class McpAuditAttribute(StrEnum):
     FAILURE_CATEGORY = "mcp.failure.category"
     ENDUSER_ID = "enduser.id"
     ACTOR_ANONYMOUS = "mcp.actor.anonymous"
+    TARGET_KIND = "mcp.actor.target_kind"
+    TARGET_ID = "mcp.actor.target_id"
     CLIENT_ID = "mcp.client.id"
     CLIENT_NAME = "mcp.client.name"
     SESSION_ID_HASH = "mcp.session.id_hash"
@@ -41,6 +43,8 @@ class McpAuditAttribute(StrEnum):
 
 
 _CLIENT_ATTRIBUTE_NAMES: Mapping[str, McpAuditAttribute] = {
+    "target_kind": McpAuditAttribute.TARGET_KIND,
+    "target_id": McpAuditAttribute.TARGET_ID,
     "client_id": McpAuditAttribute.CLIENT_ID,
     "client_name": McpAuditAttribute.CLIENT_NAME,
     "request_id": McpAuditAttribute.REQUEST_ID,

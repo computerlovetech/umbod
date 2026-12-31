@@ -115,7 +115,7 @@ test('Shared with me links open the normal folder and preview while retaining an
 
 test('saving sharing shows one confirmation in the workspace Notifications region', async (): Promise<void> => {
   const api = new InMemoryFilesApi(rootId, filesystemFixture);
-  api.sharing.configure({ inheritance: null, can_edit_inheritance: false, node_id: fileId, revision: 'initial', grants: [], blocked_recipients: [] }, []);
+  api.sharing.configure({ managed_kinds: [], inheritance: null, can_edit_inheritance: false, node_id: fileId, revision: 'initial', grants: [], blocked_recipients: [] }, []);
   const target = document.createElement('div');
   document.body.append(target);
   component = mountWorkspace(FilesPage, { target, props: {

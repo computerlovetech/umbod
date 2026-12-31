@@ -9,8 +9,9 @@ from umbod.core.capabilities.descriptions import ConnectorCapabilityDescriptionK
 from umbod.core.capabilities.descriptions.stores.schema import CAPABILITY_DESCRIPTION_OVERRIDE_TABLE
 from umbod.core.capabilities.descriptions.stores.service import ConnectorCapabilityDescriptionOverrideStoreService
 from umbod.core.identity.sdk import sdk_permission_id
+from umbod.core.system_settings.target_exposure import remove_connector_target_exposures
 from umbod.core.invocation.policy_store import delete_connector_invocation_policies
-from umbod.core.permissions.stores.connector_grants import connector_grant_groups
+from umbod.core.permissions.stores.connector_grants import has_connector_grants
 from umbod.core.persistence import (
     AllOf,
     DatabaseSession,
@@ -62,7 +63,7 @@ class DatabaseManagedConnectorDeletion:
         except InstalledOriginUnavailable:
             raise ManagedConnectorDeletionUnconfirmed() from None
         permission_id = sdk_permission_id(connector_id)
-        if await connector_grant_groups(session, permission_id, capabilities="all"):
+        if await has_connector_grants(session, permission_id):
             return ManagedConnectorDeletionResult.HAS_GRANTS
         try:
             await _delete_shared_state(session, permission_id)
@@ -82,6 +83,7 @@ async def _delete_shared_state(session: DatabaseSession, permission_id: str) -> 
             Equals(CAPABILITY_ACTIVATION_STATE_CONNECTOR_ID, permission_id),
         ))),
     )
+    await remove_connector_target_exposures(session, permission_id)
     await delete_connector_invocation_policies(session, "sdk", permission_id)
     await ConnectorCapabilityDescriptionOverrideStoreService.delete_in_session(
         session, CAPABILITY_DESCRIPTION_OVERRIDE_TABLE,

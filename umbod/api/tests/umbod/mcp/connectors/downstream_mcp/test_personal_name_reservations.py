@@ -8,6 +8,7 @@ from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test
 from tests.umbod.mcp.connectors.downstream_mcp.test_personal_dispatch_collision import install_shared_alias
 from tests.umbod.mcp.connectors.downstream_mcp.provider_support import InMemoryServerClientFactory
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.mcp.auth.transport import configured_mcp_transport_authentication
 from umbod.mcp.public_app import GroupPermissionRuntime, build_mcp_with_adapters
@@ -64,6 +65,7 @@ async def test_deferred_rejects_shared_collision_before_execution(runtime_case: 
             settings, configured_mcp_transport_authentication(settings), persistence, GroupPermissionRuntime.UNCONFIGURED,
             telemetry=create_configured_mcp_telemetry(settings), downstream_client_factory=factory,
             ciphers=ConnectorCiphers.from_settings(settings.connector_security),
+            registry=DEFAULT_TARGET_REGISTRY,
         )
         registry = cast(ToolExposureRuntime, public.tool_exposure_runtime)
         assert f"Personal_{operation}" in {candidate.tool_name for candidate in await registry.eligible_search_candidates(UnrestrictedConnectorTools())}

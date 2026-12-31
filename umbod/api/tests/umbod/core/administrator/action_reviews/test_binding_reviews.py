@@ -33,6 +33,7 @@ from umbod.core.connectors.sdk.managed.http_inventory import ManagedHttpTargetDe
 from umbod.core.connectors.sdk.managed.models import InactiveConnectorSnapshot, ManagedConnectorReceipt, SdkConnectorSubmission
 from umbod.core.connectors.sdk.managed.store import DatabaseManagedConnectorStore
 from umbod.core.connectors.sdk.managed.target_binding_store import RemoveBinding
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.identity.sdk import sdk_permission_id
 from umbod.core.persistence import DatabaseSession, PersistenceOperationError, ReadSession
 from umbod.core.publishing.factories import create_connector_publishing_store
@@ -63,7 +64,7 @@ async def case() -> AsyncIterator[Case]:
         await put_binding(database, http, SdkHttpAuthenticationKey(connector, draft.revision_id, "old"), _AUTH)
         version = (await http.read(connector)).configured["old"].version
         current = await DatabaseManagedConnectorCatalogStore(database).read_configuration(connector)
-        yield create_action_reviews(database), http, BindingBatch(
+        yield create_action_reviews(database, registry=DEFAULT_TARGET_REGISTRY), http, BindingBatch(
             connector, draft.revision_id, current.revision, {}, {"old": RemoveBinding.REMOVE, "new": _AUTH}, {"old": version},
             frozenset({"expected_active_revision_id", "expected_revision", "configuration", "http_targets", "expected_http_versions"}),
         )

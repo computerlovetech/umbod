@@ -12,9 +12,9 @@ class MemoryScopeReader:
         self.scope = scope
         self.reads = 0
 
-    async def read_scope(self, node_id: NodeId, identity: ResolvedIdentity) -> BrowseScope:
+    async def read_scope(self, node_id: NodeId, identity: ResolvedIdentity) -> tuple[BrowseScope, ResolvedIdentity]:
         self.reads += 1
-        return self.scope
+        return self.scope, identity
 
 
 class CountingIdentityResolver:

@@ -1,25 +1,26 @@
-<script lang="ts" generics="Group extends { label: string; description: string }">
+<script lang="ts">
+  import { initials } from './permission-presentation.js';
+  import type { TargetEntry } from './target-pickers.js';
   import Button from '#lib/components/primitives/buttons/Button.svelte';
 
-  let { groups, groupId, selectedGroupId, onselect }: {
-    groups: readonly Group[];
-    groupId: (group: Group) => string;
+  let { groups, selectedGroupId, disabled = false, onselect }: {
+    groups: readonly TargetEntry[];
     selectedGroupId: string | null;
+    disabled?: boolean;
     onselect: (id: string) => void;
   } = $props();
-
-  const initials = (label: string): string => label.trim().split(/\s+/).slice(0, 2).map((word) => word.slice(0, 1)).join('').toUpperCase() || '?';
 </script>
 
 <ul class="groups">
-  {#each groups as group (groupId(group))}
+  {#each groups as group (group.id)}
     <li>
       <Button
         variant="unstyled"
-        class={['group-button', { selected: selectedGroupId === groupId(group) }]}
+        class={['group-button', { selected: selectedGroupId === group.id }]}
         type="button"
-        aria-current={selectedGroupId === groupId(group) ? 'true' : undefined}
-        onclick={() => onselect(groupId(group))}
+        {disabled}
+        aria-current={selectedGroupId === group.id ? 'true' : undefined}
+        onclick={() => onselect(group.id)}
       >
         <span class="avatar" aria-hidden="true">{initials(group.label)}</span>
         <span class="group-name">{group.label}{#if group.description}<small>{group.description}</small>{/if}</span>

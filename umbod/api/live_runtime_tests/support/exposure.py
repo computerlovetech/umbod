@@ -4,6 +4,7 @@ from typing import Any, Literal
 import httpx2
 from fastmcp import Client
 
+from live_runtime_tests.support.group_target import GroupTarget
 from live_runtime_tests.support.mcp import checked
 
 
@@ -20,11 +21,6 @@ async def visible_search_matches(client: Client[Any], **query: object) -> list[d
     return response.structured_content["matches"]
 
 
-def _policy(exposure: Exposure, granting_groups: tuple[str, ...]) -> dict[str, object]:
-    groups = {} if exposure == "direct" else {group: {"mode": exposure} for group in granting_groups}
-    return {"mode": "direct", "groups": groups}
-
-
 async def _wait_for_listing(client: Client[Any], name: str, exposure: Exposure) -> None:
     executor = "execute_code" if exposure == "code_mode" else "execute_tool"
     async with asyncio.timeout(15):
@@ -39,18 +35,28 @@ async def _wait_for_listing(client: Client[Any], name: str, exposure: Exposure) 
 
 async def change_exposure(
     admin: httpx2.Client, kind: Literal["sdk", "downstream_mcp"], connector_id: str,
-    granting_groups: tuple[str, ...], previous: Exposure, target: Exposure, *workers: tuple[Client[Any], str],
+    granting_groups: tuple[GroupTarget, ...], previous: Exposure, target: Exposure, *workers: tuple[Client[Any], str],
 ) -> None:
     url = f"/api/admin/connectors/{kind}/{connector_id}/capabilities?include=exposure"
+    permission_id = f"sdk:{connector_id}" if kind == "sdk" else connector_id
     current = checked(admin.get(url))["exposure"]
-    assert current == {"revision": 0 if previous == "direct" else 1, "policy": _policy(previous, granting_groups)}
+    overrides = dict(current["policy"]["groups"])
+    assert current["policy"]["mode"] == "direct"
+    for group in granting_groups:
+        assert overrides.get(group.group_id) == (None if previous == "direct" else {"mode": previous})
     await asyncio.gather(*(_wait_for_listing(client, name, previous) for client, name in workers))
     if previous == target:
         return
-    policy = _policy(target, granting_groups)
-    updated = checked(admin.patch(url, json={"operations": [{
-        "operation": "set_tool_exposure", "expected_revision": current["revision"], "policy": policy,
-    }]}))["exposure"]
-    assert updated == {"revision": current["revision"] + 1, "policy": policy}
-    assert checked(admin.get(url))["exposure"] == updated
+    for group in granting_groups:
+        group.patch_connectors(admin, {"exposures": [{
+            "connector_id": permission_id, "expected_revision": current["revision"],
+            "mode": "inherit" if target == "direct" else target,
+        }]})
+        if target == "direct":
+            del overrides[group.group_id]
+        else:
+            overrides[group.group_id] = {"mode": target}
+        updated = checked(admin.get(url))["exposure"]
+        assert updated == {"revision": current["revision"] + 1, "policy": {"mode": "direct", "groups": overrides}}
+        current = updated
     await asyncio.gather(*(_wait_for_listing(client, name, target) for client, name in workers))

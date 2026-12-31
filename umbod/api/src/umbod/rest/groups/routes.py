@@ -8,15 +8,16 @@ from umbod.core.groups import (
     Group, GroupManagementService, RegisterGroup,
     RegisterGroupMetadata, UpdateGroupMetadata, GroupNotFound, GroupRevisionConflict,
 )
-from umbod.core.groups.models import GroupLabel, GroupDescription
+from umbod.core.groups.models import GroupCatalogueEntry, GroupLabel, GroupDescription
+from umbod.core.groups.ports import GroupCatalogueReader
 from umbod.rest.pagination import PAGE_PARAMETERS, PAGE_RESPONSES, CollectionPage, Complete, Paging
-from .deps import get_group_management
+from .deps import get_group_catalogue, get_group_management
 
 
 class GroupListResponse(Model):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    groups: tuple[Group, ...]
+    groups: tuple[GroupCatalogueEntry, ...]
 
 
 class RegisterGroupRequest(RegisterGroup):
@@ -47,10 +48,10 @@ router = APIRouter(prefix="/groups", tags=["groups"])
 
 @router.get("", openapi_extra=PAGE_PARAMETERS, responses=PAGE_RESPONSES)
 async def list_groups(
-    management: Annotated[GroupManagementService, Depends(get_group_management)],
+    catalogue: Annotated[GroupCatalogueReader, Depends(get_group_catalogue)],
     paging: Paging,
-) -> CollectionPage[Group] | GroupListResponse:
-    groups = await management.list_groups()
+) -> CollectionPage[GroupCatalogueEntry] | GroupListResponse:
+    groups = await catalogue.list_catalogue()
     page = paging.select(groups, "admin.groups", parent="", caller="admin")
     return GroupListResponse(groups=groups) if isinstance(page, Complete) else page
 

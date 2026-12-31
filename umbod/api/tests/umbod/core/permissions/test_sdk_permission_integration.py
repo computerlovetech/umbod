@@ -7,17 +7,23 @@ import pytest_asyncio
 from pydantic import ValidationError
 
 from tests.persistence_runtime import prepared_inmemory_runtime
-from tests.support.connector_permissions import permission_grants
+from tests.support.explicit_group_grants import register_group_instance
 from tests.support.sdk_inventory import http_inventory, tool_capabilities
+from umbod.core.administrator.access import AdministratorAccess
+from umbod.core.administrator.connector_configuration.models import AdministratorPrincipal
+from umbod.core.agent_tokens import CreateAgent, create_agent_credential_service
+from umbod.core.credential_expiry import NeverExpires
+from umbod.core.group_grants import AgentGrantTarget
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
+from umbod.core.persistence import Database, DeleteQuery, Equals, TransactionMode
+from umbod.core.connectors.sdk.managed.schema import MANAGED_INVENTORY_TABLE, MANAGED_INVENTORY_CONNECTOR_ID
 from umbod.core.capabilities.domain import CapabilityKind
 from umbod.core.connectors.downstream_mcp.models import NoAuthConnectorDefinition
 from umbod.core.connectors.sdk.drafts import AdministratorDraftAuthor, DatabaseDraftStore, DraftAuthor, DraftReceipt, SdkConnectorDrafts
 from umbod.core.connectors.sdk.managed import DatabaseManagedConnectorStore
 from umbod.core.connectors.sdk.managed.catalog_store import DatabaseManagedConnectorCatalogStore
-from umbod.core.connectors.sdk.managed.ports import ManagedConnectorNotFound
 from umbod.core.connectors.sdk.managed.models import InactiveConnectorSnapshot, ManagedConnectorReceipt, SdkConnectorSubmission
-from umbod.core.groups import RegisterGroup
-from umbod.core.groups.stores.composition import create_group_management
+from umbod.core.groups import GroupInstance
 from umbod.core.identity.sdk import sdk_permission_id
 from umbod.core.permissions.domain import (
     AssignableCapabilityPermissionTarget,
@@ -27,21 +33,24 @@ from umbod.core.permissions.domain import (
     ConnectorCapabilityRef,
     ConnectorPermissionPatch,
     GroupPermissionSet,
-    UpdateGroupPermissionsRequest,
+    ConnectorPermissionPatchFailure,
+    ConnectorPermissionUpdate,
 )
-from umbod.core.permissions.factories import create_group_permission_store
-from umbod.core.permissions.management import GroupPermissionManagementService
+from umbod.core.permissions.factories import create_existing_group_permission_patcher, create_group_permission_store
+from umbod.core.permissions.management import ConnectorGrantManagementService, InvalidGrant
 from umbod.core.permissions.notifier import NoopPermissionChangeNotifier
 from umbod.core.permissions.sdk import SdkPermissionCatalog
-from umbod.core.permissions.ports import GroupPermissionStore
+from umbod.core.permissions.ports import ExistingGroupPermissionPatcher, GroupPermissionStore
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.publishing.store import ConnectorPublishingStore
 
 
 @dataclass(frozen=True)
 class SdkPermissions:
+    database: Database
     catalog: SdkPermissionCatalog
-    management: GroupPermissionManagementService
+    group: GroupInstance
+    patcher: ExistingGroupPermissionPatcher
     store: GroupPermissionStore
     publishing: ConnectorPublishingStore
     receipt: ManagedConnectorReceipt
@@ -74,10 +83,12 @@ async def sdk_permissions() -> AsyncIterator[SdkPermissions]:
         ))
         assert isinstance(receipt, ManagedConnectorReceipt)
         catalog = SdkPermissionCatalog(DatabaseManagedConnectorCatalogStore(database))
-        store = await create_group_permission_store(database)
-        management = GroupPermissionManagementService(store, catalog, NoopPermissionChangeNotifier())
-        await create_group_management(database).register_group(RegisterGroup(group_id="greetings"))
-        yield SdkPermissions(catalog, management, store, await create_connector_publishing_store(database), receipt, revision)
+        group = await register_group_instance(database, "greetings")
+        patcher = create_existing_group_permission_patcher(database, catalog, NoopPermissionChangeNotifier())
+        yield SdkPermissions(
+            database, catalog, group, patcher, await create_group_permission_store(database),
+            await create_connector_publishing_store(database), receipt, revision,
+        )
     finally:
         await runtime.shutdown()
 
@@ -98,15 +109,8 @@ async def test_inactive_submission_is_an_admin_permission_target(sdk_permissions
 async def test_sdk_grants_round_trip_without_publishing(sdk_permissions: SdkPermissions) -> None:
     permission_id = sdk_permissions.permission_id
     tool = ConnectorCapabilityRef(permission_id, "tool", "hallo_world")
-    management = sdk_permissions.management
-
-    result = await management.update_group_permissions(UpdateGroupPermissionsRequest(
-        group_id="greetings",
-        connectors=(),
-        capabilities=(CapabilityPermissionUpdate(tool, "enabled"),),
-    ))
-
-    assert result.status == "applied"
+    patch = ConnectorPermissionPatch((), (CapabilityPermissionUpdate(tool, "enabled"),))
+    assert await sdk_permissions.patcher.patch_existing_group(sdk_permissions.group, patch) == "applied"
     grants = await sdk_permissions.store.list_group_permissions("greetings")
     assert (grants.connector_ids, grants.capabilities) == ((), (tool,))
     assert not await sdk_permissions.publishing.is_published(str(sdk_permissions.receipt.connector_id))
@@ -114,44 +118,77 @@ async def test_sdk_grants_round_trip_without_publishing(sdk_permissions: SdkPerm
 
 
 @pytest.mark.asyncio
-async def test_managed_wildcard_rejects_mixed_creation_before_group_registration(
-    sdk_permissions: SdkPermissions,
-) -> None:
+async def test_managed_wildcard_rejects_mixed_batch(sdk_permissions: SdkPermissions) -> None:
     identity = sdk_permissions.permission_id
-    request = permission_grants("new", (identity,), (ConnectorCapabilityRef(identity, "tool", "hallo_world"),))
-    store = sdk_permissions.store
+    tool = ConnectorCapabilityRef(identity, "tool", "hallo_world")
+    patch = ConnectorPermissionPatch(
+        (ConnectorPermissionUpdate(identity, "enabled"),), (CapabilityPermissionUpdate(tool, "enabled"),),
+    )
 
-    result = await sdk_permissions.management.update_group_permissions(request)
+    result = await sdk_permissions.patcher.patch_existing_group(sdk_permissions.group, patch)
 
-    assert result.status == "rejected"
-    with pytest.raises(ManagedConnectorNotFound):
-        await store.update_group_permissions(request)
-    assert await store.list_group_permissions("new") == GroupPermissionSet("new", (), ())
-    assert "new" not in {group.group_id for group in await store.list_group_identifiers()}
+    assert result == ConnectorPermissionPatchFailure.UNSUPPORTED_RESOURCE_KIND
+    assert await sdk_permissions.store.list_group_permissions("greetings") == GroupPermissionSet("greetings", (), ())
 
 
 @pytest.mark.asyncio
 async def test_stale_inventory_cannot_grant_a_retained_key(sdk_permissions: SdkPermissions) -> None:
     store = sdk_permissions.store
     identity = sdk_permissions.permission_id
-    request = permission_grants("greetings", (), (ConnectorCapabilityRef(identity, "tool", "hallo_world"),))
-    current = await store.grant_targets(ConnectorPermissionPatch(request.connectors, request.capabilities))
+    tool = ConnectorCapabilityRef(identity, "tool", "hallo_world")
+    patch = ConnectorPermissionPatch((), (CapabilityPermissionUpdate(tool, "enabled"),))
+    current = await store.grant_targets(patch)
     assert set(current.managed_revisions) == {identity}
     stale = replace(current, managed_revisions={identity: "0" * 64})
-    assert not await store.write_validated_group_permissions(request, stale)
+    result = await store.write_existing_group_permissions(sdk_permissions.group, patch, stale)
+    assert result == ConnectorPermissionPatchFailure.CONNECTOR_NOT_FOUND
     assert (await store.list_group_permissions("greetings")).capabilities == ()
+
+
+@pytest.mark.asyncio
+async def test_agent_save_cannot_commit_after_sdk_inventory_changes(sdk_permissions: SdkPermissions) -> None:
+    database = sdk_permissions.database
+    principal = AdministratorPrincipal(memberships=("admins",))
+    access = AdministratorAccess("admins")
+    agent = await create_agent_credential_service(database, access, registry=DEFAULT_TARGET_REGISTRY).create(
+        principal, CreateAgent(display_name="Bot", memberships=(), expires_at=NeverExpires.NEVER)
+    )
+    target = AgentGrantTarget(kind="agent", agent_id=agent.metadata.agent_id)
+    tool = ConnectorCapabilityRef(sdk_permissions.permission_id, "tool", "hallo_world")
+    service = ConnectorGrantManagementService(database, access, sdk_permissions.catalog, registry=DEFAULT_TARGET_REGISTRY)
+    initial = await service.replace(principal, target, 0, (tool,))
+    assert initial.direct == (tool,)
+    cleared = await service.replace(principal, target, 1, ())
+
+    class ChangingInventory(SdkPermissionCatalog):
+        async def list_assignable_targets(self) -> AssignablePermissionTargets:
+            targets = await super().list_assignable_targets()
+            async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+                await session.delete(
+                    MANAGED_INVENTORY_TABLE,
+                    DeleteQuery(Equals(MANAGED_INVENTORY_CONNECTOR_ID, str(sdk_permissions.receipt.connector_id))),
+                )
+            return targets
+
+    racing = ConnectorGrantManagementService(
+        database, access, ChangingInventory(DatabaseManagedConnectorCatalogStore(database)),
+        registry=DEFAULT_TARGET_REGISTRY,
+    )
+    with pytest.raises(InvalidGrant, match="inventory changed"):
+        await racing.replace(principal, target, 2, (tool,))
+    assert await service.read(principal, target) == cleared
 
 
 @pytest.mark.asyncio
 async def test_staged_sdk_grant_can_be_revoked(sdk_permissions: SdkPermissions) -> None:
     tool = ConnectorCapabilityRef(sdk_permissions.permission_id, "tool", "hallo_world")
-    management = sdk_permissions.management
-    await management.update_group_permissions(permission_grants("greetings", (), (tool,)))
+    patcher = sdk_permissions.patcher
+    grant = ConnectorPermissionPatch((), (CapabilityPermissionUpdate(tool, "enabled"),))
+    revoke = ConnectorPermissionPatch((), (CapabilityPermissionUpdate(tool, "disabled"),))
+    assert await patcher.patch_existing_group(sdk_permissions.group, grant) == "applied"
     assert (await sdk_permissions.store.list_group_permissions("greetings")).capabilities == (tool,)
 
-    await management.update_group_permissions(UpdateGroupPermissionsRequest(
-        "greetings", (), (CapabilityPermissionUpdate(tool, "disabled"),),
-    ))
+    assert await patcher.patch_existing_group(sdk_permissions.group, revoke) == "applied"
 
     assert (await sdk_permissions.store.list_group_permissions("greetings")).capabilities == ()
 
@@ -162,13 +199,11 @@ async def test_sdk_grant_requires_an_exact_known_tool_key(
     sdk_permissions: SdkPermissions, capability_kind: CapabilityKind, key: str,
 ) -> None:
     tool = ConnectorCapabilityRef(sdk_permissions.permission_id, capability_kind, key)
-    management = sdk_permissions.management
+    patch = ConnectorPermissionPatch((), (CapabilityPermissionUpdate(tool, "enabled"),))
 
-    result = await management.update_group_permissions(UpdateGroupPermissionsRequest(
-        "greetings", (), (CapabilityPermissionUpdate(tool, "enabled"),),
-    ))
+    result = await sdk_permissions.patcher.patch_existing_group(sdk_permissions.group, patch)
 
-    assert result.status == "rejected"
+    assert result == ConnectorPermissionPatchFailure.CONNECTOR_CAPABILITY_NOT_FOUND
     assert (await sdk_permissions.store.list_group_permissions("greetings")).capabilities == ()
 
 

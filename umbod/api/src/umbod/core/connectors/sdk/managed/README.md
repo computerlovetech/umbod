@@ -39,7 +39,7 @@ description: Exact-revision submission, review, and application, administrator-o
 
 - [factory.py](./factory.py) — Checks readiness, authentication and any required setup receipt in the publication transaction.
 - [administration.py](./administration.py) — Keeps publication, activation, invocation policy and grants independent. Discards diagnostic results when the active revision or settings change.
-- [deletion_store.py](./deletion_store.py) — Blocks installed deletion and checks grants before removing an MCP-authored deployment without deleting draft history.
+- [deletion_store.py](./deletion_store.py) — Blocks installed deletion and checks grants before removing an MCP-authored deployment and target overrides without deleting draft history.
 - [catalog.py](./catalog.py) — Reads submitted connectors, configuration and active revisions, and validates settings.
 - [availability.py](./availability.py) — Records discovery changes in the transaction that changes installed availability.
 - [catalog_models.py](./catalog_models.py) — Publication history, source origin, form descriptors and configuration state.

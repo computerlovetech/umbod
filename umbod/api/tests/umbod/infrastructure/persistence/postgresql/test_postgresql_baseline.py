@@ -11,6 +11,8 @@ from tests.umbod.infrastructure.persistence.historical_connectors import (
 )
 from tests.umbod.infrastructure.persistence.review_upgrade import V6_REVIEWS, assert_reviews_preserved
 from umbod.infrastructure.persistence.migrations import apply_migrations
+from umbod.infrastructure.persistence.migrations.grant_scopes import SCOPED_TABLES
+from umbod.infrastructure.persistence.postgresql.grant_targets import KIND_CHECK, grant_ddl
 from umbod.infrastructure.persistence.migrations.sdk_connectors import SDK_TABLES
 from umbod.infrastructure.persistence.postgresql.migrations import PostgreSQLMigrationHistory
 from umbod.infrastructure.persistence.postgresql.sdk_connectors import primary_key_name
@@ -45,6 +47,8 @@ def test_migrations_match_application_table_ddl() -> None:
 
     def current(name: str, definition: sql.SQL) -> str:
         table = SDK_TABLES.get(name, name)
+        if name == "agent_credentials":
+            definition = sql.SQL(definition.as_string().replace('"group_instance_id" TEXT COLLATE pg_catalog."C" NOT NULL, ', ""))
         return create_table("snapshot", table, definition).as_string().replace(primary_key_name(name), primary_key_name(table))
 
     reviews = (
@@ -54,22 +58,21 @@ def test_migrations_match_application_table_ddl() -> None:
         .replace("__umbod_pk_633ff9b01c0b6ce9cf8a3814bd835bce", "__umbod_pk_ac2f1d506c6e91ccc2f639f405c88960")
     )
     definitions = (*TABLE_DEFINITIONS, V3_SUBSCRIPTION_GRANTS, V4_SKILL_SOURCE_SETUPS, V5_PERSONAL_TOOL_CATALOGUE, V5_DATA_MIGRATIONS)
-    assert (
+    assert {
         *(
-            current(name, definition).replace(
-                'CONSTRAINT "__umbod_pk_5bbc0d1c8c02ce217e196b8bdd712034"',
-                '"grant_id" TEXT COLLATE pg_catalog."C" NOT NULL, CONSTRAINT "__umbod_pk_5bbc0d1c8c02ce217e196b8bdd712034"',
-            )
-            for name, definition in definitions if name not in HISTORICAL_ROWS
+            current(name, definition)
+            for name, definition in definitions
+            if name not in HISTORICAL_ROWS and name not in ("explicit_group_grants", "mcp_group_capability_permissions", "skill_group_grants")
         ),
         reviews,
         *(current(name, definition) for name, definition in V8_INSTALLED_CONNECTORS),
         current(*V11_WEBHOOKS),
         current(*V12_BOUNDARIES),
-    ) == tuple(
+        *(grant_ddl("snapshot", table).as_string().replace(KIND_CHECK, "") for table in SCOPED_TABLES),
+    } == {
         compiler.create_table(table).statement.as_string()
         for table in APPLICATION_PERSISTENCE_TABLES
-    )
+    }
 
 
 def test_baseline_table_ddl_remains_frozen_when_compiler_changes() -> None:

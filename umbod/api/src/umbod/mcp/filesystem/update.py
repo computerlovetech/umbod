@@ -14,7 +14,7 @@ from .errors import filesystem_operation
 from .nodes.links import file_link_result
 from .nodes.models import FilesystemNodeSummary
 from .ports import FilesystemCallerCapture, FilesystemServiceFactory
-from .nodes.enrichment import enrich_projected_nodes
+from .nodes.enrichment import enrich_nodes
 
 
 class UpdateNodeCommand(NodeChanges):
@@ -33,15 +33,15 @@ class FilesystemUpdateNodeTool(Tool):
                 "Atomically update a file or directory name, parent or metadata with its current revision. "
                 "Provide at least one of name, parent_id or metadata; empty updates are invalid. "
                 "Omitted fields and bytes are preserved. Requires discover and write on the item; "
-                "moving also requires discover and write on both current and destination directories. "
+                "renaming also requires discover and write on the parent. Moves require discover and write on both parents and the entire subtree. "
                 "Moves must stay within the same namespace and permission boundary. Independent directories and their ancestors cannot be moved. Direct grants are preserved. "
-                "Before moving, warn that recursive folder access follows the destination and may change the audience. "
+                "Moves cannot change inherited recursive folder access. "
                 "Namespace root metadata may change, but roots cannot be renamed or moved. "
                 "An empty attributes.description clears the description. Returns file resource links when discover access remains. "
                 "view_url opens the authenticated Umbod browser view, not a public share, download, or MCP resource read; null when discovery is lost. "
-                "Permissions and visibility reflect the committed update transaction; later policy changes require fresh inspection. "
-                "A successful update may return can_discover=false if discovery is revoked concurrently; "
-                "the update is complete and must not be retried for that reason."
+                "Permissions and visibility are rechecked after the update; later policy changes require fresh inspection. "
+                "If access is revoked (can_discover=false), a completed update may return an error instead of node details. "
+                "Inspect the current state before retrying."
             ),
             parameters=UpdateNodeCommand.model_json_schema(),
             output_schema=FilesystemNodeSummary.model_json_schema(),
@@ -60,7 +60,7 @@ class FilesystemUpdateNodeTool(Tool):
                 caller, command.node_id, command.to_core_patch(), expected_revision=command.expected_revision,
             )
             operation_completed()
-            result = (await enrich_projected_nodes(self._services.sharing(), caller, [node], self._services.view_url))[0]
+            [result] = await enrich_nodes(self._services, caller, [node])
             return file_link_result(
                 result, [result] if result.permissions.can_discover else [], result.model_dump_json(), self._services.read_max_bytes(),
             )

@@ -39,6 +39,10 @@ class InternalToolProvider:
         self._visibility = visibility
         self._enabled = enabled
 
+    @property
+    def owner(self) -> BuiltinProvider:
+        return self._owner
+
     async def configured_tool_name_claims(self) -> tuple[str, ...]:
         return tuple(sorted(tool.name for tool in await self._registered_tools()))
 

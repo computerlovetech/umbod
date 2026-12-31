@@ -3,10 +3,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 vi.mock('#lib/components/feedback/index.js', () => ({ useToast: (): object => ({}) }));
 import { flushSync, mount, tick, unmount } from 'svelte';
 import GroupPermissionsManager from './GroupPermissionsManager.svelte';
-import { InMemoryGroupPermissionsLoader } from './group-permissions-loader';
 import type { GroupPermissionSet } from '#lib/admin/group-permissions.js';
-import { GroupPermissionsState, type GroupPermissionsInitialData } from './group-permissions-state.svelte';
-import type { GroupPermissionsSaver } from './group-permissions-saver';
+import { GroupPermissionsState } from './group-permissions-state.svelte';
+import { connectorDefaults, InMemoryGroupPermissionsLoader, recipient, loadedGroupEditor, type GroupEditorData } from './group-editor.test-support';
+import type { GroupTargetGrants } from '#lib/admin/permission-targets.js';
 
 let component: ReturnType<typeof mount> | undefined;
 
@@ -16,15 +16,10 @@ afterEach(async (): Promise<void> => {
   document.body.replaceChildren();
 });
 
-function initialData(): GroupPermissionsInitialData {
+function initialData(): GroupEditorData {
   return {
-    groups: [
-      { groupId: 'a', label: 'Operators', description: 'Original description', revision: 1 },
-      { groupId: 'b', label: 'Readers', description: 'Reader description', revision: 1 }
-    ],
-    preloadedGroup: { groupId: 'a', groupInstance: 'instance-a', connectorIds: [], capabilities: [] },
-    assignableTargets: [{ id: 'reports', displayName: 'Reports', description: '', capabilities: [] }],
-    exactMatchGuidance: ''
+    snapshot: { groupId: 'a', groupInstance: 'instance-a', connectorIds: [], capabilities: [] },
+    assignableTargets: [{ ...connectorDefaults, id: 'reports', displayName: 'Reports', capabilities: [] }]
   };
 }
 
@@ -41,20 +36,22 @@ describe('unavailable connector removal interactions', () => {
         { connectorId: 'other', kind: 'resource', key: 'file' }
       ]
     };
-    initial.preloadedGroup = { ...saved, groupInstance: 'instance-a' };
     const canonical: GroupPermissionSet = {
       ...saved,
       connectorIds: ['reports', 'other'],
       capabilities: saved.capabilities.filter((capability) => capability.connectorId !== 'retired')
     };
-    const loader = new InMemoryGroupPermissionsLoader(new Map([['a', { ...canonical, groupInstance: 'instance-a' }]]), initial.assignableTargets, [
+    const groups = new Map([['a', { ...saved, groupInstance: 'instance-a' }]]);
+    const loader = new InMemoryGroupPermissionsLoader(groups, initial.assignableTargets, [
       { id: 'retired', displayName: 'Retired search', publicationStatus: 'unpublished' }
     ]);
-    const save = vi.fn<GroupPermissionsSaver['save']>(async () => {
-      if (outcome === 'failure') throw new Error('Unavailable');
-      return 'saved';
+    const save = vi.fn<GroupTargetGrants['patchGroupConnectors']>(() => {
+      if (outcome === 'failure') return Promise.reject(new Error('Unavailable'));
+      groups.set('a', { ...canonical, groupInstance: 'instance-a' });
+      return Promise.resolve();
     });
-    const state = new GroupPermissionsState(initial, null, null, loader, { save });
+    const state = new GroupPermissionsState(recipient(), loader, { patchGroupConnectors: save });
+    await vi.waitFor(() => expect(state.editorStatus).toBe('ready'));
     const target = document.createElement('div');
     document.body.append(target);
     component = mount(GroupPermissionsManager, { target, props: { state } });
@@ -79,34 +76,35 @@ describe('unavailable connector removal interactions', () => {
     await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(1));
     await vi.waitFor(() => expect(state.saving).toBe(false));
     await tick();
-    expect(save).toHaveBeenCalledWith('a', 'instance-a', {
+    expect(save).toHaveBeenCalledWith(recipient(), { operation: 'patch_connectors',
       connectors: [{ connector_id: 'retired', permission_status: 'disabled' }],
       capabilities: [
         { connector_id: 'retired', capability_kind: 'prompt', capability_key: 'summarize', permission_status: 'disabled' },
         { connector_id: 'retired', capability_kind: 'tool', capability_key: 'search', permission_status: 'disabled' }
       ]
     });
-    expect(state.selectedPermissionSet).toEqual(canonical);
+    expect([...state.selectedConnectorIds]).toEqual(canonical.connectorIds);
+    for (const grant of canonical.capabilities) expect(state.capabilityIsGranted(grant)).toBe(true);
     expect(target.querySelector('button[aria-label="Remove saved grants for Retired search"]')).toBeNull();
     if (outcome === 'success') {
       expect(target.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
       expect(state.hasUnsavedChanges).toBe(false);
-      expect(state.groups.find((group) => group.groupId === 'a')).toEqual(canonical);
+      expect(groups.get('a')).toMatchObject(canonical);
     } else {
       expect(target.querySelector('[role="status"]')?.getAttribute('aria-label')).toContain('Permissions could not be saved');
       expect(submit.disabled).toBe(false);
       expect(state.hasUnsavedChanges).toBe(true);
-      expect(state.groups.find((group) => group.groupId === 'a')).toEqual(saved);
+      expect(groups.get('a')).toMatchObject(saved);
     }
     state.dispose();
   });
 });
 
 describe('inline connector access', () => {
-  it('provides a separate access switch and disclosure per connector', (): void => {
+  it('provides a separate access switch and disclosure per connector', async (): Promise<void> => {
     const initial = initialData();
-    initial.assignableTargets.push({ id: 'calendar', displayName: 'Shared Calendar', description: '', capabilities: [] });
-    const state = new GroupPermissionsState(initial, null, null);
+    initial.assignableTargets.push({ ...connectorDefaults, id: 'calendar', displayName: 'Shared Calendar', capabilities: [] });
+    const state = await loadedGroupEditor(initial);
     component = mount(GroupPermissionsManager, { target: document.body, props: { state } });
     flushSync();
 
@@ -123,12 +121,12 @@ describe('inline connector access', () => {
     state.dispose();
   });
 
-  it('shows decorative icons and falls back to initials without changing connector names', (): void => {
+  it('shows decorative icons and falls back to initials without changing connector names', async (): Promise<void> => {
     const initial = initialData();
     const url = 'https://example.com/reports.svg';
     initial.assignableTargets[0].iconUrl = url;
-    initial.assignableTargets.push({ id: 'calendar', displayName: 'Shared Calendar', description: '', iconUrl: '', capabilities: [] });
-    const state = new GroupPermissionsState(initial, null, null);
+    initial.assignableTargets.push({ ...connectorDefaults, id: 'calendar', displayName: 'Shared Calendar', capabilities: [] });
+    const state = await loadedGroupEditor(initial);
     const target = document.createElement('div');
     document.body.append(target);
     component = mount(GroupPermissionsManager, { target, props: { state } });
@@ -150,12 +148,11 @@ describe('inline connector access', () => {
 
   it('requires an explicit capability selection after granting connector access', async (): Promise<void> => {
     const initial = initialData();
-    initial.assignableTargets[0].exposure = { revision: 0, policy: { mode: 'direct', groups: {} } };
     initial.assignableTargets[0].capabilities = [
       { kind: 'tool', key: 'read', label: 'Read reports', description: '' },
       { kind: 'tool', key: 'write', label: 'Write reports', description: '' }
     ];
-    const state = new GroupPermissionsState(initial, null, null);
+    const state = await loadedGroupEditor(initial);
     const target = document.createElement('div');
     document.body.append(target);
     component = mount(GroupPermissionsManager, { target, props: { state } });
@@ -188,46 +185,5 @@ describe('inline connector access', () => {
     expect(details.hidden).toBe(true);
     expect(target.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled).toBe(true);
     state.dispose();
-  });
-});
-
-describe('reactive permission catalogue integration', () => {
-  it('retains staged detail through catalogue changes and clears controls when the selected group is removed', async (): Promise<void> => {
-    const initial = initialData();
-    const state = new GroupPermissionsState(initial, null, null);
-    const target = document.createElement('div');
-    document.body.append(target);
-    component = mount(GroupPermissionsManager, { target, props: { state } });
-    flushSync();
-    const granted = target.querySelector<HTMLInputElement>('input[aria-label="Access to Reports"]')!;
-    const save = target.querySelector<HTMLButtonElement>('button[type="submit"]')!;
-    const form = target.querySelector('form');
-    expect(granted.checked).toBe(false);
-    expect(save.disabled).toBe(true);
-    granted.click();
-    await tick();
-    const draft = state.selectedPermissionChangesJson;
-    expect(draft).toContain('enabled');
-    expect(draft).toContain('reports');
-    expect(granted.checked).toBe(true);
-    expect(save.disabled).toBe(false);
-    const renamed = { ...initial.groups[0], label: 'Renamed operators', description: 'New description', revision: 2 };
-    const added = { groupId: 'c', label: 'Auditors', description: 'Audit description', revision: 1 };
-    state.synchronizeCatalogue([renamed, added]);
-    await tick();
-    expect(state.selectedPermissionChangesJson).toBe(draft);
-    expect(target.querySelector('input[aria-label="Access to Reports"]')).toBe(granted);
-    expect(granted.checked).toBe(true);
-    expect(target.querySelector('button[type="submit"]')).toBe(save);
-    expect(save.disabled).toBe(false);
-    expect(target.querySelector('form')).toBe(form);
-    state.synchronizeCatalogue([added]);
-    await tick();
-    expect(state.selectedGroupId).toBeNull();
-    expect(state.selectedPermissionChangesJson).toBe(JSON.stringify({ connectors: [], capabilities: [] }));
-    expect(target.querySelector('input[type="checkbox"]')).toBeNull();
-    expect(target.querySelector('button[type="submit"]')).toBeNull();
-    expect(target.querySelector('form')).toBeNull();
-    expect(target.textContent).toContain('Select a group to edit permissions');
   });
 });

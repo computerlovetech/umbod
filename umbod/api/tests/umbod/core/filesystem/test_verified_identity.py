@@ -37,7 +37,7 @@ async def test_only_upstream_verified_provenance_resolves(provenance: Authentica
         caller=CallerContext(
             authentication=provenance,
             subject=UnavailableSubject(kind="unavailable")
-            if provenance in {AuthenticationProvenance.UNAVAILABLE, AuthenticationProvenance.AGENT_CREDENTIAL}
+            if provenance in {AuthenticationProvenance.UNAVAILABLE, AuthenticationProvenance.MANAGED_CREDENTIAL}
             else SubjectIdentity(issuer=DeclaredIssuer(value="issuer"), subject="alice"),
         ),
         groups=GroupMembership(group_ids=("team",)),

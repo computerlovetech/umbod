@@ -6,14 +6,14 @@ import jwt
 from starlette.applications import Starlette
 
 from tests.persistence_runtime import prepared_inmemory_runtime
-from tests.support.connector_permissions import permission_grants
+from tests.support.connector_permissions import register_group_with_grants
+from umbod.core.groups import GroupInstance
 from tests.support.tool_exposure import seed_provider_exposure
 from tests.umbod.mcp.integration.managed_source import ManagedSource, deploy_source
 from umbod.config import InMemoryConnectorStoreConfig
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.core.activation import ActivationStatus
 from umbod.core.permissions.domain import ConnectorCapabilityRef
-from umbod.core.permissions.factories import create_group_permission_store
 from umbod.core.tool_exposure import ProviderExposureMap
 from umbod.mcp.context import PublicAppConfig, PublicAppRuntimeContext
 from umbod.mcp.public_app import (
@@ -61,7 +61,7 @@ async def build_public_app(
     | Callable[[str], ProviderExposureMap] = "direct",
     *,
     tool_status: ActivationStatus = ActivationStatus.ENABLED,
-) -> tuple[Starlette, str, PublicAppRuntimeContext, ManagedSource]:
+) -> tuple[Starlette, str, PublicAppRuntimeContext, ManagedSource, GroupInstance]:
     token = jwt.encode(
         {"email": "agent@example.com", "groups": ["agents"]}, key="", algorithm="none"
     )
@@ -93,17 +93,12 @@ async def build_public_app(
     if callable(exposure_mode):
         await seed_provider_exposure(database, exposure_mode(echo.identity))
     ciphers = ConnectorCiphers.from_settings(settings.connector_security)
-    permission_store = await create_group_permission_store(database)
-    await permission_store.update_group_permissions(
-        permission_grants(
-            group_id="agents",
-            connector_ids=(),
-            capabilities=(
-                ConnectorCapabilityRef(echo.identity, "tool", "echo_message"),
-                ConnectorCapabilityRef(echo.identity, "prompt", "repeat_message"),
-                ConnectorCapabilityRef(echo.identity, "resource_template", "echo://messages/{message}"),
-            ),
-        )
+    group = await register_group_with_grants(
+        database, "agents", (), (
+            ConnectorCapabilityRef(echo.identity, "tool", "echo_message"),
+            ConnectorCapabilityRef(echo.identity, "prompt", "repeat_message"),
+            ConnectorCapabilityRef(echo.identity, "resource_template", "echo://messages/{message}"),
+        ),
     )
     config = PublicAppConfig(
         settings=settings,
@@ -123,4 +118,5 @@ async def build_public_app(
         token,
         context,
         echo,
+        group,
     )

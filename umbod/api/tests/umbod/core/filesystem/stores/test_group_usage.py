@@ -2,6 +2,7 @@ from uuid import uuid4
 
 import pytest
 
+from tests.support.filesystem.sharing_policy import seed_legacy_grant
 from tests.support.groups import delete_group
 from umbod.core.groups import GroupDeleted
 from umbod.core.filesystem.models import (
@@ -11,14 +12,14 @@ from umbod.core.filesystem.models import (
     Principal,
     PrincipalType,
 )
+from tests.support.explicit_group_grants import register_group_instance
 from umbod.core.filesystem.namespaces import (
     CreateSharedNamespace,
-    NamespaceGroupAccess,
+    NamespaceAccessChange,
     SharedNamespaceView,
 )
 from umbod.core.filesystem.stores.access_control import (
     DatabaseAccessControl,
-    SessionAccessControl,
     grant_key,
 )
 from umbod.core.filesystem.stores.group_usage import FilesystemGroupUsage
@@ -48,6 +49,7 @@ async def test_group_acl_from_any_issuer_blocks_group_deletion_but_user_acl_does
     permissions: set[Permission],
 ) -> None:
     database = filesystem_runtime.database
+    await create_group_management(database).register_group(RegisterGroup(group_id="team"))
     access = DatabaseAccessControl(database)
     node_id = uuid4()
     group = Principal(type=PrincipalType.GROUP, issuer="other-issuer", id="team")
@@ -80,6 +82,7 @@ async def test_group_ownership_alone_blocks_group_deletion(
     filesystem_runtime: PersistenceRuntime,
 ) -> None:
     database = filesystem_runtime.database
+    await create_group_management(database).register_group(RegisterGroup(group_id="team"))
     await DatabaseAccessControl(database).set_owner(
         Ownership(
             node_id=uuid4(),
@@ -95,14 +98,12 @@ async def test_namespace_assignment_short_circuits_node_acl_and_ownership_reads(
     filesystem_runtime: PersistenceRuntime,
 ) -> None:
     database = filesystem_runtime.database
-    await create_group_management(database).register_group(
-        RegisterGroup(group_id="team")
-    )
+    group = await register_group_instance(database, "team")
     view = await DatabaseNamespaceRegistry(database).create(
         CreateSharedNamespace(
             name="Shared",
             description="",
-            groups=[NamespaceGroupAccess(group_id="team", access="read")],
+            access_changes=[NamespaceAccessChange(**group.model_dump(), access="read")],
         ),
         "other-issuer",
     )
@@ -124,7 +125,8 @@ async def test_unregistered_legacy_acl_still_blocks_deletion_in_same_transaction
     async with filesystem_runtime.database.session(
         mode=TransactionMode.SERIALIZED_WRITE
     ) as session:
-        await SessionAccessControl(session).upsert_registered_grant(
+        await seed_legacy_grant(
+            session,
             AccessGrant(
                 node_id=uuid4(),
                 principal=Principal(

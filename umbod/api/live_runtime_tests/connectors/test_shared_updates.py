@@ -15,7 +15,7 @@ from fastmcp import Client
 
 from live_runtime_tests.support.deletion import delete_downstream, workspace_client
 from live_runtime_tests.support.echo import installed_echo
-from tests.support.connector_grant_http import patch_connector_grants
+from live_runtime_tests.support.group_target import group_target
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.mcp import checked, mcp_client, proxy_token
 
@@ -86,12 +86,13 @@ async def test_downstream_endpoint_does_not_inherit_public_echo_access(
     grant = {"connector_id": identifier, **capability}
     with workspace_client(runtime_endpoints) as api:
         echo = installed_echo(api)
+        target = group_target(api, "admin")
         checked(api.post(f"{endpoint}/publish"))
         try:
             checked(api.patch(f"{endpoint}/capabilities?include=tools", json={"operations": [{
                 "operation": "set_capability_activation", **capability, "activation_status": "enabled",
             }]}))
-            patch_connector_grants(api, "admin", {"capabilities": [{**grant, "permission_status": "enabled"}]})
+            target.patch_connectors(api, {"capabilities": [{**grant, "permission_status": "enabled"}]})
             arguments = {"message": "scoped"}
             async with mcp_client(public, token) as client:
                 async with asyncio.timeout(15):
@@ -107,7 +108,7 @@ async def test_downstream_endpoint_does_not_inherit_public_echo_access(
                 denied = await client.call_tool(echo.tool, arguments, raise_on_error=False)
                 assert denied.is_error and not denied.structured_content
         finally:
-            patch_connector_grants(api, "admin", {"capabilities": [{**grant, "permission_status": "disabled"}]})
+            target.patch_connectors(api, {"capabilities": [{**grant, "permission_status": "disabled"}]})
             checked(api.post(f"{endpoint}/unpublish"))
 
 

@@ -14,6 +14,7 @@ from umbod.core.access_logging.adapters.routing import RegisteredRouteTemplates
 from umbod.core.callers import AuthenticationProvenance
 from umbod.core.filesystem import ByteStream, ContentDriver, NodeMetadata
 from umbod.core.filesystem.content.grants import DownloadGrants
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.rest.authentication.caller import caller_context_from_claims
 from umbod.rest.filesystem.deps import (
     get_filesystem_content, get_filesystem_content_driver, get_filesystem_identity_resolver, get_filesystem_upload_limit,
@@ -158,7 +159,7 @@ def test_delegation_streams_instead_of_signing_and_checks_revision_before_readin
     http = filesystem_http
     runtime = http.runtime
     content = get_filesystem_content(
-        runtime.persistence_runtime.database, get_filesystem_identity_resolver(runtime), direct_driver,
+        runtime.persistence_runtime.database, get_filesystem_identity_resolver(runtime, registry=DEFAULT_TARGET_REGISTRY), direct_driver,
         get_filesystem_upload_limit(runtime),
     )
 

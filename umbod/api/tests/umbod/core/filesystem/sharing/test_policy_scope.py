@@ -1,5 +1,7 @@
 import asyncio
 
+from umbod.core.groups import RegisterGroup
+
 import pytest
 from pydantic import ValidationError
 
@@ -30,6 +32,7 @@ async def test_read_scope_changes_only_projection_and_summary_uses_same_projecti
     context = user_context
     identifier = await observe(context.directory, "issuer", " recipient ")
     await context.service.share(caller(), context.node.id, user_command(identifier, Permission.READ))
+    await context.groups.register_group(RegisterGroup(group_id="team"))
     await context.policies.add_grant(AccessGrant(
         node_id=context.node.id, principal=Principal(type=PrincipalType.GROUP, issuer="issuer", id="team"),
         permissions={Permission.WRITE}, recursive=False,
@@ -54,6 +57,8 @@ async def test_replacement_changes_selected_type_only_and_empty_clear_preserves_
     context = user_context
     identifier = await observe(context.directory, "issuer", " recipient ")
     await context.service.share(caller(), context.node.id, user_command(identifier, Permission.READ))
+    for group_id in ("team", "recursive"):
+        await context.groups.register_group(RegisterGroup(group_id=group_id))
     group = team_command()
     await context.policies.add_grant(AccessGrant(
         node_id=context.node.id, principal=Principal(type=PrincipalType.GROUP, issuer="issuer", id="team"),

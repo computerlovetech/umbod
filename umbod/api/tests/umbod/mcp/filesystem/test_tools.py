@@ -221,13 +221,16 @@ async def test_discovery_schemas_validate_filesystem_argument_shapes(
             for operation in ("ls", "tree", "stat")
             for target in ({"type": "root"}, {"type": "path", "path": "/a//b/"},
                            {"type": "node", "node_id": identifier})
-        ] + [{"operation": "home"}, {"operation": "namespaces"}],
+        ] + [{"operation": "home"}, {"operation": "namespaces"}, {"operation": "shared_with_me"}],
         "filesystem_search_sharing_recipients": [{"node_id": identifier, "query": " Alice "}],
         "filesystem_share": [
             {"node_id": identifier, "recipient": {"type": kind, key: identifier},
              "permissions": ["read"]}
             for kind, key in (("group", "group_id"), ("user", "user_id"))
-        ],
+        ] + [{
+            "node_id": identifier, "recipient": {"type": "managed", "target": {"kind": "service", "target_id": "a" * 32}},
+            "permissions": ["discover", "read", "write", "delete", "share"],
+        }],
     }
     directory = schemas["create_filesystem_directory"]
     assert directory["properties"]["inheritance"]["default"] == "inherit"

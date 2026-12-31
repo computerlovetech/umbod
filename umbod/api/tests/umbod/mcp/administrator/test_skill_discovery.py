@@ -8,6 +8,7 @@ from mcp.types import Tool
 
 from tests.support.skill_grant_persistence import preview_skills, publish_skills, register_skill_group
 from tests.support.skill_snapshot_persistence import configure_skill_source
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.persistence import Database
 from umbod.core.skills.snapshot_store import DatabaseSkillSnapshotStore
 from umbod.mcp.telemetry import McpTelemetryDependencies
@@ -34,7 +35,7 @@ async def _catalogue(client: Client[Any], **filters: object) -> dict[str, Any]:
 
 
 async def _publish(database: Database) -> None:
-    store = DatabaseSkillSnapshotStore(database)
+    store = DatabaseSkillSnapshotStore(database, registry=DEFAULT_TARGET_REGISTRY)
     source = await configure_skill_source(database)
     await publish_skills(store, source, "private-content", "triage", "review")
     await preview_skills(store, source, "pending-content", "draft")

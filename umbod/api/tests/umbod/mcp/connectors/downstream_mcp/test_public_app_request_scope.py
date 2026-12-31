@@ -1,3 +1,4 @@
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
 from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory
@@ -17,9 +18,8 @@ from umbod.core.persistence import Database
 from tests.umbod.mcp.test_http_transport import initialize_session
 from tests.support.tool_exposure import seed_provider_exposure
 from umbod.core.tool_exposure import ExposureDefaults, Exposure, ProviderExposure
-from tests.support.connector_permissions import permission_grants
+from tests.support.connector_permissions import register_group_with_grants
 from umbod.core.permissions.domain import ConnectorCapabilityRef
-from umbod.core.permissions.factories import create_group_permission_store
 from tests.persistence_runtime import prepared_inmemory_runtime
 import asyncio
 import json
@@ -129,6 +129,7 @@ async def test_proxy_request_scope_does_not_leak_into_direct_root_tools_list(
         persistence_runtime.database, create_content_driver(InMemoryContentConfig(type="inmemory")),
         1024, "https://issuer", "https://api.example", 1024, site_base_url="https://admin.example",
         resolver=VerifiedIdentityResolver(), download_issuer=DownloadGrants.production("test-download-secret-for-mcp-only"),
+        registry=DEFAULT_TARGET_REGISTRY,
     )
     home = await services.homes().get_or_provision(snapshot)
     browsing = services.browsing()
@@ -206,10 +207,9 @@ class ExecutionRecorder:
 
 
 async def _grant_search(context: PublicAppRuntimeContext, group: str) -> None:
-    store = await create_group_permission_store(context.persistence_runtime.database)
-    await store.update_group_permissions(permission_grants(
-        group, (CONNECTOR_ID,), (ConnectorCapabilityRef(CONNECTOR_ID, "tool", "search_tools"),),
-    ))
+    await register_group_with_grants(
+        context.persistence_runtime.database, group, (CONNECTOR_ID,), (ConnectorCapabilityRef(CONNECTOR_ID, "tool", "search_tools"),),
+    )
     context.group_permission_runtime_state.grant_connector(group, CONNECTOR_ID)
     context.group_permission_runtime_state.grant_tool(group, CONNECTOR_ID, 'search_tools')
 

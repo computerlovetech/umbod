@@ -1,7 +1,8 @@
 from enum import StrEnum
+from operator import not_
 from typing import Literal, Self
 
-from pydantic import ConfigDict, model_validator
+from pydantic import ConfigDict, Field, model_validator
 
 from umbod.proxies import Model
 
@@ -12,7 +13,7 @@ class AuthenticationProvenance(StrEnum):
     LOCAL_SIMULATION = "local_simulation"
     LOCAL_SEMANTIC = "local_semantic"
     LOCAL_TEST = "local_test"
-    AGENT_CREDENTIAL = "agent_credential"
+    MANAGED_CREDENTIAL = "agent_credential"
     UNAVAILABLE = "unavailable"
 
 
@@ -63,7 +64,7 @@ class CallerContext(Model):
     @model_validator(mode="after")
     def validate_authentication(self) -> Self:
         if self.authentication in {
-            AuthenticationProvenance.AGENT_CREDENTIAL,
+            AuthenticationProvenance.MANAGED_CREDENTIAL,
             AuthenticationProvenance.UNAVAILABLE,
         } and isinstance(self.subject, SubjectIdentity):
             raise ValueError("Authentication provenance cannot establish a human subject")
@@ -75,3 +76,4 @@ class CallerSnapshot(Model):
 
     caller: CallerContext
     groups: GroupMembership
+    direct_grants_allowed: bool = Field(default=False, strict=True, exclude_if=not_)

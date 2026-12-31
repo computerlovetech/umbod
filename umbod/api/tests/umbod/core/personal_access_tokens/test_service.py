@@ -269,7 +269,7 @@ async def test_management_rejects_untrusted_authentication(
     untrusted = CallerContext(
         authentication=authentication,
         subject=UnavailableSubject(kind="unavailable")
-        if authentication in {AuthenticationProvenance.UNAVAILABLE, AuthenticationProvenance.AGENT_CREDENTIAL}
+        if authentication in {AuthenticationProvenance.UNAVAILABLE, AuthenticationProvenance.MANAGED_CREDENTIAL}
         else caller.subject,
     )
     with pytest.raises(UntrustedPersonalAccessTokenCaller):

@@ -1,28 +1,38 @@
+from collections.abc import AsyncIterator, Mapping
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 
 from umbod.core.callers import CallerSnapshot
-from umbod.core.identity_directory.user_models import (
-    ObservedUserNotFound, ObservedUserProfile, UserSearchDenied, UserSearchQuery, normalized_name,
-)
-from umbod.core.identity_directory.users import ObservedUserService
+from umbod.core.identity_directory.user_models import UserSearchQuery, normalized_name
 
 from ..authorization import (
-    FilesystemIdentityResolver, ObservedUserPrincipalResolver, PermissionDenied, ResolvedIdentity,
+    FilesystemIdentityResolver, PermissionDenied, ResolvedIdentity,
     UnresolvedIdentity,
 )
+from ..authorization.managed import (
+    FilesystemCaller, FilesystemIdentity, ManagedFilesystemCaller, ManagedNamespaceIdentity, authorized_identity,
+)
+from ..authorization.service import managed_visible_nodes, resolved_access
 from ..errors import RevisionConflict
-from ..authorization.service import resolved_access
-from ..models import AccessGrant, NodeId, NodeKind, Ownership, Permission, Principal, PrincipalType
+from ..models import AccessGrant, NodeId, NodeKind, Ownership, Permission, Principal, PrincipalType, managed_principal
+from ..ports import SessionAccess
+from .directory import SharingUsers
 from .errors import InvalidSharingPolicy, SharingPolicyUnavailable
 from .models import (
+    ALL_RECIPIENT_TYPES, ManagedSharingTarget, ManagedSharingRecipient, recipient_key,
     EligibleSharingGroup, EligibleSharingGroups, NodePolicyView, NodePolicyState,
     NodeSharingSummaries, NodeSharingSummary, ReplaceNodePolicy, SetDirectoryInheritance,
     RestrictedNodeSharingSummary, ShareableNodeSharingSummary, ShareNodePolicy, ShareNodeResult,
     GroupSharingTarget, GroupSharingRecipient, UserSharingRecipient, SharingRecipient,
     SharingTarget, SharingScope, SharingRecipientSearchQuery, SharingRecipientSearchResult,
 )
-from .ports import SharingSession, SharingTransactions
-from .projection import PolicyProjection, manageable_direct_grant, project_policy
+from .ports import SharingDirectory, SharingReader, SharingSession, SharingTransactions
+from .projection import (
+    PolicyProjection, bind_recipients, local_managed_targets, project_grants, project_policy,
+)
+
+
+_SEARCH_LIMIT = 50
 
 
 @dataclass(frozen=True)
@@ -42,13 +52,21 @@ class SharingService:
         self._issuer = issuer
 
     async def _identity(self, snapshot: CallerSnapshot) -> ResolvedIdentity:
+        if not isinstance(snapshot, CallerSnapshot):
+            raise PermissionDenied()
         identity = await self._resolver.resolve(snapshot)
         if isinstance(identity, UnresolvedIdentity):
             raise PermissionDenied()
         return identity
 
+    @staticmethod
+    async def _session_identity(session: SharingReader, identity: ResolvedIdentity) -> ResolvedIdentity:
+        if isinstance(session.access_control, SessionAccess):
+            return await identity.in_session(session.access_control.authorization_session)
+        return identity
+
     async def _target(
-        self, session: SharingSession, identity: ResolvedIdentity, node_id: NodeId,
+        self, session: SharingReader, identity: FilesystemIdentity, node_id: NodeId,
     ) -> SharingTargetAccess | None:
         policy, permissions = await resolved_access(identity, node_id, session.namespace, session.access_control)
         if policy is None or policy.root_node_id == node_id or not {Permission.DISCOVER, Permission.SHARE}.issubset(permissions):
@@ -59,7 +77,7 @@ class SharingService:
         return SharingTargetAccess(ownership=ownership, shared_namespace=policy.kind == "shared")
 
     async def _observe(
-        self, session: SharingSession, identity: ResolvedIdentity, node_id: NodeId,
+        self, session: SharingReader, identity: FilesystemIdentity, node_id: NodeId,
     ) -> NodePolicyState:
         target = await self._target(session, identity, node_id)
         if target is None:
@@ -67,7 +85,7 @@ class SharingService:
         return await self._state(session, target, await session.groups.registered_group_ids())
 
     async def _state(
-        self, session: SharingSession, target: SharingTargetAccess, group_ids: frozenset[str],
+        self, session: SharingReader, target: SharingTargetAccess, group_ids: frozenset[str],
     ) -> NodePolicyState:
         node_id = target.ownership.node_id
         node = await session.namespace.get_node(node_id)
@@ -79,76 +97,102 @@ class SharingService:
             registered_group_ids=group_ids,
         )
 
+    def _require_binding(self, snapshot: ManagedFilesystemCaller) -> None:
+        if snapshot.issuer != self._issuer or snapshot.registry is not self._transactions.registry:
+            raise PermissionDenied()
+
+    @asynccontextmanager
+    async def _sharing[Session: SharingReader](
+        self, snapshot: FilesystemCaller, node_id: NodeId, scope: AbstractAsyncContextManager[Session],
+    ) -> AsyncIterator[tuple[Session, NodePolicyState, SharingUsers]]:
+        if isinstance(snapshot, ManagedFilesystemCaller):
+            self._require_binding(snapshot)
+        async with scope as session:
+            async with authorized_identity(self._resolver, snapshot, session.access_control) as identity:
+                if identity.actor.issuer != self._issuer:
+                    raise PermissionDenied()
+                state = await self._observe(session, identity, node_id)
+                authority = identity if isinstance(identity, ManagedNamespaceIdentity) else snapshot
+                if isinstance(authority, ManagedFilesystemCaller):
+                    raise PermissionDenied()
+                yield session, state, SharingUsers(session.users, self._issuer, authority)
+
     async def summarize_nodes(
-        self, snapshot: CallerSnapshot, node_ids: tuple[NodeId, ...],
+        self, snapshot: FilesystemCaller, node_ids: tuple[NodeId, ...],
     ) -> NodeSharingSummaries:
-        identity = await self._identity(snapshot)
         unique_ids = tuple(dict.fromkeys(node_ids))
+        if isinstance(snapshot, ManagedFilesystemCaller):
+            self._require_binding(snapshot)
+            async with self._transactions.read() as session:
+                async with authorized_identity(self._resolver, snapshot, session.access_control) as identity:
+                    if not isinstance(identity, ManagedNamespaceIdentity):
+                        raise PermissionDenied()
+                    visible = await managed_visible_nodes(identity, unique_ids)
+                    shareable = tuple(
+                        item.node.id for item in visible
+                        if identity.ordinary(item.node.id) and Permission.SHARE in item.authority.permissions
+                    )
+                    grants = await session.owned_grants(shareable)
+                    return await self._summaries(session, identity, unique_ids, grants)
+        identity = await self._identity(snapshot)
+        if identity.actor.issuer != self._issuer:
+            raise PermissionDenied()
         if not unique_ids:
             return NodeSharingSummaries(nodes=())
-        async with self._transactions.transaction() as session:
-            authorized: dict[NodeId, SharingTargetAccess] = {}
+        async with self._transactions.read() as session:
+            identity = await self._session_identity(session, identity)
+            grants = {}
             for node_id in unique_ids:
-                target = await self._target(session, identity, node_id)
-                if target is not None:
-                    authorized[node_id] = target
-            groups = {
-                group.group_id: group
-                for group in await session.groups.registered_groups()
-            } if authorized else {}
-            states = {
-                node_id: await self._state(session, target, frozenset(groups))
-                for node_id, target in authorized.items()
-            }
-            profiles = await self._profiles(session, snapshot, tuple(states.values()), False)
-            summaries: list[NodeSharingSummary] = []
-            for node_id in unique_ids:
-                if node_id not in authorized:
-                    summaries.append(RestrictedNodeSharingSummary(node_id=node_id, can_share=False))
-                    continue
-                state = states[node_id]
-                projection = project_policy(state, self._issuer, tuple(groups.values()), profiles)
-                summaries.append(ShareableNodeSharingSummary(
-                    node_id=node_id, can_share=True, grants=projection.grants,
-                ))
-            return NodeSharingSummaries(nodes=tuple(summaries))
+                if await self._target(session, identity, node_id) is not None:
+                    grants[node_id] = tuple(await session.access_control.list_grants(node_id))
+            return await self._summaries(session, snapshot, unique_ids, grants)
 
-    async def _profiles(
-        self, session: SharingSession, snapshot: CallerSnapshot,
-        states: tuple[NodePolicyState, ...], require_authority: bool,
-    ) -> tuple[ObservedUserProfile, ...]:
+    async def _summaries(
+        self, session: SharingDirectory, authority: CallerSnapshot | ManagedNamespaceIdentity,
+        node_ids: tuple[NodeId, ...], grants: dict[NodeId, tuple[AccessGrant, ...]],
+    ) -> NodeSharingSummaries:
+        combined = tuple(grant for entries in grants.values() for grant in entries if grant.supported)
+        recipients = await self._recipients(session, authority, combined, False) if grants else {}
+        summaries: list[NodeSharingSummary] = []
+        for node_id in node_ids:
+            if node_id not in grants:
+                summaries.append(RestrictedNodeSharingSummary(node_id=node_id, can_share=False))
+            else:
+                summaries.append(ShareableNodeSharingSummary(
+                    node_id=node_id, can_share=True, grants=project_grants(grants[node_id], recipients),
+                ))
+        return NodeSharingSummaries(nodes=tuple(summaries))
+
+    async def _recipients(
+        self, session: SharingDirectory, authority: CallerSnapshot | ManagedNamespaceIdentity,
+        grants: tuple[AccessGrant, ...], require_user_authority: bool,
+    ) -> Mapping[Principal, SharingRecipient]:
         subjects = frozenset(
-            grant.principal.id for state in states for grant in state.grants
+            grant.principal.id for grant in grants
             if grant.principal.type == PrincipalType.USER
             and grant.principal.issuer == self._issuer and grant.principal.id.strip()
         )
-        if not subjects and not require_authority:
-            return ()
-        profiles = await ObservedUserService(session.users, self._issuer).profiles(
-            snapshot.caller, subjects,
-        )
-        if isinstance(profiles, UserSearchDenied):
-            if require_authority:
-                raise PermissionDenied()
-            return ()
-        return profiles
+        profiles = await SharingUsers(session.users, self._issuer, authority).labels(subjects, require_user_authority)
+        groups = await session.groups.registered_groups()
+        targets = local_managed_targets(grants, self._issuer)
+        managed = await session.managed.lookup(targets) if targets else ()
+        return bind_recipients(self._issuer, groups, profiles, managed)
 
     async def _projection(
-        self, session: SharingSession, snapshot: CallerSnapshot,
+        self, session: SharingDirectory, snapshot: CallerSnapshot,
         state: NodePolicyState, require_user_authority: bool,
     ) -> PolicyProjection:
-        profiles = await self._profiles(session, snapshot, (state,), require_user_authority)
-        groups = await session.groups.registered_groups()
-        return project_policy(state, self._issuer, groups, profiles)
+        recipients = await self._recipients(session, snapshot, state.grants, require_user_authority)
+        return project_policy(state, self._issuer, recipients, session.managed.kinds)
 
     async def _eligible_groups(
-        self, session: SharingSession, state: NodePolicyState,
+        self, session: SharingDirectory, state: NodePolicyState,
     ) -> EligibleSharingGroups:
         groups = await session.groups.registered_groups()
-        projection = project_policy(state, self._issuer, groups, ())
         blocked = {
-            target.group_id for target in projection.blocked
-            if isinstance(target, GroupSharingTarget)
+            grant.principal.id for grant in state.grants
+            if grant.principal.type == PrincipalType.GROUP and grant.principal.issuer == self._issuer
+            and not grant.supported
         }
         return EligibleSharingGroups(groups=tuple(
             EligibleSharingGroup(
@@ -159,11 +203,9 @@ class SharingService:
         ))
 
     async def search_recipients(
-        self, snapshot: CallerSnapshot, node_id: NodeId, query: SharingRecipientSearchQuery,
+        self, snapshot: FilesystemCaller, node_id: NodeId, query: SharingRecipientSearchQuery,
     ) -> SharingRecipientSearchResult:
-        identity = await self._identity(snapshot)
-        async with self._transactions.transaction() as session:
-            state = await self._observe(session, identity, node_id)
+        async with self._sharing(snapshot, node_id, self._transactions.read()) as (session, state, directory):
             recipients: list[SharingRecipient] = []
             has_more = False
             if "user" in query.scope.recipient_types:
@@ -171,15 +213,11 @@ class SharingService:
                     grant.principal.id for grant in state.grants
                     if grant.principal.type == PrincipalType.USER
                     and grant.principal.issuer == self._issuer and grant.principal.id.strip()
-                    and not manageable_direct_grant(grant)
+                    and not grant.supported
                 )
-                users = await ObservedUserService(session.users, self._issuer).search(
-                    snapshot.caller, UserSearchQuery(
-                        query=query.query, limit=50, excluded_subjects=excluded_subjects,
-                    ),
-                )
-                if isinstance(users, UserSearchDenied):
-                    raise PermissionDenied()
+                users = await directory.search(UserSearchQuery(
+                    query=query.query, limit=_SEARCH_LIMIT, excluded_subjects=excluded_subjects,
+                ))
                 recipients.extend(
                     UserSharingRecipient(type="user", user_id=user.user_id, label=user.name)
                     for user in users.users
@@ -193,21 +231,33 @@ class SharingService:
                     for group in groups.groups
                     if text in normalized_name(group.group_id) or text in normalized_name(group.label)
                 )
+            if "managed" in query.scope.recipient_types:
+                protected = {
+                    grant.principal for grant in state.grants
+                    if grant.principal.type == PrincipalType.MANAGED and grant.principal.issuer == self._issuer
+                    and not grant.supported
+                }
+                entries = await session.managed.search(query.query, _SEARCH_LIMIT + len(protected) + 1)
+                recipients.extend(
+                    ManagedSharingRecipient(type="managed", target=entry.target, label=entry.label)
+                    for entry in entries if managed_principal(entry.target, self._issuer) not in protected
+                )
             recipients.sort(key=self._recipient_order)
             return SharingRecipientSearchResult(
-                recipients=tuple(recipients[:50]), has_more=has_more or len(recipients) > 50,
+                recipients=tuple(recipients[:_SEARCH_LIMIT]), has_more=has_more or len(recipients) > _SEARCH_LIMIT,
             )
 
     @staticmethod
-    def _recipient_order(recipient: SharingRecipient) -> tuple[str, str, str]:
-        identifier = recipient.group_id if isinstance(recipient, GroupSharingRecipient) else recipient.user_id
-        return recipient.type, normalized_name(recipient.label), identifier
+    def _recipient_order(recipient: SharingRecipient) -> tuple[str, str, str, str]:
+        category, kind, identifier = recipient_key(recipient)
+        return category, normalized_name(recipient.label), kind, identifier
 
     async def inspect(
         self, snapshot: CallerSnapshot, node_id: NodeId, scope: SharingScope,
     ) -> NodePolicyView:
         identity = await self._identity(snapshot)
-        async with self._transactions.transaction() as session:
+        async with self._transactions.read() as session:
+            identity = await self._session_identity(session, identity)
             state = await self._observe(session, identity, node_id)
             projection = await self._projection(session, snapshot, state, False)
             return projection.view(state, scope, identity.user)
@@ -217,6 +267,7 @@ class SharingService:
     ) -> NodePolicyView:
         identity = await self._identity(snapshot)
         async with self._transactions.transaction() as session:
+            identity = await self._session_identity(session, identity)
             target = await self._target(session, identity, node_id)
             if target is None or target.ownership.owner != identity.user:
                 raise PermissionDenied()
@@ -231,7 +282,7 @@ class SharingService:
                 state = state.model_copy(update={"inheritance": command.inheritance})
                 projection = await self._projection(session, snapshot, state, False)
             return projection.view(
-                state, SharingScope(recipient_types=frozenset({"group", "user"})), identity.user,
+                state, SharingScope(recipient_types=ALL_RECIPIENT_TYPES), identity.user,
             )
 
     def _group_principal(
@@ -243,22 +294,23 @@ class SharingService:
         return principal
 
     async def _principal(
-        self, session: SharingSession, snapshot: CallerSnapshot,
+        self, session: SharingSession, users: SharingUsers,
         state: NodePolicyState, target: SharingTarget,
     ) -> Principal:
         if isinstance(target, GroupSharingTarget):
             return self._group_principal(state, target)
-        return await self._user_principal(session, snapshot, target.user_id)
+        if isinstance(target, ManagedSharingTarget):
+            await session.managed.require(target.target)
+            return managed_principal(target.target, self._issuer)
+        return await users.principal(target.user_id)
 
     async def share(
-        self, snapshot: CallerSnapshot, node_id: NodeId, command: ShareNodePolicy,
+        self, snapshot: FilesystemCaller, node_id: NodeId, command: ShareNodePolicy,
     ) -> ShareNodeResult:
-        identity = await self._identity(snapshot)
-        async with self._transactions.transaction() as session:
-            state = await self._observe(session, identity, node_id)
-            principal = await self._principal(session, snapshot, state, command.recipient)
+        async with self._sharing(snapshot, node_id, self._transactions.transaction()) as (session, state, users):
+            principal = await self._principal(session, users, state, command.recipient)
             grants = tuple(grant for grant in state.grants if grant.principal == principal)
-            if any(not manageable_direct_grant(grant) for grant in grants):
+            if any(not grant.supported for grant in grants):
                 raise InvalidSharingPolicy()
             current = frozenset(permission for grant in grants for permission in grant.permissions)
             permissions = current | command.permissions
@@ -277,31 +329,22 @@ class SharingService:
                 permissions=permissions, recursive=recursive, changed=changed,
             )
 
-    async def _user_principal(
-        self, session: SharingSession, snapshot: CallerSnapshot, user_id: str,
-    ) -> Principal:
-        users = ObservedUserService(session.users, self._issuer)
-        principal = await ObservedUserPrincipalResolver(users).resolve(snapshot.caller, user_id)
-        if isinstance(principal, UserSearchDenied):
-            raise PermissionDenied()
-        if isinstance(principal, ObservedUserNotFound):
-            raise InvalidSharingPolicy()
-        return principal
-
     async def replace(
         self, snapshot: CallerSnapshot, node_id: NodeId, command: ReplaceNodePolicy,
     ) -> NodePolicyView:
         identity = await self._identity(snapshot)
         async with self._transactions.transaction() as session:
+            identity = await self._session_identity(session, identity)
             state = await self._observe(session, identity, node_id)
             projection = await self._projection(
                 session, snapshot, state, command.recipient_type == "user",
             )
             if command.expected_revision != projection.revision:
                 raise RevisionConflict()
+            users = SharingUsers(session.users, self._issuer, snapshot)
             resolved: list[AccessGrant] = []
             for requested in command.grants:
-                principal = await self._principal(session, snapshot, state, requested.recipient)
+                principal = await self._principal(session, users, state, requested.recipient)
                 if any(
                     grant.principal == principal and principal not in projection.editable_principals
                     for grant in state.grants

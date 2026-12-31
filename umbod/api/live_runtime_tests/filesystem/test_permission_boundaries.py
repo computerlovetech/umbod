@@ -12,9 +12,9 @@ from live_runtime_tests.support.deletion import delete_group
 from live_runtime_tests.support.filesystem.contracts import FILESYSTEM, file_resource_uri, tool_payload
 from live_runtime_tests.support.filesystem.homes import NAMESPACE_ADMIN, HomeRuntime
 from live_runtime_tests.support.filesystem.transfers import assert_transfer_succeeded, transfer_upload
+from live_runtime_tests.support.group_target import group_target
 from live_runtime_tests.support.mcp import event_request
 
-from .test_homes import save_namespace
 from .test_sharing import replace_access
 
 pytestmark = pytest.mark.live_signed_identity
@@ -31,15 +31,14 @@ def shared_root(home_runtime: HomeRuntime) -> Iterator[str]:
     existing = any(group["group_id"] == "admin" for group in groups.json()["groups"])
     assert api.post("/api/admin/groups", json={"group_id": "admin"}).status_code == 204
     try:
-        created = api.post(NAMESPACE_ADMIN, json={
-            "name": "boundary-" + uuid4().hex, "groups": [{"group_id": "admin", "access": "read_write"}],
-        })
+        target = group_target(api, "admin")
+        created = api.post(NAMESPACE_ADMIN, json={"name": "boundary-" + uuid4().hex})
         assert created.status_code == 201, created.text
-        namespace = created.json()
+        namespace = target.set_namespace_access(api, created.json(), "read_write")
         try:
             yield namespace["root_node_id"]
         finally:
-            save_namespace(api, namespace, [])
+            target.set_namespace_access(api, namespace, "none")
     finally:
         if not existing:
             delete_group(api, "admin")

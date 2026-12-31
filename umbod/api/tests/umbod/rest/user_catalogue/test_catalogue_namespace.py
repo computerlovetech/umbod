@@ -1,15 +1,15 @@
 import pytest
 
 from tests.persistence_runtime import prepared_inmemory_runtime
-from tests.support.connector_permissions import permission_grants
+from tests.support.connector_permissions import register_group_with_grants
 from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test
 from tests.umbod.rest.user_catalogue.managed_inventory import publish_colliding_tools, publish_managed_inventory
 from umbod.config import AppConfig
 from umbod.core.callers import AuthenticationProvenance, CallerContext, GroupMembership
 from umbod.core.capabilities import AbsentCapabilityOutputSchema
 from umbod.core.connectors.downstream_mcp.personal.connections import PersonalIdentityRejection, UnresolvedPersonalIdentity
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.permissions.domain import ConnectorCapabilityRef
-from umbod.core.permissions.factories import create_group_permission_store
 from umbod.core.persistence import TransactionMode
 from umbod.core.system_settings.models import SystemSettings
 from umbod.core.system_settings.store import save_settings_in_session
@@ -140,12 +140,11 @@ async def test_catalogue_gateway_collision_preserves_direct_tools_and_prompts(
                 await save_settings_in_session(session, overrides)
         stores = await create_downstream_mcp_stores_for_test("catalogue-collision-secret", runtime.database)
         await publish_colliding_tools(stores, publish_alpha)
-        permissions = await create_group_permission_store(runtime.database)
-        await permissions.update_group_permissions(permission_grants("umbod-admins", (), (
+        await register_group_with_grants(runtime.database, "umbod-admins", (), (
             ConnectorCapabilityRef("beta", "tool", "echo"),
             ConnectorCapabilityRef(healthy_id, "tool", "greet"),
             ConnectorCapabilityRef(healthy_id, "prompt", "greet"),
-        )))
+        ))
         caller = CatalogueCaller(
             caller=CallerContext(authentication=AuthenticationProvenance.LOCAL_TEST, subject={"kind": "unavailable"}),
             groups=GroupMembership(group_ids=("umbod-admins",)), identity_key="identity",
@@ -154,6 +153,7 @@ async def test_catalogue_gateway_collision_preserves_direct_tools_and_prompts(
         reader = await get_user_catalogue(
             get_personal_oauth_policy(factories), factories, caller, factories.personal_catalogue_stores,
             get_sdk_projection(factories), await get_connector_capability_description_override_store(factories),
+            registry=DEFAULT_TARGET_REGISTRY,
         )
         by_id = {entry.connector_id: entry for entry in (await reader.read()).connectors}
     finally:

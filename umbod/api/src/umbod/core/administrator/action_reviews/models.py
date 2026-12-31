@@ -327,7 +327,10 @@ def consequences(target: PreparedAction | PreparedBindingBatch) -> tuple[str, ..
             "The upstream identity provider group is not deleted.",
         )
     if isinstance(target, PreparedNamespaceDeletion):
-        return ("This permanently deletes the shared namespace, its root, its description and all group grants.",)
+        effects = ("This permanently deletes the shared namespace, its root, its description and all group grants.",)
+        if target.managed_grant_count:
+            return (*effects, f"Direct managed assignments removed: {target.managed_grant_count}.")
+        return effects
     if isinstance(target, SourceDeletionTarget):
         return (
             "This permanently deletes the source configuration, pending preview, published snapshot and skill grants.",

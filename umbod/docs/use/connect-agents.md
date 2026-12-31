@@ -17,7 +17,7 @@ If you ran [`umbod local serve`](../self-host/local.md), use the MCP URL printed
 3. Copy the command and run it in a terminal.
 4. Restart the agent and open `/mcp`. In a team deployment, sign in with your Umbod account. In Local mode, authorize the connection instead.
 
-**Check:** By default, the agent lists individual tools your group can access. For Deferred and Code Mode tools, use `search_tools`. Both modes share the same search results. Each match’s `executors` field tells the agent whether to use `execute_tool` or `execute_code`. Direct tools do not appear in search. See [connector discovery and execution](../reference/built-in-tools.md#connector-discovery-and-execution).
+**Check:** By default, the agent lists individual tools you can access. An MCP connection limited to selected groups excludes [direct user grants](../self-host/operate.md#grant-access-to-one-user). For Deferred and Code Mode tools, use `search_tools`. Both modes share the same search results. Each match’s `executors` field tells the agent whether to use `execute_tool` or `execute_code`. Direct tools do not appear in search. See [connector discovery and execution](../reference/built-in-tools.md#connector-discovery-and-execution).
 
 The installer adds one Umbod MCP connection and two skills: `run-diagnostics` and `create-sdk-connector`. Installation needs no system administrator rights and stores no credentials.
 
@@ -51,7 +51,7 @@ An administrator must [enable collection](../self-host/telemetry.md) first.
 | Symptom | Fix |
 | --- | --- |
 | Sign-in fails | Ask your administrator to check the public addresses and [sign-in routes](../self-host/install.md#3-put-a-sign-in-gateway-in-front) |
-| No tools appear | Your group has no access yet. See [why a user cannot see a tool](connectors.md#when-a-user-cannot-see-or-use-a-tool) |
+| No tools appear | Check your connection’s group selection and permissions. See [why a user cannot see a tool](connectors.md#when-a-user-cannot-see-or-use-a-tool) |
 | A skill is missing | Start a new session and check that the plugin is enabled in `/plugins` |
 | The installer stops with a conflict | An older Umbod connection or plugin exists. Remove it as the installer describes, then run the command again |
 | `codex plugin` is not a command | Update Codex. The installer was verified with Codex CLI 0.167.0 |

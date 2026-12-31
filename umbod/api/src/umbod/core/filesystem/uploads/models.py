@@ -4,8 +4,10 @@ from uuid import UUID
 
 from pydantic import ConfigDict, Field
 
+from umbod.core.callers import CallerSnapshot
 from umbod.proxies import Model
 
+from ..authorization.binding import ManagedBinding
 from ..authorization.models import ResolvedIdentity
 from ..browsing import NodeSummary
 from ..models import ContentRef, NodeId, NodeMetadata, Principal
@@ -50,6 +52,13 @@ class NoDelegatedTransfer(Model):
     kind: Literal["none"] = "none"
 
 
+class LegacyManagedTransfer(Model):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    kind: Literal["managed"]
+    parent_revision: int = Field(ge=1, strict=True)
+
+
 class AvailableTransfer(Model):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
@@ -69,14 +78,20 @@ class ConsumedTransfer(Model):
     status: Literal["consumed"] = "consumed"
 
 
-class DelegatedTransfer(Model):
+TransferState = Annotated[Union[AvailableTransfer, ClaimedTransfer, ConsumedTransfer], Field(discriminator="status")]
+
+
+class ApiTransfer(Model):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     kind: Literal["delegated"] = "delegated"
     token_digest: str = Field(pattern=r"^[0-9a-f]{64}$", repr=False)
-    identity: ResolvedIdentity
     expires_at: datetime
-    state: Annotated[Union[AvailableTransfer, ClaimedTransfer, ConsumedTransfer], Field(discriminator="status")]
+    state: TransferState
+
+
+class DelegatedTransfer(ApiTransfer):
+    identity: ResolvedIdentity | CallerSnapshot
 
 
 class ExternalTransfer(Model):
@@ -108,7 +123,24 @@ class UnavailableExternalTransfer(Model):
     reason: Literal["expired", "completed"]
 
 
-TransferGrant = Annotated[Union[NoDelegatedTransfer, DelegatedTransfer, ExternalTransfer], Field(discriminator="kind")]
+TransferMechanism = Annotated[Union[NoDelegatedTransfer, ApiTransfer, ExternalTransfer], Field(discriminator="kind")]
+
+
+class ManagedTransfer(Model):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    kind: Literal["managed_v2"]
+    binding: ManagedBinding
+    parent_revision: int = Field(ge=1, strict=True)
+    namespace_id: UUID
+    zone: NodeId
+    mechanism: TransferMechanism
+
+
+TransferGrant = Annotated[
+    Union[NoDelegatedTransfer, LegacyManagedTransfer, ManagedTransfer, DelegatedTransfer, ExternalTransfer],
+    Field(discriminator="kind"),
+]
 
 
 class PendingUpload(Model):
@@ -146,6 +178,18 @@ class UploadSession(Model):
     expected_checksum: ChecksumExpectation = Field(default_factory=NoExpectedChecksum)
     delegated_transfer: TransferGrant = Field(default_factory=NoDelegatedTransfer)
     progress: Annotated[Union[PendingUpload, UploadedContent, CompletedUpload], Field(discriminator="status")]
+
+    @property
+    def mechanism(self) -> TransferMechanism | LegacyManagedTransfer:
+        grant = self.delegated_transfer
+        return grant.mechanism if isinstance(grant, ManagedTransfer) else grant
+
+    def transition(self, transfer: ApiTransfer, state: TransferState) -> "UploadSession":
+        updated = transfer.model_copy(update={"state": state})
+        grant = self.delegated_transfer
+        if isinstance(grant, ManagedTransfer):
+            return self.model_copy(update={"delegated_transfer": grant.model_copy(update={"mechanism": updated})})
+        return self.model_copy(update={"delegated_transfer": updated})
 
 
 class UploadCompletion(Model):

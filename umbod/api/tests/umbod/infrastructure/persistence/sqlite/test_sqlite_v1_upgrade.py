@@ -34,6 +34,10 @@ async def test_sqlite_v1_upgrade_preserves_data_and_history(v1_database: Path) -
         "sqlite_sdk_connectors",
         "sqlite_messaging_webhooks",
         "sqlite_filesystem_directory_boundaries",
+        "sqlite_agent_identities",
+        "sqlite_grant_targets",
+        "sqlite_skill_grants",
+        "sqlite_grant_scopes",
     ]
     with closing(sqlite3.connect(v1_database)) as connection:
         with connection:
@@ -69,8 +73,8 @@ async def test_sqlite_v1_upgrade_preserves_data_and_history(v1_database: Path) -
             ("b", "other", "Résumé", 2, '{"value":"two"}'),
         ]
         grants = connection.execute(
-            "SELECT capability_kind, grant_id FROM mcp_group_capability_permissions "
-            "WHERE group_id = 'engineering' AND connector_id = 'alpha' AND capability_key = 'echo'"
+            "SELECT capability_kind, grant_id FROM mcp_capability_grants "
+            "WHERE target_kind = 'group' AND target_id = 'engineering' AND connector_id = 'alpha' AND capability_key = 'echo'"
         ).fetchall()
         assert {kind for kind, _ in grants} == {"prompt", "tool"}
         assert len({marker for _, marker in grants if len(marker) == 32}) == 2

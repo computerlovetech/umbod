@@ -13,12 +13,11 @@ from umbod.core.activation import ActivationStatus, CapabilityRef
 from umbod.core.callers import GroupMembership
 from umbod.core.capabilities.descriptions import ConnectorCapabilityDescriptionKey, SetCapabilityDescriptionOverride
 from umbod.core.connectors.downstream_mcp.models import DiscoveredToolWithoutOutputSchema, NoAuthConnectorDefinition, NoAuthCredentialState, ToolCatalogSnapshot, ToolIdentity
-from tests.support.connector_permissions import permission_grants
+from tests.support.connector_permissions import register_group_with_grants
 from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test as create_downstream_mcp_stores
 from umbod.core.connectors.downstream_mcp.stores import ReplaceToolCatalog, SaveConnectorDefinition, SaveCredential
 from umbod.core.messaging import DatabaseEventStream
 from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
-from umbod.core.permissions.factories import create_group_permission_store
 from umbod.mcp.context import PublicAppConfig
 from umbod.mcp.public_app import build_starlette_app, create_runtime_context
 
@@ -48,8 +47,7 @@ async def test_http_without_api_url_consumes_durable_permission_description_and_
         assert len(context.mcp.downstream_mcp_discovery_runtime.capture().available_records) == 1
         membership = GroupMembership(group_ids=('readers',))
         assert permissions.allowed_connector_ids(membership) == set()
-        permission_store = await create_group_permission_store(persistence.database)
-        await permission_store.update_group_permissions(permission_grants(group_id='readers', connector_ids=('shared',), capabilities=()))
+        await register_group_with_grants(persistence.database, "readers", ("shared",), ())
         await context.mcp.capability_description_overrides.set(SetCapabilityDescriptionOverride(key=ConnectorCapabilityDescriptionKey(kind='downstream_mcp', connector_id='shared'), description='Updated shared connector', expected_revision=0))
         await stores.activations.set_status(ref, ActivationStatus.DISABLED)
         stream = DatabaseEventStream(persistence.database)

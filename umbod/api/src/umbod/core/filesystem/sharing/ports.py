@@ -2,11 +2,14 @@ from contextlib import AbstractAsyncContextManager
 from typing import Protocol
 
 from umbod.core.callers import CallerSnapshot
+from umbod.core.group_grants.contracts import DirectoryEntry, GrantTargetRegistry
+from umbod.core.group_grants.models import GrantTarget
 from umbod.core.groups.models import Group
 from umbod.core.identity_directory.ports import ObservedUserDirectory
 
+from ..authorization.managed import FilesystemCaller
 from ..models import AccessGrant, NodeId
-from ..ports import AccessControlDriver, NamespaceDriver
+from ..ports import AccessControlDriver, AccessControlReader, NodeReader
 from .models import (
     NodePolicyView, NodeSharingSummaries, ReplaceNodePolicy, SetDirectoryInheritance,
     ShareNodePolicy, ShareNodeResult, SharingScope, SharingRecipientSearchQuery, SharingRecipientSearchResult,
@@ -23,38 +26,68 @@ class SharingGrantWriter(Protocol):
     async def upsert(self, grant: AccessGrant) -> None: ...
 
 
-class SharingSession(Protocol):
+class ManagedDirectory(Protocol):
+    @property
+    def kinds(self) -> tuple[str, ...]: ...
+
+    async def search(self, query: str, limit: int) -> tuple[DirectoryEntry, ...]: ...
+
+    async def lookup(self, targets: frozenset[GrantTarget]) -> tuple[DirectoryEntry, ...]: ...
+
+    async def require(self, target: GrantTarget) -> None: ...
+
+
+class SharingDirectory(Protocol):
+    @property
+    def managed(self) -> ManagedDirectory: ...
+
     @property
     def users(self) -> ObservedUserDirectory: ...
 
     @property
-    def namespace(self) -> NamespaceDriver: ...
+    def groups(self) -> RegisteredGroupReader: ...
 
+
+class SharingReader(SharingDirectory, Protocol):
+    @property
+    def namespace(self) -> NodeReader: ...
+
+    @property
+    def access_control(self) -> AccessControlReader: ...
+
+
+class SummarySession(SharingReader, Protocol):
+    async def owned_grants(self, node_ids: tuple[NodeId, ...]) -> dict[NodeId, tuple[AccessGrant, ...]]: ...
+
+
+class SharingSession(SharingReader, Protocol):
     @property
     def access_control(self) -> AccessControlDriver: ...
-
-    @property
-    def groups(self) -> RegisteredGroupReader: ...
 
     @property
     def grants(self) -> SharingGrantWriter: ...
 
 
 class SharingTransactions(Protocol):
+    @property
+    def registry(self) -> GrantTargetRegistry: ...
+
+    def read(self) -> AbstractAsyncContextManager[SummarySession]: ...
+
     def transaction(self) -> AbstractAsyncContextManager[SharingSession]: ...
 
 
 class FilesystemSharing(Protocol):
     async def search_recipients(
-        self, snapshot: CallerSnapshot, node_id: NodeId, query: SharingRecipientSearchQuery,
+        self, snapshot: FilesystemCaller, node_id: NodeId, query: SharingRecipientSearchQuery,
     ) -> SharingRecipientSearchResult: ...
 
     async def share(
-        self, snapshot: CallerSnapshot, node_id: NodeId, command: ShareNodePolicy,
+        self, snapshot: FilesystemCaller, node_id: NodeId, command: ShareNodePolicy,
     ) -> ShareNodeResult: ...
 
     async def summarize_nodes(
-        self, snapshot: CallerSnapshot, node_ids: tuple[NodeId, ...],
+        self, snapshot: FilesystemCaller, node_ids: tuple[NodeId, ...],
     ) -> NodeSharingSummaries: ...
 
     async def inspect(

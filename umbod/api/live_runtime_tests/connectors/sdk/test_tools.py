@@ -14,7 +14,7 @@ from fastmcp.client.messages import MessageHandler
 from fastmcp.client.transports import StreamableHttpTransport
 from mcp.types import TextContent, ToolListChangedNotification
 
-from tests.support.connector_grant_http import patch_connector_grants, request_connector_grant_patch
+from live_runtime_tests.support.group_target import GroupTarget, group_target
 from umbod.core.connectors.sdk.managed.tool_names import sdk_public_tool_name
 from umbod.mcp.connectors.sdk.code_names import sdk_code_function
 from umbod.core.identity.sdk import managed_id_from_permission_id
@@ -151,14 +151,14 @@ async def _proxy_tokens(tls: ssl.SSLContext, *requests: tuple[str, str]) -> tupl
     return tuple(token.result() for token in tokens)
 
 
-def set_grant(client: httpx2.Client, connector_id: str, status: Literal["enabled", "disabled"]) -> None:
-    patch_connector_grants(client, "admin", {"capabilities": [{
+def set_grant(client: httpx2.Client, target: GroupTarget, connector_id: str, status: Literal["enabled", "disabled"]) -> None:
+    target.patch_connectors(client, {"capabilities": [{
         "connector_id": f"sdk:{connector_id}", "capability_kind": "tool",
         "capability_key": _OPERATION, "permission_status": status,
     }]})
 
 
-async def _check_added_tool_grant(api: httpx2.Client, access: SdkToolAccess) -> None:
+async def _check_added_tool_grant(api: httpx2.Client, target: GroupTarget, access: SdkToolAccess) -> None:
     endpoint = f"{CATALOG}/{access.connector_id}/capabilities?include=tools"
     name = sdk_public_tool_name(UUID(access.connector_id), _OPERATION, _ADDED)
     capability = {"connector_id": f"sdk:{access.connector_id}", "capability_kind": "tool", "capability_key": _ADDED}
@@ -169,11 +169,11 @@ async def _check_added_tool_grant(api: httpx2.Client, access: SdkToolAccess) -> 
     await access.wait_for_tool(name, visible=False)
     await access.assert_denied(name)
     try:
-        patch_connector_grants(api, "admin", {"capabilities": [{**capability, "permission_status": "enabled"}]})
+        target.patch_connectors(api, {"capabilities": [{**capability, "permission_status": "enabled"}]})
         await access.wait_for_tool(name, visible=True)
         await access.assert_pinned_result(name)
     finally:
-        patch_connector_grants(api, "admin", {"capabilities": [{**capability, "permission_status": "disabled"}]})
+        target.patch_connectors(api, {"capabilities": [{**capability, "permission_status": "disabled"}]})
     await access.assert_denied(name)
     await access.wait_for_tool(name, visible=False)
 
@@ -315,21 +315,22 @@ async def test_apply_refreshes_an_existing_consumer(runtime_endpoints: RuntimeEn
             set_sdk_authoring(api, True)
             try:
                 endpoint = f"{CATALOG}/{connector_id}"
+                target = group_target(api, "admin")
                 try:
-                    await _exercise_live_apply(api, editor_api, setup_consumer, ungranted, public_url,
+                    await _exercise_live_apply(api, target, editor_api, setup_consumer, ungranted, public_url,
                                                consumer_token, connector_id, original, editor, source, exposure)
                     repeated = await author.call_tool(SUBMIT, original)
                     assert repeated.structured_content == submitted
                     assert checked(api.get(f"{endpoint}/configuration"))["display_name"] == "Hallo World revised"
                 finally:
-                    set_grant(api, connector_id, "disabled")
+                    set_grant(api, target, connector_id, "disabled")
                     checked(api.post(f"{endpoint}/unpublish"))
             finally:
                 set_sdk_authoring(api, False)
 
 
 async def _exercise_live_apply(
-    api: httpx2.Client, editor_api: httpx2.Client, setup_consumer: Client[Any], ungranted: Client[Any],
+    api: httpx2.Client, target: GroupTarget, editor_api: httpx2.Client, setup_consumer: Client[Any], ungranted: Client[Any],
     public_url: str, consumer_token: str, connector_id: str,
     original: dict[str, str], editor: Client[Any], source: str, exposure: Exposure,
 ) -> None:
@@ -343,8 +344,8 @@ async def _exercise_live_apply(
     activation = checked(api.patch(f"{endpoint}/capabilities?include=tools", json={"operations": [{
         "operation": "set_capability_activation", "capability_kind": "tool", "capability_key": _OPERATION, "activation_status": "enabled",
     }]}))
-    set_grant(api, connector_id, "enabled")
-    await change_exposure(api, "sdk", connector_id, ("admin",), "direct", exposure, (setup_consumer, tool_name))
+    set_grant(api, target, connector_id, "enabled")
+    await change_exposure(api, "sdk", connector_id, (target,), "direct", exposure, (setup_consumer, tool_name))
     access = SdkToolAccess(setup_consumer, exposure, connector_id, frozenset({installed_echo(api).tool}))
     await access.wait_for_tool(tool_name, visible=True)
     await access.assert_pinned_result(tool_name)
@@ -388,7 +389,7 @@ async def _exercise_live_apply(
     matching = [item["event"] for item in events if item["event"]["subject"] == f"connector:{scoped_id}"]
     assert len(matching) == 1
     assert matching[0]["metadata"] == {"connector_kind": "sdk", "connector_id": scoped_id}
-    await _check_added_tool_grant(api, access)
+    await _check_added_tool_grant(api, target, access)
     if exposure == "direct":
         asset_change = {"candidate_revision_id": head_id, "expected_active_revision_id": candidate_id}
         review = checked(editor_api.post(f"{endpoint}/revision/inspect", json=asset_change))
@@ -398,7 +399,7 @@ async def _exercise_live_apply(
         result = await access.call_with_arguments(tool_name, {"recipient": "Umbod"})
         assert result.structured_content == {"result": "Bonjour, Umbod!"}
     else:
-        await change_exposure(api, "sdk", connector_id, ("admin",), exposure, "direct", (setup_consumer, tool_name))
+        await change_exposure(api, "sdk", connector_id, (target,), exposure, "direct", (setup_consumer, tool_name))
 
 
 async def _assert_direct_refresh(
@@ -483,6 +484,7 @@ async def test_sdk_public_tool_uses_pinned_revision_and_fresh_admission(
             mcp_client(mcp_url, member_proxy_token) as member,
             mcp_client(second_url, second_token) as second_worker,
         ):
+            target = group_target(api, "admin")
             direct_tools = frozenset({installed_echo(api).tool})
             admin_tools = SdkToolAccess(public_admin, exposure, connector_id, direct_tools)
             member_tools = SdkToolAccess(member, exposure, connector_id, frozenset())
@@ -520,7 +522,7 @@ async def test_sdk_public_tool_uses_pinned_revision_and_fresh_admission(
             assert checked(second_api.get(f"{endpoint}/runtime")) == initial
             try:
                 prepare_configuration(api, form, {**configuration_changes(form), "configuration": {}}).save(api)
-                set_grant(api, connector_id, "enabled")
+                set_grant(api, target, connector_id, "enabled")
                 direct = SdkToolAccess(public_admin, "direct", connector_id, direct_tools)
                 await direct.wait_for_tool(tool_name, visible=False)
                 await direct.assert_denied(tool_name)
@@ -544,7 +546,7 @@ async def test_sdk_public_tool_uses_pinned_revision_and_fresh_admission(
                 assert armed["published"] and armed["ready"] and armed["tools"][0]["enabled"]
                 assert checked(second_api.get(f"{endpoint}/runtime")) == armed
                 workers = ((public_admin, tool_name), (second_worker, tool_name))
-                await change_exposure(api, "sdk", connector_id, ("admin",), "direct", exposure, *workers)
+                await change_exposure(api, "sdk", connector_id, (target,), "direct", exposure, *workers)
                 await wait_on_both_workers(visible=True)
                 await second_worker_tools.assert_pinned_result(tool_name)
 
@@ -635,7 +637,7 @@ async def test_sdk_public_tool_uses_pinned_revision_and_fresh_admission(
                 assert republished["tools"][0]["enabled"] is True
                 await wait_on_both_workers(visible=True)
 
-                rejected = request_connector_grant_patch(api, "admin", {
+                rejected = target.request_connectors(api, {
                     "connectors": [{"connector_id": submitted["connector_id"], "permission_status": "enabled"}],
                     "capabilities": [{
                         "connector_id": submitted["connector_id"], "capability_kind": "tool",
@@ -647,16 +649,16 @@ async def test_sdk_public_tool_uses_pinned_revision_and_fresh_admission(
                 blocked = prepare_deletion(api, "sdk", submitted["connector_id"])
                 assert checked(blocked, 409)["detail"]["code"] == "connector_has_grants"
                 await second_worker_tools.assert_pinned_result(tool_name)
-                set_grant(api, connector_id, "disabled")
+                set_grant(api, target, connector_id, "disabled")
                 await second_worker_tools.assert_denied(tool_name)
                 await wait_on_both_workers(visible=False)
                 if exposure != "direct":
-                    set_grant(api, connector_id, "enabled")
+                    set_grant(api, target, connector_id, "enabled")
                     await wait_on_both_workers(visible=True)
-                    await change_exposure(second_api, "sdk", connector_id, ("admin",), exposure, "direct", *workers)
+                    await change_exposure(second_api, "sdk", connector_id, (target,), exposure, "direct", *workers)
                     await direct.assert_pinned_result(tool_name)
             finally:
-                set_grant(api, connector_id, "disabled")
+                set_grant(api, target, connector_id, "disabled")
                 checkpoint = _discovery_checkpoint(second_api)
                 pending = prepare_deletion(second_api, "sdk", submitted["connector_id"])
                 approve_deletion(api, pending, "sdk", submitted["connector_id"])

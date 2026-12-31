@@ -10,19 +10,16 @@ from fastmcp.server.auth import AccessToken
 from mcp.server.auth.middleware.auth_context import auth_context_var
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 
-from messaging.models import MessagingEvent, StreamEvent
+from tests.support.explicit_group_grants import register_group_instance
+from tests.support.messaging import reject_database_event_appends
 from tests.persistence_runtime import prepared_inmemory_runtime
-from umbod.core.messaging.stores.event_stream import (
-    DatabaseEventStream,
-    append_event_in_session,
-)
-from umbod.core.persistence import Database, DatabaseSession
+from umbod.core.messaging.stores.event_stream import DatabaseEventStream
+from umbod.core.persistence import Database
 from umbod.core.system_settings.provider_exposure import ExposureStore
 from umbod.core.tool_exposure import ExposureDefaults
 from umbod.core.activation.stores.schema import CAPABILITY_ACTIVATION_STATE_TABLE
 from umbod.core.activation.stores.service import CapabilityActivationStoreService
 from umbod.core.administrator import AdministratorAccess, AdministratorChanges, AdministratorDiscovery, AdministratorInspection
-from umbod.core.administrator.grants.group_grants import DatabaseAdministratorGrantReader
 from umbod.core.administrator.connector_configuration import (
     AdministratorConnectorConfiguration,
     AdministratorConnectorConfigurationService,
@@ -43,10 +40,6 @@ from umbod.core.administrator.connector_configuration.mutation import (
     CatalogAdministratorConfigurationMutation,
 )
 from umbod.core.invocation import DatabaseConnectorInvocationPolicyStore
-from umbod.core.permissions.stores.schema import (
-    CAPABILITY_PERMISSION_TABLE,
-    CONNECTOR_PERMISSION_TABLE,
-)
 from umbod.core.permissions.stores.service import GroupPermissionStoreService
 from umbod.mcp.administrator.operation_facade import AdministratorOperationFacade
 from umbod.mcp.administrator.services import AdministratorServices
@@ -127,9 +120,7 @@ async def test_mcp_configuration_roundtrip_conflict_and_isolation(
     descriptions = ConnectorCapabilityDescriptionOverrideStoreService(
         database, CAPABILITY_DESCRIPTION_OVERRIDE_TABLE
     )
-    permissions = GroupPermissionStoreService(
-        database, CONNECTOR_PERMISSION_TABLE, CAPABILITY_PERMISSION_TABLE
-    )
+    permissions = GroupPermissionStoreService(database)
     reader = CatalogAdministratorConnectorConfigurationReader(
         catalog, activations, policies, descriptions, permissions, ExposureStore(database, ExposureDefaults())
     )
@@ -148,8 +139,8 @@ async def test_mcp_configuration_roundtrip_conflict_and_isolation(
     publishing.is_published.return_value = False
     services = AdministratorServices(
         Mock(spec=AdministratorDiscovery),
-        AdministratorInspection(access, configuration, DatabaseAdministratorGrantReader(database)),
-        AdministratorChanges(access, configuration, Mock(), Mock()),
+        AdministratorInspection(access, configuration),
+        AdministratorChanges(access, configuration, Mock()),
         Mock(),
         "groups",
         Mock(),
@@ -166,6 +157,18 @@ async def test_mcp_configuration_roundtrip_conflict_and_isolation(
         facade, Mock(), "groups", "umbod-administrators",
     )
     target = {"connector_kind": kind, "connector_id": "inventory"}
+    group = await register_group_instance(database, "engineering")
+
+    def assignments(status: str) -> dict[str, object]:
+        change = {"connector_id": target["connector_id"], "permission_status": status}
+        return {
+            "operation": "patch_group_grant", **group.model_dump(),
+            "patch": {
+                "operation": "patch_connectors", "connectors": [change],
+                "capabilities": [{**change, "capability_kind": "prompt", "capability_key": "summary"}],
+            },
+        }
+
     operations = [
         {
             "operation": "set_capability_activation",
@@ -191,18 +194,7 @@ async def test_mcp_configuration_roundtrip_conflict_and_isolation(
             "capability_key": "summary",
             "activation_status": "enabled",
         },
-        {
-            "operation": "update_group_permissions",
-            "group_id": "engineering",
-            "connector_status": "enabled",
-            "capabilities": [
-                {
-                    "capability_kind": "prompt",
-                    "capability_key": "summary",
-                    "status": "enabled",
-                }
-            ],
-        },
+        assignments("enabled"),
     ]
     with authenticated_administrator():
         async with Client(server) as client:
@@ -308,29 +300,11 @@ async def test_mcp_configuration_roundtrip_conflict_and_isolation(
                     "operation": "use_system_capability_description",
                     "expected_revision": 1,
                 },
-                {
-                    "operation": "update_group_permissions",
-                    "group_id": "engineering", "connector_status": "disabled",
-                    "capabilities": [{
-                        "capability_kind": "prompt", "capability_key": "summary",
-                        "status": "disabled",
-                    }],
-                },
+                assignments("disabled"),
             ]
 
-            async def append_then_fail(
-                session: DatabaseSession, event: MessagingEvent
-            ) -> StreamEvent:
-                saved = await append_event_in_session(session, event)
-                if event.event_type == "mcp.group_permission.changed":
-                    raise RuntimeError("Event persistence failed")
-                return saved
-
             with monkeypatch.context() as rollback_patch:
-                rollback_patch.setattr(
-                    "umbod.core.administrator.connector_configuration.mutation.append_event_in_session",
-                    append_then_fail,
-                )
+                reject_database_event_appends(database, rollback_patch, event_types=("mcp.group_permission.changed",))
                 failed = await client.call_tool(
                     "admin_apply",
                     apply_arguments(target, {"operations": reverse_operations}),

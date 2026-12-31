@@ -4,7 +4,7 @@ description: Add an SDK or MCP connector, publish it, and grant groups access.
 
 # Connectors
 
-A connector gives agents access to tools, prompts or resources. For group-based access, add the connector, publish it and grant the intended permissions.
+A connector gives agents access to tools, prompts or resources. You can grant capabilities to a group or [directly to a user](../self-host/operate.md#grant-access-to-one-user).
 
 | You have | Add |
 | --- | --- |
@@ -112,7 +112,9 @@ Self-hosting? Personal connectors need [one extra setting](../self-host/operate.
 
 All connectors and built-in tools inherit the [deployment default](../self-host/operate.md), initially **Direct**. Connectors with file upload tools always use Direct. Even a disabled or ungranted SDK upload forces Direct exposure for every tool in that connector. This does not bypass Ask.
 
-Open **Administration → Access → Permissions → Tool exposure**. Select a group in the sidebar. Choose **Use default** to follow future changes to the deployment default, or select **Direct**, **Deferred** or **Code Mode** for this group. Choose **Save changes**. Connector overrides save together, then built-in providers save individually. If a save fails, review the reported changes before retrying.
+**Ask** requires human approval. A client using an agent token cannot discover or run an Ask tool, even with a direct or inherited grant. For an SDK file tool, this also hides its picker, submission tool and app resource. A signed-in user with access can still find the tool and approve a call. After a policy change, a client may briefly list an outdated tool, but Umbod checks the current policy before execution.
+
+Open **Administration → Access → Permissions → Tool exposure**. Select a group in the sidebar. Choose **Use default** to follow future changes to the deployment default, or select **Direct**, **Deferred** or **Code Mode** for this group. Choose **Save changes**. Connector overrides save together, then built-in providers save individually. A later conflict does not undo earlier saves. Check which changes succeeded and review only the outstanding edits. If the view fails to refresh, reload rather than saving again.
 
 Under **Permissions → Connectors**, use the access switch where connector access is available. Under **Capabilities**, select individual items, all items on a tab or all current capabilities across tabs. **Resources** includes resource templates. Search limits the tab’s select and clear actions to matches; the connector-wide checkbox always covers all tabs. Bulk selection covers only currently listed capabilities.
 
@@ -130,7 +132,19 @@ The setting applies to **one configured connector**, not every connector of its 
 
 A single search can return both Deferred and Code Mode tools. Direct tools appear only in the tool list.
 
-If several groups grant access to the same tool, Umbod chooses one mode for that tool: **Direct wins over Deferred, and Deferred wins over Code Mode**. A group that does not grant the tool has no say in its mode. See [how overlapping grants work](../reference/built-in-tools.md#connector-discovery-and-execution).
+When an agent inherits a mode, each group granting that tool contributes its choice or, if none is set, the deployment default. If several groups grant access to the same tool, Umbod chooses one mode for that tool: **Direct wins over Deferred, and Deferred wins over Code Mode**. A group that does not grant the tool has no say in its mode. See [how overlapping grants work](../reference/built-in-tools.md#connector-discovery-and-execution).
+
+### Override a connector for one agent
+
+In **Access → Permissions → Tool exposure**, select **Agents** and choose the [agent identity](../self-host/operate.md#mcp-agent-tokens). A direct grant gives access, not necessarily **Direct** mode. With no granting groups, the tool uses the deployment default unless you override it.
+
+1. Inspect the saved route for each tool. You can see direct grants, which groups grant that exact tool and how each group contributes. Tools on the same connector can inherit different modes.
+2. Choose a mode for the connector and save. Agent overrides start **off**. Saving while off stages your choices without changing any routes.
+3. Enable overrides and save to apply them to all eligible tools on the selected connectors, including tools granted later. The agent's choice takes precedence over group modes, but cannot override mandatory Direct. Refresh the client's tool list and search results. The same token works.
+
+Turn overrides off to restore inherited routes without losing your choices. Choose **Inherit** to remove a choice; resetting all choices does not turn overrides off. If a connector becomes unavailable or the agent loses access, its saved choice can be kept or reset. It applies again if access returns while overrides are enabled. Permanent connector deletion removes the choice.
+
+If a save conflicts, reload and review the latest grants and saved routes before reapplying your edits. To stop access, remove the grants, not the override.
 
 ## Map provider groups
 
@@ -140,7 +154,7 @@ OAuth sign-ins need saved mappings for ordinary group access, even when a provid
 
 | Action | Effect |
 | --- | --- |
-| Remove a group grant or unpublish | Users lose the tools immediately. Their accounts on the server are not signed out |
+| Remove a grant or unpublish | Users lose the tools immediately unless another grant still allows access to a published tool. Their accounts on the server are not signed out |
 | Change OAuth settings on a Personal connector | Every user must sign in again |
 | Delete a connector | Permanently remove its saved configuration and credentials, including all users’ connections for a Personal connector |
 
@@ -157,8 +171,8 @@ In **Administration → Connectors**, select the Shared, Personal or MCP-authore
 First check [the exposure mode](#choose-how-agents-find-tools). A tool missing from `tools/list` may be available through `search_tools`. If neither returns it, check in this order:
 
 1. The connector is published.
-2. The user's group has a grant in **Administration → Access → Permissions**.
-3. For SDK connectors and MCP servers: the tool is active and the user's groups have permission to use it.
+2. The user has a direct or current group grant in **Administration → Access → Permissions**.
+3. For SDK connectors and MCP servers: the tool is active and the user has permission to use it directly or through a current group.
 4. For Personal: the user also has explicit connector access, chose **Enable access**, signed in and discovered the active revision. If discovery failed, choose **Retry loading tools**.
 5. The sign-in has not expired. Umbod does not renew it silently: the user chooses **Renew access** or signs in again.
 

@@ -31,9 +31,10 @@ class DatabaseBrowseScopeReader:
     def __init__(self, database: Database) -> None:
         self._database = database
 
-    async def read_scope(self, node_id: NodeId, identity: ResolvedIdentity) -> BrowseScope:
+    async def read_scope(self, node_id: NodeId, identity: ResolvedIdentity) -> tuple[BrowseScope, ResolvedIdentity]:
         try:
             async with self._database.read_session() as session:
+                identity = await identity.in_session(session)
                 outcome = await _read_browse_scope(session, node_id, identity)
         except (
             PersistenceBusyError,
@@ -44,7 +45,7 @@ class DatabaseBrowseScopeReader:
             raise StorageFailure("Filesystem exploration read failed") from error
         if isinstance(outcome, _DiscoveryDenied):
             raise discover_denied(node_id)
-        return outcome
+        return outcome, identity
 
 
 async def _read_lineage(session: ReadSession, node_id: NodeId) -> dict[NodeId, Node]:
@@ -84,7 +85,7 @@ async def _read_browse_scope(
     scoped_ids = lineage[:lineage.index(policy.root_node_id)]
     ownerships, grants, independent_ids = await read_scoped_acls(session, scoped_ids, marker_only=lineage[len(scoped_ids):])
     evaluator = EffectivePermissionEvaluator(
-        identity.principals, mark_boundaries(ancestry, independent_ids), ownerships, grants, policies,
+        identity, mark_boundaries(ancestry, independent_ids), ownerships, grants, policies,
     )
     if Permission.DISCOVER not in evaluator.permissions(node_id):
         return _DiscoveryDenied()

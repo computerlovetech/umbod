@@ -1,55 +1,51 @@
 import pytest
 
 from tests.persistence_runtime import prepared_inmemory_runtime
-from tests.support.connector_permissions import permission_grants
+from tests.support.connector_permissions import register_group_with_grants
+from tests.support.explicit_group_grants import register_group_instance
 from tests.support.groups import delete_group
-from umbod.core.groups import RegisterGroup
-from umbod.core.groups.stores.composition import create_group_management
-from umbod.core.groups.stores.reads import DatabaseGroupInstanceLookup
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
+from umbod.core.administrator.grants.group_grants import DatabaseAdministratorGrantReader
+from umbod.core.group_grants import GroupGrantTarget
+from umbod.core.group_grants.sources import GrantTargetNotFound
+from umbod.core.permissions.authority import read_connector_grants_in_session
 from umbod.core.permissions import (
     ConnectorCapabilityRef,
     GroupPermissionSet,
 )
-from umbod.core.permissions.factories import (
-    create_group_instance_permission_reader,
-    create_group_permission_store,
-)
+from umbod.core.permissions.factories import create_group_permission_store
 
 
 @pytest.mark.asyncio
-async def test_instance_reader_does_not_follow_permissions_to_a_replacement_group() -> (
-    None
-):
+async def test_instance_reader_does_not_follow_permissions_to_a_replacement_group() -> None:
     runtime = await prepared_inmemory_runtime()
     group_id = "build-agent"
-    register = RegisterGroup(group_id=group_id)
     try:
-        groups = create_group_management(runtime.database)
-        lookup = DatabaseGroupInstanceLookup(runtime.database)
-        store = await create_group_permission_store(runtime.database)
-        reader = create_group_instance_permission_reader(runtime.database)
-        await groups.register_group(register)
-        original = await lookup.find_group_instance(group_id)
-        assert original is not None
+        reader = DatabaseAdministratorGrantReader(runtime.database, registry=DEFAULT_TARGET_REGISTRY)
+        original = await register_group_instance(runtime.database, group_id)
         await delete_group(runtime.database, group_id)
-        await groups.register_group(register)
-        replacement = await lookup.find_group_instance(group_id)
-        assert replacement is not None
         operation = ConnectorCapabilityRef(
             connector_id="workspace", capability_kind="tool", capability_key="build"
         )
-        await store.update_group_permissions(
-            permission_grants(
-                group_id=group_id,
-                connector_ids=("workspace",),
-                capabilities=(operation,),
-            )
-        )
+        replacement = await register_group_with_grants(runtime.database, group_id, ("workspace",), (operation,))
 
-        assert await reader.read_for_group_instance(original) == GroupPermissionSet(
-            group_id="", connector_ids=(), capabilities=()
-        )
-        assert await reader.read_for_group_instance(replacement) == GroupPermissionSet(
+        async with runtime.database.read_session() as session:
+            with pytest.raises(GrantTargetNotFound):
+                await read_connector_grants_in_session(
+                    session, GroupGrantTarget(kind="group", instance_id=original.instance_id),
+                    registry=DEFAULT_TARGET_REGISTRY,
+                )
+            current = await read_connector_grants_in_session(
+                session, GroupGrantTarget(kind="group", instance_id=replacement.instance_id),
+                registry=DEFAULT_TARGET_REGISTRY,
+            )
+        assert current.direct == (operation,)
+        snapshot = await reader.read_group_grant_snapshot(group_id, "connector")
+        assert snapshot.group == replacement
+        (connector,) = snapshot.assignments.grants
+        assert connector.resource.canonical_identity_fields() == {"connector_id": "workspace"}
+        store = await create_group_permission_store(runtime.database)
+        assert await store.list_group_permissions(group_id) == GroupPermissionSet(
             group_id=group_id, connector_ids=("workspace",), capabilities=(operation,)
         )
     finally:

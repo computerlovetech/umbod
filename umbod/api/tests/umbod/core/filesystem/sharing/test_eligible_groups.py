@@ -11,8 +11,8 @@ from umbod.core.filesystem.sharing import (
     EligibleSharingGroup, EligibleSharingGroups, GroupSharingRecipient,
     SharingRecipientSearchQuery, SharingRecipientSearchResult,
 )
-from umbod.core.filesystem.stores.access_control import SessionAccessControl
-from umbod.core.groups import RegisterGroupMetadata, UpdateGroupMetadata
+from tests.support.filesystem.sharing_policy import seed_legacy_grant
+from umbod.core.groups import RegisterGroup, RegisterGroupMetadata, UpdateGroupMetadata
 from umbod.core.groups.stores.schema import GROUP_TABLE, PermissionGroupRecord
 from umbod.core.identity_directory.models import IdentityObservation
 from umbod.core.identity_directory.store import DatabaseIdentityDirectory
@@ -59,6 +59,7 @@ async def test_catalogue_preserves_exact_ids_and_metadata_without_membership_or_
 async def test_existing_editable_group_remains_eligible_and_metadata_does_not_change_policy_revision(
     context: SharingContext,
 ) -> None:
+    await context.groups.register_group(RegisterGroup(group_id="team"))
     await context.policies.add_grant(AccessGrant(
         node_id=context.node.id, principal=principal("team"), permissions={Permission.READ}, recursive=False,
     ))
@@ -79,7 +80,7 @@ async def test_existing_editable_group_remains_eligible_and_metadata_does_not_ch
 
 @pytest.mark.asyncio
 async def test_only_registered_nonblank_unblocked_recipients_are_returned(context: SharingContext) -> None:
-    for identifier in ("foreign", "user", "system", "editable"):
+    for identifier in ("foreign", "user", "system", "editable", "recursive", "empty"):
         await context.groups.register_group_metadata(RegisterGroupMetadata(
             group_id=identifier, label=identifier, description="",
         ))
@@ -89,16 +90,16 @@ async def test_only_registered_nonblank_unblocked_recipients_are_returned(contex
         (SYSTEM_ROOT_OWNER, {Permission.READ}, False),
         (principal("recursive"), {Permission.READ}, True),
         (principal("empty"), set(), False),
-        (principal(" \t"), {Permission.READ}, False),
         (principal("editable"), {Permission.READ}, False),
     ):
         await context.policies.add_grant(AccessGrant(
             node_id=context.node.id, principal=target, permissions=permissions, recursive=recursive,
         ))
     async with context.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-        await SessionAccessControl(session).upsert_registered_grant(AccessGrant(
-            node_id=context.node.id, principal=principal("orphan"), permissions={Permission.READ}, recursive=False,
-        ))
+        for identifier in ("orphan", " \t"):
+            await seed_legacy_grant(session, AccessGrant(
+                node_id=context.node.id, principal=principal(identifier), permissions={Permission.READ}, recursive=False,
+            ))
         await session.insert(GROUP_TABLE, InsertCommand(row=PermissionGroupRecord(
             group_id="", label="Legacy blank", description="", revision=1, instance_id=uuid4().hex,
         )))
@@ -115,6 +116,7 @@ async def test_group_sharing_authority_can_select_groups_outside_membership(cont
     await context.groups.register_group_metadata(RegisterGroupMetadata(
         group_id="recipient", label="Recipient", description="",
     ))
+    await context.groups.register_group(RegisterGroup(group_id="sharers"))
     await context.policies.add_grant(AccessGrant(
         node_id=context.node.id, principal=principal("sharers"),
         permissions={Permission.DISCOVER, Permission.SHARE}, recursive=False,
@@ -134,6 +136,7 @@ async def test_group_sharing_authority_can_select_groups_outside_membership(cont
 async def test_missing_or_unauthorized_target_is_indistinguishable(
     context: SharingContext, permissions: set[Permission],
 ) -> None:
+    await context.groups.register_group(RegisterGroup(group_id="admins"))
     await context.policies.add_grant(AccessGrant(
         node_id=context.node.id, principal=principal("admins"), permissions=permissions, recursive=False,
     ))

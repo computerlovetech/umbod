@@ -67,13 +67,18 @@ def test_direct_share_hides_private_parent_and_namespace_location(sharing_http: 
     assert response.status_code == 200, response.text
     assert response.headers["cache-control"] == "no-store"
     assert client.get(f"{BASE}/nodes/{parent_id}", headers=BOB).status_code == 403
-    direct = client.get(f"{BASE}/nodes/{node_id}", headers=BOB).json()
-    assert direct["parent_id"] == {}
-    assert direct["visible_to"]["type"] == "namespace"
-    assert response.json() == {"nodes": [{**direct, "parent_id": {}, "visible_to": {"type": "restricted"}}]}
-    assert parent_id not in response.text
-    assert direct["visible_to"]["namespace_id"] not in response.text
-    assert direct["visible_to"]["name"] not in response.text
+    parent = client.get(f"{BASE}/nodes/{parent_id}").json()
+    location = parent["visible_to"]
+    assert location["type"] == "namespace"
+    direct = client.get(f"{BASE}/nodes/{node_id}", headers=BOB)
+    assert direct.status_code == 200, direct.text
+    assert direct.json()["id"] == node_id
+    assert direct.json()["parent_id"] == {}
+    assert direct.json()["visible_to"] == {"type": "restricted"}
+    assert response.json() == {"nodes": [direct.json()]}
+    for private in (parent["id"], parent["name"], parent["parent_id"], location["namespace_id"], location["name"]):
+        assert private not in direct.text
+        assert private not in response.text
     assert client.get(INCOMING, headers=OUTSIDER).json() == {"nodes": []}
 
 

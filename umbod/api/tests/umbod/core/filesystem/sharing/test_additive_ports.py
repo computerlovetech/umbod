@@ -46,6 +46,8 @@ class CountingGrants:
 class CountingTransactions:
     def __init__(self, ports: InMemorySharingTransactions) -> None:
         self.ports = ports
+        self.read = ports.read
+        self.registry = ports.registry
         self.grants = CountingGrants(ports.policies)
         self.transactions = 0
 
@@ -55,7 +57,7 @@ class CountingTransactions:
         async with self.ports.transaction() as session:
             yield InMemorySharingSession(
                 namespace=session.namespace, access_control=session.access_control, users=session.users,
-                groups=session.groups, grants=self.grants,
+                managed=session.managed, groups=session.groups, grants=self.grants,
             )
 
 
@@ -77,9 +79,9 @@ async def test_public_share_unions_permissions_and_skips_repeat_and_subset_write
         assert result.permissions == added.permissions
         assert not result.changed
     assert ports.grants.writes == 2
-    assert ports.transactions == 5
     assert resolver.resolutions == 5
     assert group_policies(await service.inspect(caller(), node_id, GROUP_SCOPE)) == (GroupPolicy(group_id="team", permissions=added.permissions),)
+    assert ports.transactions == 5
 
 
 @pytest.mark.asyncio

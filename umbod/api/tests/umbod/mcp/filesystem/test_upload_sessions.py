@@ -11,7 +11,9 @@ from fastmcp import Client, FastMCP
 from mcp.types import ResourceLink
 
 from tests.persistence_runtime import create_inmemory_runtime
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.config import AppConfig
+from umbod.core.filesystem.authorization.binding import TransferAuthority
 from umbod.core.filesystem.authorization import VerifiedIdentityResolver
 from umbod.core.filesystem.content.grants import DownloadGrants
 from umbod.core.callers import AuthenticationProvenance
@@ -51,6 +53,7 @@ async def test_begin_complete_resource_link_and_owner_isolation(filesystem_invoc
         await filesystem.services.upload_sessions().put_delegated(
             UUID(data["upload_id"]), data["transfer"]["headers"]["X-Umbod-Upload-Token"],
             "application/octet-stream", byte_stream(b"x"),
+            authority=TransferAuthority(registry=DEFAULT_TARGET_REGISTRY, issuer="https://issuer"),
         )
         complete = await client.call_tool("filesystem_complete_upload", {"upload_id": data["upload_id"]})
         retry = await client.call_tool("filesystem_complete_upload", {"upload_id": data["upload_id"]})
@@ -113,6 +116,7 @@ async def test_shared_inmemory_local_storage_mcp_begin_capability_only_rest_put_
             runtime.database, create_content_driver(content_config), 20_971_520, "https://issuer", "http://localhost",
             max_read_bytes=1_048_576, site_base_url="https://admin.example",
             resolver=VerifiedIdentityResolver(), download_issuer=DownloadGrants.production("test-download-secret-for-mcp-only"),
+            registry=DEFAULT_TARGET_REGISTRY,
         )
         callers = ScopedCallerCapture()
         callers.current.set(caller_snapshot("alice", "https://issuer", (), AuthenticationProvenance.UPSTREAM_VERIFIED))

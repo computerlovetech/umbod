@@ -16,6 +16,8 @@ description: SQLite query adaptation, provider-injected database operations and 
 - [identifiers.py](./identifiers.py) — SQLite identifier validation and quoting.
 - [value_mapping.py](./value_mapping.py) — Typed column encoding and SQLite value decoding.
 - [sdk_connectors.py](./sdk_connectors.py) — Revision 10 SDK table renames, description constraints and transactional data upgrade.
+- [skill_grants.py](./skill_grants.py) — Revision 15 rebuilds typed grant tables without kind limits and verifies migrated group skills before retiring legacy storage.
+- [grant_targets.py](./grant_targets.py) — Copy revision 14 typed grants, backfill revision 16 scopes and verify grant keys and lookup indexes.
 - [schema_preparation.py](./schema_preparation.py) — Applies and validates revisions including the administrator review upgrade and revision 11 webhook table and expiry index.
 - [current_schema.py](./current_schema.py) — Checks required application columns, key policies and SQLite indexes.
 - [legacy_schema.py](./legacy_schema.py) — SQLite-specific upgrades and backfills for existing application data.

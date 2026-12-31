@@ -5,6 +5,7 @@ import httpx2
 
 from live_runtime_tests.support.deletion import delete_group
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
+from live_runtime_tests.support.group_target import group_target
 
 
 @pytest.mark.live_development
@@ -43,12 +44,8 @@ def test_native_bearer_client_can_register_permission_group(
         response = client.post(path, json={"group_id": group_id})
         assert response.status_code == 204
         try:
-            grants = client.get("/api/admin/permissions/group-grants", params={"group_id": group_id})
-            assert grants.status_code == 200
-            assert grants.json() == {"group_id": group_id, "resource_kind": "all", "grants": []}
-            groups = client.get(path)
-            assert groups.status_code == 200
-            assert group_id in [group["group_id"] for group in groups.json()["groups"]]
+            target = group_target(client, group_id)
+            assert target.connectors(client) == {**target.identity, "connectors": [], "direct": []}
         finally:
             delete_group(client, group_id)
 

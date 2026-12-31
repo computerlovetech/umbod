@@ -3,6 +3,7 @@ from uuid import uuid4
 import pytest
 
 from tests.support.groups import delete_group
+from umbod.core.group_grants import AgentGrantTarget, GroupGrantTarget
 from umbod.core.groups import GroupDeleted
 from umbod.core.filesystem.group_grants import (
     FilesystemNamespaceGroupGrant,
@@ -19,7 +20,7 @@ from umbod.core.filesystem.models import (
 )
 from umbod.core.filesystem.namespaces import (
     CreateSharedNamespace,
-    NamespaceGroupAccess,
+    NamespaceAccessChange,
     SharedNamespaceView,
 )
 from umbod.core.filesystem.stores.access_control import DatabaseAccessControl
@@ -30,7 +31,10 @@ from umbod.core.filesystem.stores.group_grants import (
 from umbod.core.filesystem.stores.namespaces import DatabaseNamespaceRegistry
 from umbod.core.groups.models import GroupInstanceId, RegisterGroup
 from umbod.core.groups.stores.composition import create_group_management
-from umbod.core.groups.stores.reads import bind_registered_group_read, read_group_instance
+from umbod.core.groups.stores.reads import (
+    bind_registered_group_read,
+    read_group_instance,
+)
 from umbod.core.persistence import Database, PersistenceRuntime
 
 
@@ -49,6 +53,8 @@ async def test_node_assignments_preserve_issuer_recursion_and_exact_permissions(
     access = DatabaseAccessControl(database)
     node_id = uuid4()
     target_group = "tëam"
+    for identifier in (target_group, "te\u0308am"):
+        await create_group_management(database).register_group(RegisterGroup(group_id=identifier))
     for principal_type, issuer, group_id, recursive, permissions in (
         (
             PrincipalType.GROUP,
@@ -79,8 +85,12 @@ async def test_node_assignments_preserve_issuer_recursion_and_exact_permissions(
     async with database.read_session() as session:
         group_read = await bind_registered_group_read(session, target_group)
         assert group_read is not None
-        instance_id = group_read.group.instance_id
-        grants = await bound_filesystem_node_grant_reader(group_read).list_for_group(instance_id)
+        target = GroupGrantTarget(
+            kind="group", instance_id=group_read.group.instance_id
+        )
+        grants = await bound_filesystem_node_grant_reader(group_read).list_for_target(
+            target
+        )
 
     first = FilesystemNodeResource(
         kind="filesystem_node",
@@ -95,15 +105,9 @@ async def test_node_assignments_preserve_issuer_recursion_and_exact_permissions(
         scope="recursive",
     )
     assert grants == (
-        FilesystemNodeGroupGrant(
-            group_instance_id=instance_id, resource=first, action="read"
-        ),
-        FilesystemNodeGroupGrant(
-            group_instance_id=instance_id, resource=first, action="share"
-        ),
-        FilesystemNodeGroupGrant(
-            group_instance_id=instance_id, resource=second, action="discover"
-        ),
+        FilesystemNodeGroupGrant(target=target, resource=first, action="read"),
+        FilesystemNodeGroupGrant(target=target, resource=first, action="share"),
+        FilesystemNodeGroupGrant(target=target, resource=second, action="discover"),
     )
 
 
@@ -115,13 +119,15 @@ async def test_namespace_assignments_preserve_access_modes_and_issuer(
     await create_group_management(database).register_group(
         RegisterGroup(group_id="team")
     )
-    instance_id = await _instance_id(database, "team")
+    target = GroupGrantTarget(
+        kind="group", instance_id=await _instance_id(database, "team")
+    )
     registry = DatabaseNamespaceRegistry(database)
     expected: list[FilesystemNamespaceGroupGrant] = []
     for assignment, permissions in (
-        (NamespaceGroupAccess(group_id="team", access="read"), ("discover", "read")),
+        (NamespaceAccessChange(group_id="team", instance_id=target.target_id, access="read"), ("discover", "read")),
         (
-            NamespaceGroupAccess(group_id="team", access="read_write"),
+            NamespaceAccessChange(group_id="team", instance_id=target.target_id, access="read_write"),
             ("delete", "discover", "read", "write"),
         ),
     ):
@@ -130,7 +136,7 @@ async def test_namespace_assignments_preserve_access_modes_and_issuer(
             CreateSharedNamespace(
                 name=issuer,
                 description="",
-                groups=[assignment],
+                access_changes=[assignment],
             ),
             issuer,
         )
@@ -144,7 +150,7 @@ async def test_namespace_assignments_preserve_access_modes_and_issuer(
         )
         expected.extend(
             FilesystemNamespaceGroupGrant(
-                group_instance_id=instance_id, resource=resource, action=permission
+                target=target, resource=resource, action=permission
             )
             for permission in permissions
         )
@@ -160,7 +166,9 @@ async def test_namespace_assignments_preserve_access_modes_and_issuer(
     async with database.read_session() as session:
         group_read = await bind_registered_group_read(session, "team")
         assert group_read is not None
-        grants = await bound_filesystem_namespace_grant_reader(group_read).list_for_group(instance_id)
+        grants = await bound_filesystem_namespace_grant_reader(
+            group_read
+        ).list_for_target(target)
 
     assert grants == tuple(
         sorted(expected, key=lambda grant: (grant.resource.namespace_id, grant.action))
@@ -176,6 +184,7 @@ async def test_retired_instance_cannot_read_assignments_for_recreated_group(
     await groups.register_group(RegisterGroup(group_id="team"))
     retired_id = await _instance_id(database, "team")
     assert await delete_group(database, "team") == GroupDeleted()
+    await groups.register_group(RegisterGroup(group_id="team"))
     await DatabaseAccessControl(database).add_grant(
         AccessGrant(
             node_id=uuid4(),
@@ -189,7 +198,7 @@ async def test_retired_instance_cannot_read_assignments_for_recreated_group(
         CreateSharedNamespace(
             name="Shared",
             description="",
-            groups=[NamespaceGroupAccess(group_id="team", access="read")],
+            access_changes=[NamespaceAccessChange(group_id="team", instance_id=await _instance_id(database, "team"), access="read")],
         ),
         "issuer",
     )
@@ -198,10 +207,15 @@ async def test_retired_instance_cannot_read_assignments_for_recreated_group(
         group_read = await bind_registered_group_read(session, "team")
         assert group_read is not None
         current_id = group_read.group.instance_id
-        assert current_id != retired_id
+        current = GroupGrantTarget(kind="group", instance_id=current_id)
+        retired = GroupGrantTarget(kind="group", instance_id=retired_id)
+        assert current != retired
         node_reader = bound_filesystem_node_grant_reader(group_read)
         namespace_reader = bound_filesystem_namespace_grant_reader(group_read)
-        assert await node_reader.list_for_group(retired_id) == ()
-        assert await namespace_reader.list_for_group(retired_id) == ()
-        assert await node_reader.list_for_group(current_id)
-        assert await namespace_reader.list_for_group(current_id)
+        agent = AgentGrantTarget(kind="agent", agent_id=current_id)
+        assert await node_reader.list_for_target(agent) == ()
+        assert await namespace_reader.list_for_target(agent) == ()
+        assert await node_reader.list_for_target(retired) == ()
+        assert await namespace_reader.list_for_target(retired) == ()
+        assert await node_reader.list_for_target(current)
+        assert await namespace_reader.list_for_target(current)

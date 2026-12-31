@@ -11,6 +11,7 @@ from umbod.proxies import Model
 
 from .errors import ReplacementTooLarge, filesystem_operation
 from .inline_content import InlineContent, content_stream, decoded_content
+from .nodes.enrichment import current_projection
 from .nodes.links import file_link_result, project_view_node
 from .nodes.models import FilesystemViewNodeSummary
 from .ports import FilesystemCallerCapture, FilesystemServiceFactory
@@ -69,5 +70,6 @@ class FilesystemReplaceContentTool(Tool):
             except UploadTooLarge:
                 raise ReplacementTooLarge() from None
             operation_completed()
+            [node] = await current_projection(self._services, caller, [node])
             result = project_view_node(node, self._services.view_url)
             return file_link_result(result, [result], result.model_dump_json(), self._services.read_max_bytes())

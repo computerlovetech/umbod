@@ -9,7 +9,7 @@ from umbod.core.filesystem.access.service import project_mutation_result_access
 from umbod.core.filesystem.authorization import PermissionDenied, VerifiedIdentityResolver
 from umbod.core.filesystem.errors import StorageFailure
 from umbod.core.filesystem.models import AccessGrant, NodeId, Permission, Principal, PrincipalType
-from umbod.core.filesystem.transactions import FilesystemSession, FilesystemTransactions
+from umbod.core.filesystem.transactions import FilesystemReadSession, FilesystemSession, FilesystemTransactions
 from umbod.core.filesystem.updates import NodeChanges, NodeUpdateService
 from umbod.core.persistence import Database, PersistenceRuntime
 from umbod.infrastructure import create_access_control_driver, create_filesystem_creation, create_filesystem_transactions, create_namespace_driver
@@ -79,6 +79,12 @@ async def test_update_result_captures_commit_snapshot_and_later_projection_is_re
 class FailingNamespaceReadTransactions:
     def __init__(self, transactions: FilesystemTransactions) -> None:
         self._transactions = transactions
+
+    @asynccontextmanager
+    async def read(self) -> AsyncIterator[FilesystemReadSession]:
+        async with self._transactions.read() as session:
+            session.access_control.list_namespace_policies = AsyncMock(side_effect=StorageFailure("Database I/O failed"))
+            yield session
 
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[FilesystemSession]:

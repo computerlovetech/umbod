@@ -3,7 +3,6 @@ import { AdminApi } from '../infrastructure/admin-api';
 import { AuthenticationRequiredError, HttpError, type Transport, type TransportRequest } from '../infrastructure/transport';
 import { serverFixture } from '../personal-mcp-servers/fixtures.test-support';
 import { downstreamMcpConnectorsOperations, selectConnectionEdits } from './downstream-mcp-connectors';
-import { groupPermissionsOperations } from './group-permissions';
 import { OperationFailure } from './contracts';
 
 class InMemoryOperationTransport implements Transport {
@@ -98,14 +97,6 @@ describe('typed browser administration operations', () => {
     expect(transport.requests).toHaveLength(0);
   });
 
-  test('preserves exact group identifiers on registration and rejects blank identifiers before transport', async () => {
-    const transport = new InMemoryOperationTransport([]);
-    const api = new AdminApi(transport);
-    expect(await groupPermissionsOperations.registerPermissionGroup(api, form({ groupId: ' ' }))).toMatchObject({ status: 'rejected', groupId: '' });
-    expect(transport.requests).toHaveLength(0);
-    expect(await groupPermissionsOperations.registerPermissionGroup(api, form({ groupId: 'Engineering' }))).toMatchObject({ status: 'registered', groupId: 'Engineering' });
-    expect(transport.requests[0]).toMatchObject({ method: 'POST', path: '/admin/groups', body: { group_id: 'Engineering' } });
-  });
   const shared = { ...serverFixture('billing'), authorization_mode: 'shared' as const };
   test('saves activation and policy together and keeps declaration content out of feedback', async (): Promise<void> => {
     const transport = new InMemoryOperationTransport([shared, {

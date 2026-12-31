@@ -15,7 +15,7 @@ from tests.umbod.mcp.integration.public_app_support import build_public_app
 @pytest.mark.asyncio
 async def test_public_initialization_and_server_card_share_build_identity() -> None:
     async with AsyncExitStack() as runtime_resources:
-        app, token, _context, echo = await build_public_app(runtime_resources)
+        app, token, _context, echo, _ = await build_public_app(runtime_resources)
         async with app.router.lifespan_context(app):
             async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app), base_url="http://localhost") as client:
                 card = await client.get("/.well-known/mcp/server-card.json")
@@ -55,7 +55,7 @@ async def test_public_initialization_and_server_card_share_build_identity() -> N
 async def test_invocation_log_correlates_with_generated_http_request_id(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.INFO, logger="umbod.structured")
     async with AsyncExitStack() as runtime_resources:
-        app, token, _context, echo = await build_public_app(runtime_resources)
+        app, token, _context, echo, _ = await build_public_app(runtime_resources)
         async with app.router.lifespan_context(app):
             async with httpx2.AsyncClient(transport=httpx2.ASGITransport(app), base_url="http://localhost") as client:
                 client.headers["Authorization"] = f"Bearer {token}"

@@ -23,7 +23,7 @@ class InMemoryMetadataTransactions:
         self._session = session
 
     @asynccontextmanager
-    async def transaction(self) -> AsyncIterator[FilesystemSession]:
+    async def read(self) -> AsyncIterator[FilesystemSession]:
         yield self._session
 
 

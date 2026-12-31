@@ -13,6 +13,7 @@ from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from umbod.core.permissions.ports import GroupPermissionReader
 from umbod.infrastructure import OutboundHttpClientOptions
 from umbod.mcp import public_app
+from umbod.mcp.auth.membership import McpCallerSnapshotMiddleware
 from umbod.mcp.messaging import lifecycle
 from tests.persistence_runtime import create_inmemory_runtime
 from umbod.mcp.usage import McpUsageRuntime
@@ -32,6 +33,7 @@ def runtime_context(transport: str, api_url: str) -> SimpleNamespace:
         telemetry=SimpleNamespace(application_failures=CapturingApplicationFailures()),
         group_permission_runtime_state=InMemoryGroupConnectorToolPermissions(group_claim_fields=("groups",)),
         mcp=SimpleNamespace(
+            caller_snapshot_middleware=Mock(spec=McpCallerSnapshotMiddleware),
             usage_runtime=Mock(spec=McpUsageRuntime),
             runtime_projection_health=RuntimeProjectionHealth(),
             downstream_mcp_discovery_coordinator=Mock(spec=DownstreamDiscoveryCoordinator),
@@ -94,13 +96,14 @@ async def test_event_transport_does_not_select_runtime_data_readers(monkeypatch:
     database_permissions = Mock(spec=GroupPermissionReader)
     database_permissions.list_all_group_permissions.return_value = []
     database_reader_factory = Mock(return_value=database_permissions)
-    monkeypatch.setattr(public_app, "DatabaseGroupPermissionReader", database_reader_factory)
+    monkeypatch.setattr(public_app, "GroupPermissionStoreService", database_reader_factory)
 
     app = await public_app.build_starlette_app(context)
     async with app.router.lifespan_context(app):
         expected_client = http_client if needs_http_client else McpHttpClientDisabled.DISABLED
         messaging_adapter_factory.assert_called_once_with(effective_transport, api_url, context.persistence_runtime.database, expected_client)
         assert context.mcp.runtime_projection_health.ready
+        context.mcp.caller_snapshot_middleware.replace_ask_policies.assert_called_once_with(frozenset())
         context.mcp.managed_sdk_provider.reconcile.assert_awaited_once()
         context.mcp.downstream_mcp_discovery_coordinator.reconcile_downstream_capabilities.assert_awaited_once()
         if needs_http_client:

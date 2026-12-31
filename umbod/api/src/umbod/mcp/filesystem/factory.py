@@ -6,6 +6,7 @@ from umbod.core.filesystem.creation import FilesystemCreation
 from umbod.core.filesystem.content import ContentService, FilesystemContent
 from umbod.core.filesystem.updates import NodeUpdateService, FilesystemNodeUpdates
 from umbod.core.filesystem.deletion import DeletionService, FilesystemDeletion
+from umbod.core.group_grants.contracts import GrantTargetRegistry
 from umbod.core.persistence import Database
 from umbod.core.filesystem.ports import ContentDriver
 from umbod.core.filesystem.homes import HomeService
@@ -29,8 +30,9 @@ class DatabaseFilesystemServiceFactory:
     def __init__(
         self, database: Database, content: ContentDriver, max_upload_bytes: int, managed_issuer: str,
         api_base_url: str, max_read_bytes: int, site_base_url: str, *, resolver: FilesystemIdentityResolver,
-        download_issuer: DownloadIssuer,
+        download_issuer: DownloadIssuer, registry: GrantTargetRegistry,
     ) -> None:
+        self._registry = registry
         self._resolver = resolver
         self._download_issuer = download_issuer
         self._view_urls = FilesystemViewUrls(site_base_url)
@@ -58,7 +60,7 @@ class DatabaseFilesystemServiceFactory:
 
     def sharing(self) -> FilesystemSharing:
         return create_filesystem_sharing(
-            database=self._database, resolver=self._resolver, issuer=self._managed_issuer,
+            database=self._database, resolver=self._resolver, issuer=self._managed_issuer, registry=self._registry,
         )
 
     def download_issuer(self) -> DownloadIssuer:

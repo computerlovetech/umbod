@@ -1,3 +1,4 @@
+import asyncio
 import json
 from uuid import uuid4
 
@@ -7,6 +8,7 @@ from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 from mcp.shared.exceptions import MCPError
 
+from live_runtime_tests.support.echo import installed_echo
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 
 pytestmark = pytest.mark.live_development
@@ -54,8 +56,12 @@ async def test_running_admin_publication_mcp_reporting_and_admin_inspection_shar
             assert revision == original["revision"] + 1
             assert (await api.get(f"{base}/defaults")).json() == catalog
             assert (await api.get(f"{base}/configuration")).json() == published.json()
+            with httpx2.Client(base_url=runtime_endpoints.api_base_url, headers=headers, timeout=30) as workspace:
+                echo = installed_echo(workspace)
             async with Client(transport, mode="legacy") as client:
-                available_tools = {tool.name for tool in await client.list_tools()}
+                async with asyncio.timeout(15):
+                    while echo.tool not in (available_tools := {tool.name for tool in await client.list_tools()}):
+                        await asyncio.sleep(0.25)
                 assert "report_diagnostic" in available_tools
                 instructions = await client.read_resource(f"umbod://agent-behaviour/playbooks/{playbook_id}")
                 decoded = json.loads(instructions[0].text)

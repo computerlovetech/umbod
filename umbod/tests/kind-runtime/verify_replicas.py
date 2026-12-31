@@ -41,27 +41,47 @@ def mcp_transport() -> StreamableHttpTransport:
 
 async def verify_sessionless_updates() -> None:
     transport = mcp_transport()
-    path = '/api/admin/system-settings/internal-providers/agent-behaviour/exposure'
     async with (
         asyncio.timeout(30),
         Client(transport, mode='legacy') as legacy,
+        Client(StreamableHttpTransport('http://127.0.0.1:8013/mcp', headers=authorization())) as admin,
         Client(mcp_transport()) as modern,
         modern.listen(tools_list_changed=True) as changes,
     ):
         assert 'report_diagnostic' in {tool.name for tool in await legacy.list_tools()}
         assert transport.get_session_id() is None
         async with httpx2.AsyncClient(base_url='http://127.0.0.1:8000', headers=authorization(), timeout=10) as api:
-            revision = (await api.get(path)).raise_for_status().json()['exposure']['revision']
-            for mode in ('deferred', 'direct'):
-                updated = await api.patch(path, json={
-                    'operation': 'set_tool_exposure', 'expected_revision': revision,
-                    'policy': {'mode': 'direct', 'groups': {'admin': {'mode': mode}} if mode == 'deferred' else {}},
-                })
-                revision = updated.raise_for_status().json()['exposure']['revision']
-                assert isinstance(await anext(changes), ToolsListChanged)
-                for client in (modern, legacy):
-                    names = {tool.name for tool in await client.list_tools()}
-                    assert ('report_diagnostic' in names) == (mode == 'direct')
+            groups = (await api.get('/api/admin/groups')).raise_for_status().json()['groups']
+            instance, = (group['instance_id'] for group in groups if group['group_id'] == 'admin')
+            path = f'/api/admin/permissions/targets/group/{instance}/tool-exposure'
+            snapshot = (await api.get(path)).raise_for_status().json()
+            assert snapshot['providers'] == []
+            assert snapshot['target'] == {'kind': 'group', 'target_id': instance}
+        grants = await admin.call_tool('admin_inspect', {'request': {'operation': 'read_group_grants', 'group_id': 'admin'}})
+        registration = grants.structured_content['result']['result']
+        assert registration['instance_id'] == instance
+        inspect = {'request': {'operation': 'read_internal_tool_exposure', 'provider': 'agent-behaviour'}}
+        initial = await admin.call_tool('admin_inspect', inspect)
+        current = initial.structured_content['result']['result']
+        original = current['policy']
+        assert original['mode'] == 'direct' and 'admin' not in original['groups']
+        deferred = {**original, 'groups': {**original['groups'], 'admin': {'mode': 'deferred'}}}
+        for mode, policy in (('deferred', deferred), ('inherit', original)):
+            await admin.call_tool('admin_apply', {'request': {
+                'operation': 'patch_group_grant', 'group_id': 'admin', 'instance_id': instance,
+                'patch': {
+                    'operation': 'set_internal_exposure', 'provider_key': 'internal:agent-behaviour',
+                    'expected_revision': current['revision'], 'mode': mode,
+                },
+            }})
+            inspected = await admin.call_tool('admin_inspect', inspect)
+            saved = inspected.structured_content['result']['result']
+            assert saved == {'revision': current['revision'] + 1, 'policy': policy}
+            current = saved
+            assert isinstance(await anext(changes), ToolsListChanged)
+            for client in (modern, legacy):
+                names = {tool.name for tool in await client.list_tools()}
+                assert ('report_diagnostic' in names) == ('admin' not in policy['groups'])
 
 
 async def verify_mcp(enabled: bool) -> None:

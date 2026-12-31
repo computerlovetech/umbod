@@ -2,7 +2,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from uuid import UUID
 
-from umbod.core.activation import ActivationStatus
+from umbod.core.activation.stores.reads import plan_activation_reads
 from umbod.core.administrator.access import AdministratorAccess, AdministratorAccessDenied
 from umbod.core.capabilities.descriptions import CapabilityDescriptionTargetNotFoundError, ConnectorKindMismatchError
 from umbod.core.capabilities.descriptions.overrides import OverrideRevisionConflictError
@@ -16,17 +16,17 @@ from umbod.core.connectors.sdk.managed.pinned_source import (
 )
 from umbod.core.connectors.sdk.managed.ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
 from umbod.core.permissions.ports import GroupPermissionStore, PermissionChangeNotifier
-from umbod.core.persistence import Database, DatabaseSession, ReadSession, TransactionMode
+from umbod.core.persistence import Database, DatabaseSession, ReadPlan, ReadSession, TransactionMode
 
 from .capabilities import CapabilityManagement, SdkConfigurationCapabilities, SdkConfigurationSelection
 from .capability_catalog import CapabilityDeclarations, set_sdk_capabilities
 from .capability_mutation import MutationFailure
-from .managed_permissions import ConnectorAssignments, ExistingGroupChange, PermissionRollback, read_assignments
+from .managed_permissions import AssignmentTargets, GroupChanges, PermissionRollback, read_assignment_targets, read_assignments
 from .models import (
-    AdministratorPrincipal, ManagedDesiredState, ManagedGroupPermissions, SetCapabilityActivation,
-    SetCapabilityDescription, SetCapabilityInvocationPolicy, SetToolExposure, UseSystemCapabilityDescription,
+    AdministratorPrincipal, ConnectorDesiredState, ManagedGroupPermissions, SetCapabilityActivation,
+    SetCapabilityDescription, SetCapabilityInvocationPolicy, UseSystemCapabilityDescription,
 )
-from .results import ConfigurationError, ConfigurationRejected
+from .results import ConfigurationRejected, rejected
 
 
 @dataclass(frozen=True)
@@ -39,34 +39,30 @@ class ManagedConfigurationState:
 @dataclass(frozen=True)
 class _Targets:
     revision: str | EffectiveSdkPin
-    assignments: ConnectorAssignments
-    activations: dict[tuple[str, str], ActivationStatus]
+    assignments: AssignmentTargets
+    activations: dict[tuple[str, str], str]
 
 
 @dataclass(frozen=True)
 class _Prepared:
     selection: SdkConfigurationSelection
-    desired: ManagedDesiredState
+    desired: ConnectorDesiredState
     reviewed: ManagedCapabilityChange
     targets: _Targets
-    changes: tuple[ExistingGroupChange, ...]
+    changes: GroupChanges
     status: SdkRuntimeStatus
 
 
-async def _configuration_revision(session: ReadSession, identifier: UUID, desired: ManagedDesiredState) -> str | EffectiveSdkPin:
+async def _configuration_revision(session: ReadSession, identifier: UUID, desired: ConnectorDesiredState) -> str | EffectiveSdkPin:
     safe_controls = all(
-        isinstance(op, SetToolExposure) or isinstance(op, SetCapabilityActivation) and op.activation_status == "disabled"
+        isinstance(op, SetCapabilityActivation) and op.activation_status == "disabled"
         for op in desired.controls
     )
-    revocations = all(item.status == "disabled" for op in desired.groups for item in op.capabilities)
+    revocations = all(item.permission_status == "disabled" for op in desired.groups for item in op.patch.capabilities)
     if safe_controls and revocations and await read_authored_description(session, str(identifier)) is None:
         managed = await read_managed_connector(session, identifier)
         return require_pinned_read(await find_verified_pin(session, managed))
     return (await read_configuration_evidence(session, identifier)).current.revision
-
-
-def _rejected(code: str, message: str) -> ConfigurationRejected:
-    return ConfigurationRejected(error=ConfigurationError(code=code, message=message))
 
 
 @dataclass(frozen=True)
@@ -97,29 +93,34 @@ class ManagedConfiguration:
         return ManagedConfigurationState(status, result, assignments.project(declarations.identities))
 
     async def _targets(
-        self, session: ReadSession, selection: SdkConfigurationSelection, desired: ManagedDesiredState,
+        self, session: ReadSession, selection: SdkConfigurationSelection, desired: ConnectorDesiredState,
     ) -> _Targets:
         identifier = selection.key.connector_id
-        assignments = await read_assignments(session, identifier)
-        reader = self.capabilities.catalog.in_session(session).activations
-        operations = tuple(op for op in desired.controls if isinstance(op, SetCapabilityActivation))
-        statuses = {
-            kind: await reader.get_connector_statuses("sdk", identifier, kind)
-            for kind in {op.capability_kind for op in operations}
+        assignments = await read_assignment_targets(session, identifier, desired)
+        selected = {
+            (op.capability_kind, op.capability_key) for op in desired.controls if isinstance(op, SetCapabilityActivation)
         }
+        activations = {}
+        if selected:
+            plan = ReadPlan()
+            reads = plan_activation_reads(plan, (identifier,))
+            results = await plan.execute(session)
+            activations = {
+                (row.capability_kind, row.capability_key): row.updated_at for row in results.get(reads[0])
+                if row.connector_kind == "sdk" and (row.capability_kind, row.capability_key) in selected
+            }
         revision = await _configuration_revision(session, UUID(selection.connector_id), desired)
-        return _Targets(revision, assignments.targets(desired), {
-            (op.capability_kind, op.capability_key): statuses[op.capability_kind].get(op.capability_key, ActivationStatus.DISABLED)
-            for op in operations
-        })
+        return _Targets(revision, assignments, activations)
 
     async def update(
-        self, identifier: UUID, desired: ManagedDesiredState,
+        self, identifier: UUID, desired: ConnectorDesiredState,
     ) -> ManagedConfigurationState | MutationFailure:
         self.access.require(self.current_principal())
         if not desired.operations:
             return await self.read(identifier)
         selection = SdkConfigurationSelection(identifier)
+        if not desired.matches(selection.key.connector_id, sdk=True):
+            return rejected("unsupported_resource_kind", "Select individual capabilities on this SDK connector")
         async with self.database.read_session() as session:
             targets = await self._targets(session, selection, desired)
         prepared = await self._prepare(selection, desired, targets)
@@ -133,7 +134,7 @@ class ManagedConfiguration:
                 self.access.require(self.current_principal())
                 result = await self._commit(session, prepared)
         except PermissionRollback as failure:
-            return _rejected(failure.failure.value, "Group assignment changed")
+            return failure.rejection
         except OverrideRevisionConflictError:
             return self.capabilities.mutation.concurrent_description_change()
         except (
@@ -151,7 +152,7 @@ class ManagedConfiguration:
         return state
 
     async def _prepare(
-        self, selection: SdkConfigurationSelection, desired: ManagedDesiredState,
+        self, selection: SdkConfigurationSelection, desired: ConnectorDesiredState,
         targets: _Targets,
     ) -> _Prepared | ConfigurationRejected:
         identifier = UUID(selection.connector_id)
@@ -162,35 +163,34 @@ class ManagedConfiguration:
         )
         candidate = await self.capabilities.validate_sdk(identifier, controls)
         requested = {
-            (cap.capability_kind, cap.capability_key) for op in desired.groups for cap in op.capabilities
+            (cap.capability_kind, cap.capability_key) for op in desired.groups for cap in op.patch.capabilities
         }
         if isinstance(candidate, SdkCapabilitiesNotFound) or requested - candidate.inventory.capabilities.identities:
-            return _rejected("capability_not_found", "Connector capability not found")
+            return rejected("capability_not_found", "Connector capability not found")
         if any(isinstance(op, (SetCapabilityDescription, UseSystemCapabilityDescription)) for op in desired.controls):
             await self.capabilities.catalog.sdk_description(identifier)
-        changes = []
-        for operation in desired.groups:
-            change = await ExistingGroupChange.prepare(self.permissions, selection.key.connector_id, operation)
-            if targets.assignments.groups.get(operation.group_id) != change.group:
-                return _rejected("group_instance_changed", "Group registration changed")
-            changes.append(change)
-        return _Prepared(selection, desired, candidate, targets, tuple(changes), status)
+        changes = await GroupChanges.prepare(self.permissions, desired, targets.assignments)
+        if isinstance(changes, ConfigurationRejected):
+            return changes
+        return _Prepared(selection, desired, candidate, targets, changes, status)
 
     async def _commit(
         self, session: DatabaseSession, command: _Prepared,
     ) -> tuple[ManagedConfigurationState, bool] | MutationFailure:
         selection = command.selection
         current = await self._targets(session, selection, command.desired)
+        if current.assignments.groups != command.targets.assignments.groups:
+            return rejected("group_instance_changed", "Group registration changed")
         if current != command.targets:
-            return _rejected("revision_conflict", "Connector configuration changed")
+            return rejected("revision_conflict", "Connector configuration changed")
         failure = await self.capabilities.mutation.apply_in_session(
             session, selection.key, command.desired.controls, command.reviewed, publish_tool_events=True,
         )
         if failure is not None:
             return failure
-        changed = False
-        for change in command.changes:
-            changed |= await change.apply(session, self.permissions)
+        changed = await command.changes.apply(
+            session, self.permissions, direct_only=command.reviewed.inventory.capabilities.direct_only,
+        )
         declarations = CapabilityDeclarations()
         set_sdk_capabilities(declarations, command.reviewed.inventory)
         state = await self._state(session, selection, declarations, command.status)

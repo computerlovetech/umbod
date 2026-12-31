@@ -10,9 +10,9 @@ export class NamespacesRoute implements NamespaceAdministration {
     return result.namespaces;
   };
   create = (body: CreateNamespace): Promise<SharedNamespace> => this.transport.request({
-    method: 'POST', path: '/admin/filesystem/namespaces', body, inputSchema: createNamespaceSchema, outputSchema: sharedNamespaceSchema
+    method: 'POST', path: '/admin/filesystem/namespaces', requestBody: { kind: 'json', value: body, schema: createNamespaceSchema }, outputSchema: sharedNamespaceSchema
   });
   update = (id: string, body: UpdateNamespace): Promise<SharedNamespace> => this.transport.request({
-    method: 'PUT', path: '/admin/filesystem/namespaces/' + z.uuid().parse(id), body, inputSchema: updateNamespaceSchema, outputSchema: sharedNamespaceSchema
+    method: 'PUT', path: '/admin/filesystem/namespaces/' + z.uuid().parse(id), requestBody: { kind: 'json', value: body, schema: updateNamespaceSchema }, outputSchema: sharedNamespaceSchema
   });
 }

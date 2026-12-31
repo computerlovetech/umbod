@@ -1,13 +1,14 @@
 import { render } from 'svelte/server';
 import { createRawSnippet } from 'svelte';
 import { describe, expect, it } from 'vitest';
+import { groupPicker } from './permission-catalogue.test-support.js';
 import GroupPermissionsPage from './GroupPermissionsPage.svelte';
 import GroupPermissionsGroupHeader from './GroupPermissionsGroupHeader.svelte';
 
 describe('shared group permissions presentation', () => {
   it.each(['connectors', 'filesystem'] as const)('renders the %s page with the shared heading and navigation', (activeTab): void => {
     const children = createRawSnippet(() => ({ render: (): string => '<p>Permission editor content</p>' }));
-    const body = render(GroupPermissionsPage, { props: { activeTab, description: 'Assign group access.', children } }).body;
+    const body = render(GroupPermissionsPage, { props: { activeTab, picker: groupPicker, description: 'Assign group access.', children } }).body;
     expect(body).toContain('aria-labelledby="group-permissions-title"');
     expect(body).toContain('Assign group access.');
     expect(body).not.toContain('Manage groups');

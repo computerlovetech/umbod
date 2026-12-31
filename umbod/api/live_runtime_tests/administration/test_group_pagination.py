@@ -30,6 +30,7 @@ def test_group_pages_cross_workers_and_expire_on_visible_changes(
             assert complete.status_code == 200
             expected = complete.json()["groups"]
             assert len(expected) >= 2
+            assert len({group["instance_id"] for group in expected}) == len(expected)
             query = {"page_size": "1"}
             for index, group in enumerate(expected):
                 response = api.get(secondary if index else _GROUPS, params=query)

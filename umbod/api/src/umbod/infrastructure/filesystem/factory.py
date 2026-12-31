@@ -6,6 +6,8 @@ from umbod.core.filesystem.stores.namespaces import DatabaseNamespaceGroupAccess
 from datetime import timedelta
 from typing import assert_never
 
+from umbod.core.group_grants.registry import GrantTargetRegistry
+
 from umbod.core.filesystem import (
     AccessControlDriver,
     CreationService,
@@ -105,8 +107,10 @@ def create_filesystem_uploads(
 
 def create_filesystem_sharing(
     *, database: Database, resolver: FilesystemIdentityResolver, issuer: str,
+    registry: GrantTargetRegistry,
 ) -> FilesystemSharing:
-    return SharingService(resolver, DatabaseSharingTransactions(database), issuer)
+    transactions = DatabaseSharingTransactions(database, registry=registry)
+    return SharingService(resolver, transactions, issuer)
 
 
 def create_namespace_driver(*, database: Database) -> NamespaceDriver:

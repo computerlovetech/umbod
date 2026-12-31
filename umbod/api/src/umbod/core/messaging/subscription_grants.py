@@ -5,10 +5,16 @@ from typing import Literal
 from pydantic import ConfigDict, JsonValue
 
 from umbod.core.callers.models import CallerSnapshot, SubjectIdentity
-from umbod.core.group_grants import GrantAddition, GrantResource, GroupGrant
+from umbod.core.group_grants import (
+    Grant,
+    GrantAddition,
+    GrantResource,
+    GroupGrantTarget,
+)
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.group_grants.store import (
-    DatabaseGroupGrantReader,
-    DatabaseGroupGrantStore,
+    DatabaseGrantReader,
+    DatabaseGrantStore,
     GrantResourceTooLong,
 )
 from umbod.core.groups import GroupInstance
@@ -74,7 +80,7 @@ class _ChannelResource(GrantResource):
         return {"channel_id": self.channel_id}
 
 
-_Subscribe = GroupGrant[_SharedFeedResource | _ChannelResource, Literal["subscribe"]]
+_Subscribe = Grant[_SharedFeedResource | _ChannelResource, Literal["subscribe"]]
 
 
 def _group_grant(
@@ -86,7 +92,9 @@ def _group_grant(
         else _SharedFeedResource(kind=feed.kind, publisher=feed.publisher)
     )
     return _Subscribe(
-        resource=resource, group_instance_id=group.instance_id, action="subscribe"
+        resource=resource,
+        target=GroupGrantTarget(kind="group", instance_id=group.instance_id),
+        action="subscribe",
     )
 
 
@@ -106,9 +114,10 @@ async def _matching_groups(
     feed: SharedUserFeed | ChannelFeed,
     groups: frozenset[GroupInstance],
 ) -> AsyncIterator[GroupInstance]:
-    grants = DatabaseGroupGrantReader(session, feed.kind, _Subscribe)
+    grants = DatabaseGrantReader(session, feed.kind, _Subscribe, registry=DEFAULT_TARGET_REGISTRY)
     for group in groups:
-        if _group_grant(feed, group) in await grants.list_for_group(group.instance_id):
+        assignment = _group_grant(feed, group)
+        if assignment in await grants.list_for_target(assignment.target):
             yield group
 
 
@@ -287,15 +296,15 @@ async def _change_group(
 ) -> SubscriptionGrantResult:
     if await read_group_instance(session, group.group_id) != group:
         return SubscriptionGrantResult.RECIPIENT_NOT_FOUND
-    grants = DatabaseGroupGrantStore(session, feed.kind, _Subscribe)
+    grants = DatabaseGrantStore(session, feed.kind, _Subscribe, registry=DEFAULT_TARGET_REGISTRY)
     assignment = _group_grant(feed, group)
     try:
         if not add:
             await grants.revoke(assignment)
             return SubscriptionGrantResult.APPLIED
-        if assignment in await grants.list_for_group(group.instance_id):
+        if assignment in await grants.list_for_target(assignment.target):
             return SubscriptionGrantResult.APPLIED
-        if await grants.add(assignment) is GrantAddition.GROUP_NOT_FOUND:
+        if await grants.add(assignment) is GrantAddition.TARGET_NOT_FOUND:
             return SubscriptionGrantResult.RECIPIENT_NOT_FOUND
     except GrantResourceTooLong:
         return SubscriptionGrantResult.RESOURCE_TOO_LONG

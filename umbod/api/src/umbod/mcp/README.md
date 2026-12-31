@@ -19,7 +19,7 @@ description: "MCP application composition, capability exposure, authentication a
 - [auth/](./auth/README.md) — Provider composition, explicit transport authentication and caller capture.
 - [authorization.py](./authorization.py) — FastMCP permission bridge.
 - [connectors/](./connectors/README.md) — Connector-kind discovery, invocation, runtime and personal recovery adapters.
-- [context.py](./context.py) — Application configuration and runtime dependencies.
+- [context.py](./context.py) — Public application configuration, injected identities and the runtime registry shared with the administrator listener.
 - [elicitation/](./elicitation/README.md) — Shared human confirmation with modern continuations and legacy elicitation.
 - [events/](./events/README.md) — Public MCP Events discovery, polling and signed webhooks for filesystem changes, private inboxes, channels and shared feeds.
 - [filesystem/](./filesystem/README.md) — Personal/shared namespace browsing, content, updates, deletion and individual file/folder sharing.
@@ -44,7 +44,7 @@ description: "MCP application composition, capability exposure, authentication a
 - [sdk_setup_submission.py](./sdk_setup_submission.py) — Adds the active revision, declared target requirements and eligible target IDs to submission receipts.
 - [proxies.py](./proxies.py) — Deferred runtime bindings.
 - [http_transport.py](./http_transport.py) — HTTP body limits, session setup, authenticated public Events routing eligibility, aliases and routing header validation.
-- [public_app.py](./public_app.py) — Public app assembly, administrator eligibility, persistent runtime readers, connector stores and per-server Events compatibility policy.
+- [public_app.py](./public_app.py) — Assembles public MCP, including event-driven reconciliation of Ask policies, connector inventory, group permissions and exposure.
 - [responses/](./responses/README.md) — Built-in outcome metadata, safe argument issues, and explicit operation progress.
 - [runtime_adapters.py](./runtime_adapters.py) — Explicit production construction for injected invocation adapters.
 - [settings.py](./settings.py) — MCP settings.

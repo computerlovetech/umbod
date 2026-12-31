@@ -6,11 +6,13 @@ from fastmcp.exceptions import ToolError
 from fastmcp.tools import ToolResult
 
 from umbod.core.capabilities.tools.refs import ConnectorToolRef
-from umbod.core.tool_exposure import ProviderExposureMap
+from umbod.core.tool_exposure import BuiltinProvider, ProviderExposureMap
 from umbod.mcp.connector_scope import current_request_connector_scope
+from umbod.mcp.connectors.invocation_route import invocation_route
 from umbod.mcp.tools.exposure import ProviderRouting
+from umbod.mcp.tools.internal import InternalToolProvider
 
-from .authorization import ConnectorToolAuthorizationScope
+from .authorization import ManagedConnectorTools, ConnectorToolAuthorizationScope
 from .ports import GatewayProvider, PersonalToolNamespace, ScopedGatewayProvider
 from .sandbox import FastMcpMontyCodeModeAdapter
 from .search import ConnectorToolSearch, ConnectorToolSearchCandidate, eligible_code_names
@@ -76,6 +78,7 @@ class ToolExposureRuntime:
         self.routing = routing
         self._providers: list[ScopedGatewayProvider] = []
         self._namespaces: list[_ReservedNamespace] = []
+        self._filesystem: MountedProvider | None = None
 
     def reserve_namespace(self, matches: Callable[[str], bool], owner: NamespaceOwner) -> None:
         self._namespaces.append(_ReservedNamespace(matches, owner))
@@ -85,6 +88,14 @@ class ToolExposureRuntime:
 
     def replace_exposure(self, policies: ProviderExposureMap) -> None:
         self.routing.replace(policies)
+
+    def mount_filesystem(self, provider: InternalToolProvider) -> None:
+        if type(provider) is not InternalToolProvider or provider.owner is not BuiltinProvider.FILESYSTEM:
+            raise ValueError("Expected the filesystem provider")
+        if self._filesystem is not None:
+            raise ValueError("Filesystem provider already mounted")
+        self._filesystem = MountedProvider(provider)
+        self.add_scoped_provider(self._filesystem)
 
     def add_gateway_provider(self, provider: GatewayProvider) -> None:
         self.add_scoped_provider(MountedProvider(provider))
@@ -126,14 +137,29 @@ class ToolExposureRuntime:
         self, tool_name: str, arguments: Mapping[str, Any], authorization_scope: ConnectorToolAuthorizationScope,
         *, route: Literal["execute_tool", "execute_code"],
     ) -> ToolResult:
+        if route not in ("execute_tool", "execute_code"):
+            raise ToolError("Unknown tool or tool not available")
         routes = await self._routes(authorization_scope, route)
         if tool_name not in routes:
             raise ToolError("Unknown tool or tool not available")
         provider, _ = routes[tool_name]
-        result = await provider.execute_tool(tool_name, arguments, authorization_scope)
+        with invocation_route.set("deferred" if route == "execute_tool" else "code_mode"):
+            result = await provider.execute_tool(tool_name, arguments, authorization_scope)
         if result is None:
             raise ToolError("Unknown tool or tool not available")
         return result
+
+    def _authorized_candidate(
+        self, provider: ScopedGatewayProvider, candidate: ConnectorToolSearchCandidate,
+        scope: ConnectorToolAuthorizationScope,
+    ) -> bool:
+        if not isinstance(scope, ManagedConnectorTools):
+            return True
+        if provider is self._filesystem:
+            return not current_request_connector_scope()
+        if candidate.connector_id.startswith("internal:"):
+            return False
+        return scope.allows(ConnectorToolRef(candidate.connector_id, candidate.operation_name))
 
     async def _candidates(
         self, authorization_scope: ConnectorToolAuthorizationScope,
@@ -143,6 +169,7 @@ class ToolExposureRuntime:
             for provider in self._providers
             for candidate in await provider.eligible_search_candidates(authorization_scope)
             if self._allows_name(provider, candidate.tool_name)
+            and self._authorized_candidate(provider, candidate, authorization_scope)
         ]
         ensure_unique_candidates([candidate for _, candidate in candidates])
         return candidates

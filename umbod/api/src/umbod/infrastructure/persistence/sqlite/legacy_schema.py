@@ -2,6 +2,7 @@ from uuid import uuid4
 
 from aiosqlite import Connection
 
+from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.infrastructure.persistence.sqlite.baseline import (
     CREATE_CAPABILITY_DESCRIPTION_OVERRIDES,
     CREATE_GROUPS,
@@ -82,9 +83,17 @@ async def _backfill_group_instances(connection: Connection) -> None:
         "SELECT group_id, label, description, revision FROM mcp_permission_groups_legacy"
     ) as cursor:
         rows = await cursor.fetchall()
+    async with connection.execute(
+        "SELECT instance_id FROM mcp_permission_group_instance_reservations "
+        "UNION SELECT group_instance_id FROM agent_credentials"
+    ) as cursor:
+        reserved = {item[0] for item in await cursor.fetchall()}
+    replacements = [(*row, uuid4().hex) for row in rows]
+    if any(row[-1] in reserved for row in replacements):
+        raise PersistenceStartupError("Cannot reuse a legacy group instance")
     await connection.executemany(
         "INSERT INTO mcp_permission_groups (group_id, label, description, revision, instance_id) "
         "VALUES (?, ?, ?, ?, ?)",
-        ((*row, uuid4().hex) for row in rows),
+        replacements,
     )
     await connection.execute("DROP TABLE mcp_permission_groups_legacy")

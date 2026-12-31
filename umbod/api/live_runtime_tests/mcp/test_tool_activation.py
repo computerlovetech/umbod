@@ -1,9 +1,6 @@
 import asyncio
-import json
 from collections.abc import Iterator
 from typing import Any, Literal
-from urllib.error import HTTPError
-from urllib.request import Request, urlopen
 
 import httpx2
 import pytest
@@ -83,35 +80,6 @@ async def test_admin_mcp_write_changes_running_connector_tool_visibility(
         await _wait_fresh(runtime_endpoints, echo, visible=False)
 
 
-@pytest.mark.asyncio
-async def test_rest_and_mcp_share_internal_exposure_revisions(runtime_endpoints: RuntimeEndpoints) -> None:
-    url = f"{runtime_endpoints.api_base_url}/api/admin/system-settings/internal-providers/agent-behaviour/exposure"
-    current = _request_json("GET", url)["exposure"]
-    transport = StreamableHttpTransport(
-        runtime_endpoints.admin_mcp_url, headers={"Authorization": f"Bearer {runtime_endpoints.bearer_token}"},
-    )
-    async with Client(transport) as administrator:
-        inspect = {"request": {"operation": "read_internal_tool_exposure", "provider": "agent-behaviour"}}
-        before = await administrator.call_tool("admin_inspect", inspect)
-        assert before.structured_content["result"]["result"] == current
-        policy = {"mode": "direct", "groups": {"admin": {"mode": "code_mode"}}}
-        changed = await administrator.call_tool("admin_apply", {"request": {
-            "operation": "update_internal_tool_exposure", "provider": "agent-behaviour",
-            "expected_revision": current["revision"], "policy": policy,
-        }})
-        try:
-            saved = _request_json("GET", url)["exposure"]
-            assert saved == changed.structured_content["result"]["result"]
-            assert saved == {"revision": current["revision"] + 1, "policy": policy}
-        finally:
-            restored = _request_json("PATCH", url, {
-                "operation": "set_tool_exposure", "expected_revision": current["revision"] + 1,
-                "policy": current["policy"],
-            })
-        after = await administrator.call_tool("admin_inspect", inspect)
-        assert after.structured_content["result"]["result"] == restored["exposure"]
-
-
 async def _set_admin_activation(
     administrator: Client[Any], echo: InstalledEcho, status: Literal["enabled", "disabled"]
 ) -> None:
@@ -162,17 +130,3 @@ def _activate(endpoints: RuntimeEndpoints, echo: InstalledEcho, status: Literal[
             "activation_status": status,
         }]}))
         assert [(tool["name"], tool["activation_status"]) for tool in response["tools"]] == [("echo", status)]
-
-
-def _request_json(method: str, url: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
-    body = None if payload is None else json.dumps(payload).encode("utf-8")
-    headers = {"Accept": "application/json"}
-    if body is not None:
-        headers["Content-Type"] = "application/json"
-    request = Request(url, data=body, method=method, headers=headers)
-    try:
-        with urlopen(request, timeout=10) as response:
-            return json.loads(response.read().decode("utf-8"))
-    except HTTPError as error:
-        payload_text = error.read().decode("utf-8")
-        raise AssertionError(f"{method} {url} failed with {error.code}: {payload_text}") from error

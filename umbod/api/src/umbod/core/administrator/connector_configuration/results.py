@@ -23,4 +23,8 @@ class ConfigurationRejected(_StrictModel):
     conflicts: tuple[ConfigurationConflict, ...] = ()
 
 
+def rejected(code: str, message: str) -> ConfigurationRejected:
+    return ConfigurationRejected(error=ConfigurationError(code=code, message=message))
+
+
 ConfigurationResult = Union[ConfigurationSucceeded, ConfigurationRejected]

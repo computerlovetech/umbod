@@ -42,10 +42,7 @@ class SkillSourceRoute(APIRoute):
 
         async def handle(request: Request) -> Response:
             try:
-                if (
-                    getattr(request.state, ADMIN_AUTHORIZED_STATE_KEY, False)
-                    is not True
-                ):
+                if getattr(request.state, ADMIN_AUTHORIZED_STATE_KEY, False) is not True:
                     raise HTTPException(status_code=401, detail="Unauthorized")
                 get_verified_access_claims(request)
                 response = await handler(request)

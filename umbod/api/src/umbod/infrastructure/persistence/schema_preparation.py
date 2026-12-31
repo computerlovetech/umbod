@@ -43,9 +43,10 @@ from umbod.core.connectors.downstream_setup_schema import SETUPS as DOWNSTREAM_M
 from umbod.core.connectors.sdk.setup.schema import SETUPS as SDK_HTTP_SETUPS
 from umbod.core.permissions.stores.schema import (
     CAPABILITY_PERMISSION_TABLE,
+    CAPABILITY_REVISION_TABLE,
     CONNECTOR_PERMISSION_TABLE,
 )
-from umbod.core.group_grants.schema import GROUP_GRANT_TABLE
+from umbod.core.group_grants.schema import GRANT_TABLE as EXPLICIT_GRANT_TABLE
 from umbod.core.groups.stores.schema import GROUP_INSTANCE_RESERVATION_TABLE, GROUP_TABLE
 from umbod.core.identity_directory.schema import DIRECTORY_TABLES
 from umbod.core.personal_access_tokens.install_claim_schema import INSTALL_CLAIM_TABLES
@@ -54,7 +55,6 @@ from umbod.core.system_settings.provider_group_mappings.schema import (
     PROVIDER_GROUP_MAPPINGS_TABLE,
 )
 from umbod.core.skills.github_app_schema import GITHUB_APP_CONNECTION_TABLE
-from umbod.core.skills.grant_schema import SKILL_GROUP_GRANT_TABLE
 from umbod.core.skills.schema import SKILL_SOURCE_TABLE
 from umbod.core.skills.setup_schema import SKILL_SOURCE_SETUP_TABLE
 from umbod.core.skills.snapshot_schema import (
@@ -64,6 +64,7 @@ from umbod.core.skills.snapshot_schema import (
 from umbod.core.system_settings.schema import SYSTEM_SETTINGS_TABLE
 from umbod.core.usage.schema import USAGE_TABLES
 from .group_reconciliation import reconcile_group_catalogue
+from .migrations.skill_grants import RETIRED_GRANT_TABLES
 from umbod.core.filesystem.stores.schema import BOUNDARY_TABLE, NODE_TABLE, OWNER_TABLE, GRANT_TABLE
 from umbod.core.filesystem.stores.uploads import UPLOAD_TABLE
 from umbod.core.filesystem.stores.homes import HOME_TABLE
@@ -89,7 +90,7 @@ APPLICATION_PERSISTENCE_TABLES: Sequence[Table[PydanticModel, PydanticModel]] = 
     APPROVAL_NONCE_TABLE,
     GROUP_TABLE,
     GROUP_INSTANCE_RESERVATION_TABLE,
-    GROUP_GRANT_TABLE,
+    EXPLICIT_GRANT_TABLE,
     *DIRECTORY_TABLES,
     *PERSONAL_ACCESS_TOKEN_TABLES,
     *INSTALL_CLAIM_TABLES,
@@ -105,7 +106,6 @@ APPLICATION_PERSISTENCE_TABLES: Sequence[Table[PydanticModel, PydanticModel]] = 
     GITHUB_APP_CONNECTION_TABLE,
     PENDING_SKILL_SNAPSHOT_TABLE,
     PUBLISHED_SKILL_SNAPSHOT_TABLE,
-    SKILL_GROUP_GRANT_TABLE,
     PROVIDER_GROUP_MAPPINGS_TABLE,
     CONNECTOR_PERMISSION_TABLE,
     CAPABILITY_PERMISSION_TABLE,
@@ -137,9 +137,12 @@ APPLICATION_PERSISTENCE_TABLES: Sequence[Table[PydanticModel, PydanticModel]] = 
     INSTALLATIONS,
     WEBHOOK_TABLE,
     BOUNDARY_TABLE,
+    CAPABILITY_REVISION_TABLE,
 )
 
 def validate_application_columns(columns: set[tuple[str, str]]) -> None:
+    if any(table in RETIRED_GRANT_TABLES for table, _ in columns):
+        raise PersistenceStartupError("Unexpected legacy grant table in current schema")
     for table in APPLICATION_PERSISTENCE_TABLES:
         if any((table.name, field.name) not in columns for field in table.row_codec.fields):
             raise PersistenceStartupError(f"Application schema is missing required columns for {table.name}")

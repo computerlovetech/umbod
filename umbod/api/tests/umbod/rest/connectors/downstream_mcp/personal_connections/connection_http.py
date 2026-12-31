@@ -16,7 +16,7 @@ from umbod.core.connectors.downstream_mcp.connection import (
 )
 from umbod.core.connectors.downstream_mcp.models import CreatePersonalOAuthConnectorDefinition
 from umbod.core.connectors.downstream_mcp.probe import ProbeResult
-from umbod.core.permissions.domain import ConnectorPermissionUpdate, UpdateGroupPermissionsRequest
+from tests.support.connector_permissions import register_group_with_grants
 from umbod.rest.authentication.authorization import JwtClaims, JwtVerificationError
 from umbod.rest.connectors.downstream_mcp.dependencies import (
     get_connector_identity_catalog,
@@ -111,12 +111,7 @@ async def publish_personal_connector(factories: ConnectorApiDependencyFactories,
 
 async def seed_team_connector(factories: ConnectorApiDependencyFactories, slug: str) -> str:
     connector_id = await publish_personal_connector(factories, slug)
-    permissions = await factories.group_permission_store.create()
-    await permissions.update_group_permissions(UpdateGroupPermissionsRequest(
-        group_id="team",
-        connectors=(ConnectorPermissionUpdate(connector_id, "enabled"),),
-        capabilities=(),
-    ))
+    await register_group_with_grants(factories.persistence_runtime.database, "team", (connector_id,), ())
     return connector_id
 
 

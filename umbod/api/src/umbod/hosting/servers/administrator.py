@@ -18,7 +18,7 @@ from starlette.types import Receive, Scope, Send
 from umbod.build_identity import UMBOD_RELEASE
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.config.group_membership import ConfiguredGroupMembershipSource
-from umbod.core.permissions.factories import create_group_instance_permission_reader
+from umbod.core.group_grants.registry import GrantTargetRegistry
 from umbod.config.identity_policy import filesystem_managed_issuer, local_development_identity_enabled
 from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
 from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER, AuthenticationProvenance, CallerContext
@@ -43,7 +43,7 @@ from umbod.mcp.administrator.review_delivery import ReviewDelivery
 from umbod.mcp.auth import MCPAuthProviderFactory
 from umbod.mcp.auth.agent_tokens import effective_oauth_provider
 from umbod.mcp.auth.caller import authentication_provenance_for_token
-from umbod.mcp.auth.membership import McpCallerSnapshotMiddleware
+from umbod.mcp.auth.membership import McpCallerSnapshotMiddleware, MessageGrantReader
 from umbod.mcp.connectors.client_notifications import install_tool_list_changed_notifier
 from umbod.mcp.messaging import RuntimeProjectionHealth
 from umbod.mcp.messaging.lifecycle import (
@@ -133,6 +133,7 @@ async def register_configured_administrator_tools(
     settings: MCPAppSettings,
     persistence_runtime: PersistenceRuntime,
     *,
+    registry: GrantTargetRegistry,
     ciphers: ConnectorCiphers,
     application_failures: SignalPublisher[ApplicationFailure],
 ) -> SdkDraftValidationRuntime | None:
@@ -167,7 +168,7 @@ async def register_configured_administrator_tools(
         require_public_ip=settings.mcp.require_public_ip,
         tool_exposure_default_mode=settings.mcp.tool_exposure_default_mode,
         personal_oauth_redirect_uri=settings.endpoints.api_base_url.rstrip("/") + "/api/oauth/downstream-mcp/callback",
-        identity=identity, workspace_origin=origin,
+        identity=identity, workspace_origin=origin, registry=registry,
         create_delivery=partial(
             ReviewDelivery,
             workspace_origin=origin, trusted_app_client_ids=settings.mcp_administrator.trusted_app_client_ids,
@@ -186,6 +187,7 @@ async def build_administrator_mcp(
     persistence_runtime: PersistenceRuntime,
     *,
     telemetry: McpTelemetryDependencies,
+    registry: GrantTargetRegistry,
 ) -> FastMCP:
     install_umbod_consent_screen()
     signals = create_mcp_signals(
@@ -233,14 +235,15 @@ async def build_administrator_mcp(
     publisher = McpInvocationPublisher(signals)
     draft_validation = await register_configured_administrator_tools(
         mcp, publisher, settings, persistence_runtime,
-        ciphers=ciphers,
+        ciphers=ciphers, registry=registry,
         application_failures=telemetry.application_failures,
     )
     if draft_validation is not None:
         database = persistence_runtime.database
         mcp.permission_group_claim = settings.mcp.permission_group_claim
         snapshots = McpCallerSnapshotMiddleware(
-            mcp, ConfiguredGroupMembershipSource(settings, database), create_group_instance_permission_reader(database),
+            mcp, ConfiguredGroupMembershipSource(settings, database),
+            MessageGrantReader(database, registry),
         )
         mcp.caller_snapshot_middleware = snapshots
         mcp.middleware.insert(0, snapshots)
@@ -259,8 +262,9 @@ async def build_administrator_app(
     *,
     telemetry: McpTelemetryDependencies,
     api_base_url: str,
+    registry: GrantTargetRegistry,
 ) -> Starlette:
-    mcp = await build_administrator_mcp(settings, persistence_runtime, telemetry=telemetry)
+    mcp = await build_administrator_mcp(settings, persistence_runtime, telemetry=telemetry, registry=registry)
     notifier = install_tool_list_changed_notifier(mcp)
     health = RuntimeProjectionHealth()
     http_app = create_observed_mcp_http_app(

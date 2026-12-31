@@ -11,6 +11,7 @@ from starlette.routing import Mount
 from pydantic import SecretStr
 
 from tests.support.connector_grant_http import patch_connector_grants
+from tests.support.explicit_group_grants import register_group_instance
 from .test_personal_user_catalogue import activate_and_grant_lookup
 from tests.umbod.rest.connectors.downstream_mcp.personal_connections.connection_http import (
     PersonalApi,
@@ -76,7 +77,8 @@ def test_ineligible_identity_does_not_create_personal_stores_but_retains_shared_
     settings["personal_connections"]["enabled"] = enabled
     settings["personal_connections"]["identity_namespace"] = "test:supplier-laziness"
     factories.settings = APISettings.model_validate(settings)
-    client.portal.call(seed_shared_tools, factories, 1)
+    group = client.portal.call(register_group_instance, factories.persistence_runtime.database, "readers")
+    client.portal.call(seed_shared_tools, factories, group, 1)
     supplier = FailingPersonalCatalogueStoreSupplier(AssertionError("Personal stores must stay lazy"))
     app = mounted_catalogue_app(client)
 

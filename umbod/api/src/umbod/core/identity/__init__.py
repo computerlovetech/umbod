@@ -1,9 +1,17 @@
 from collections.abc import Iterable
-from typing import Protocol
+from typing import Annotated, Protocol
 
-from pydantic import ConfigDict
+from pydantic import ConfigDict, StringConstraints
 
 from umbod.proxies import Model
+
+
+UuidHex = Annotated[
+    str,
+    StringConstraints(
+        strict=True, min_length=32, max_length=32, pattern=r"^[0-9a-f]{32}$"
+    ),
+]
 
 
 class ConnectorIdentity(Model):

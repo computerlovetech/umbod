@@ -1,6 +1,7 @@
 from typing import Literal
 from uuid import UUID
 
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.persistence import Database, TransactionMode
 from umbod.core.skills import (
     GitSkillSource,
@@ -63,7 +64,7 @@ class RecordingReader:
 
 
 async def configure_skill_source(database: Database) -> ConfiguredSkillSource:
-    source = await DatabaseSkillSourceConfigurationStore(database).create(
+    source = await DatabaseSkillSourceConfigurationStore(database, registry=DEFAULT_TARGET_REGISTRY).create(
         skill_source_definition("main")
     )
     assert isinstance(source, ConfiguredSkillSource)
@@ -74,10 +75,10 @@ async def delete_skill_source(
     database: Database, source_id: UUID, version: int
 ) -> Literal[True] | SourceDeletionFailure:
     async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-        target = await prepare_delete_skill_source_in_session(session, source_id, version)
+        target = await prepare_delete_skill_source_in_session(session, source_id, version, registry=DEFAULT_TARGET_REGISTRY)
         if isinstance(target, SourceDeletionFailure):
             return target
-        return await delete_prepared_skill_source_in_session(session, target)
+        return await delete_prepared_skill_source_in_session(session, target, registry=DEFAULT_TARGET_REGISTRY)
 
 
 async def preview_skill_snapshot(

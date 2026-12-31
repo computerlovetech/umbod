@@ -6,7 +6,8 @@ from ..authorization.discovery import (
     AuthorizationNode, EffectivePermissionEvaluator, FilesystemAuthorizationSnapshot, mark_boundaries,
 )
 from ..errors import MissingNode
-from ..models import Principal, RootParent
+from ..authorization.models import ResolvedIdentity
+from ..models import RootParent
 from ..namespaces.models import NamespacePolicy
 from ..ports import NodeReader
 from ..stores.authorization_facts import read_scoped_acls
@@ -43,8 +44,8 @@ class RemovalLineage:
 
 
 def removal_access(
-    snapshot: FilesystemAuthorizationSnapshot, principals: frozenset[Principal],
+    snapshot: FilesystemAuthorizationSnapshot, identity: ResolvedIdentity,
 ) -> EffectivePermissionEvaluator:
     return EffectivePermissionEvaluator(
-        principals, snapshot.nodes, snapshot.ownerships, snapshot.grants, snapshot.namespaces,
+        identity, snapshot.nodes, snapshot.ownerships, snapshot.grants, snapshot.namespaces,
     )

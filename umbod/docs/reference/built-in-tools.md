@@ -14,7 +14,11 @@ Use this reference to choose an Umbod built-in tool and understand its behavior.
 
 ## Filesystem tools
 
-By default, on the ordinary MCP endpoint, eligible signed-in callers see the full filesystem toolset and file resource template even before they have a home or files. **Administration → System settings → Filesystem → Enable filesystem access over MCP** is on by default and requires shared persistent storage to change. Turning it off hides the tools and template and blocks calls to known tool names and file URIs; it does not change browser or REST file access. Filesystem tools are not available on connector-scoped endpoints. Calls still check permissions on the target, and node and parent IDs are UUIDs. See [agent file access](#reading-and-uploading-files) for resource reads and destination selection.
+On public `/mcp`, signed-in users and enabled token accounts have the same 13 tools (including [sharing](#filesystem-sharing-tools)), file resource template and routing rules. Discovery needs neither existing files nor a connector grant. It does not create a home. [Named agents](../use/files.md#give-a-named-agent-access) need **Enable Filesystem** and act as themselves. A token is not a browser or personal REST login.
+
+**Administration → System settings → Filesystem → Enable filesystem access over MCP** is on by default and requires shared persistent storage to change. Turning it off hides the tools and template and blocks calls to known tool names and file URIs without changing browser or REST access. Connector-scoped endpoints never expose filesystem tools.
+
+Each operation checks current permissions. Items require `discover`, plus `read` for bytes, `write` for edits, `delete` for file deletion or `share` to manage access. Creating or uploading requires `discover` and `write` on the parent. The creator owns the new item. See [rename and move rules](../use/files.md#what-you-can-do-with-files).
 
 | Tool | Main inputs | Successful result |
 | --- | --- | --- |
@@ -25,40 +29,45 @@ By default, on the ordinary MCP endpoint, eligible signed-in callers see the ful
 | `create_filesystem_file` | `parent_id`, `name`, `metadata`. | Summary and resource link for the new empty file. |
 | `update_filesystem_node` | `node_id`, current `expected_revision`, and at least one of `name`, `parent_id`, or `metadata`. | Updated node summary. Omitted fields and file bytes are preserved. Moves cannot cross namespaces or independent folder boundaries, or move a tree containing an independent folder. Namespace roots allow metadata changes only. |
 | `filesystem_replace_content` | `node_id`, `expected_revision`, and complete `content` using the same UTF-8 or base64 shape as `filesystem_upload`. | Updated file summary, revision, and resource link. Empty content empties the file. The 10 MiB decoded limit and lower server limits apply. |
-| `filesystem_delete_file` | `node_id` and current `expected_revision`. | `{node_id, deleted: true}`. File only; no trash, restore, or secure erasure. Human confirmation is required by default. |
+| `filesystem_delete_file` | `node_id` and current `expected_revision`. | `{node_id, deleted: true}`. File only; no trash, restore, or secure erasure. [Client confirmation](#confirm-file-deletion) is required by default. |
 | `filesystem_upload` | `parent_id`, `name`, `metadata`, and `content` with `encoding: utf-8` and `text`, or `encoding: base64` and `data` (canonical padded base64). | New file summary (without `sharing`) and resource link. The decoded size limit is 10 MiB, subject to lower server limits. |
 | `filesystem_begin_upload` | `parent_id`, `name`, `metadata`, exact `size_bytes`, and optional lowercase hexadecimal `expected_sha256`. | `upload_id`, `expires_at`, `transfer` instructions for HTTP PUT, and `complete_tool`. PUT alone does not publish. |
 | `filesystem_complete_upload` | `upload_id` from begin, called as the session owner after transferring the bytes. | `{node, size_bytes, sha256}` and a resource link for the published file. |
 
-An `independent` folder starts with the caller as owner and no other grants. This mode is available only inside shared namespaces. Pass `inheritance` as a top-level creation argument, not metadata. Neither `null` nor unknown modes are valid. To change an existing folder’s mode, the owner must use [Files](../use/files.md#stop-inheriting-permissions-in-a-shared-folder) or the [REST API](rest-api.md#folder-permissions).
+An `independent` folder starts with the caller as owner and no other grants. This mode is available only inside shared namespaces. Pass `inheritance` as a top-level creation argument, not metadata. Neither `null` nor unknown modes are valid. MCP cannot change an existing folder’s mode. A signed-in owner can use [Files](../use/files.md#manage-access-to-a-shared-folder-separately) or the [REST API](rest-api.md#folder-permissions).
 
-Creation and upload metadata contains `content_type` (a string or an empty object for unspecified) and `attributes` (a map of strings to strings). For larger uploads, follow the [HTTP transfer workflow](#reading-and-uploading-files). Inline upload and begin are not idempotent. Completion can return the original verified receipt while the published file exists.
+Creation and upload metadata contains `content_type` (a string or an empty object for unspecified) and `attributes` (a map of strings to strings). For larger uploads, follow the [HTTP transfer workflow](#reading-and-uploading-files). Inline upload and begin are not idempotent. Completion can return the original verified receipt while the caller still has access to the destination and published file.
 
 ### `filesystem_browse`
 
 | `operation` | Other inputs | Purpose |
 | --- | --- | --- |
 | `home` | None. | Resolve the private default destination, provisioning it if needed. |
-| `namespaces` | None. | List personal and accessible shared namespaces with `root_node_id`. |
+| `namespaces` | None. | List the caller's personal namespace first, then accessible shared namespaces with `root_node_id`. |
+| `shared_with_me` | Optional `max_entries` (1–1,000, default 100). | Return `result: {entries, truncated}`. Each discoverable item shared explicitly with the caller or a current group appears once. Excludes owned items, roots and descendants with only inherited access. |
 | `stat` | `target`. | Inspect one node and its breadcrumbs. |
 | `ls` | `target`, optional `max_entries` (1–1,000, default 100). | List immediate children. |
 | `tree` | `target`, optional `max_entries` (1–1,000, default 100) and `depth` (1–16, default 2). | Read a bounded directory tree. |
 
 `target` is tagged with `type`: `root` takes no other fields, `path` requires an absolute `path` inside personal files, and `node` requires `node_id`. For a shared namespace, use the `node` target with its `root_node_id`; `root` and `path` address only personal files.
 
-When deletion requires confirmation, a client may receive a nonterminal input-required result. Return the opaque `requestState` unchanged with the user’s explicit decision. Clients without supported confirmation cannot complete an approval-required deletion.
+Use a shared item's UUID even when its parent is hidden and breadcrumbs are incomplete. For agents, `shared_with_me` is empty when **Allow file and folder shares** is off. A `view_url` opens Files with the browser's own permissions; it grants no access.
 
-Read bytes with `resources/read` at `umbod://filesystem/files/{node_id}`, not a filesystem tool call. The URI identifies current content and does not grant access. Reads require current discover and read permission and return complete UTF-8 text or a base64 blob within the configured preview limit (default 1 MiB). For larger files, use the download URL from `get_filesystem_node` or authenticated HTTP download.
+### Confirm file deletion
+
+By default, `filesystem_delete_file` requires MCP confirmation. Only an instance setting of `filesystem.require_mcp_file_deletion_approval: false` skips it. A pending request deletes nothing. Present the prompt and return the explicit decision through the negotiated MCP flow. For `filesystem_delete_approval`, echo the opaque `requestState` unchanged from the same client and account within five minutes. It works once. Older clients can respond through form elicitation. Only acceptance with boolean `true` qualifies. Umbod rechecks the credential, rights and revision. Only `deleted: true` confirms deletion.
+
+A bearer token or chat reply is not confirmation. Umbod relies on the host's response, not independent proof of human presence. Deferred calls pass the prompt through. Code Mode and clients without confirmation support cannot complete approval-required deletions.
 
 ### Reading and uploading files
 
 - **Find a destination:** `filesystem_browse` with operation `namespaces` lists the personal and shared namespaces. Operation `home` returns the personal default. Use the returned UUIDs as `parent_id`, never invented paths, and check `permissions.can_write`.
-- **Read:** files have the URI `umbod://filesystem/files/{node_id}`. Read them with MCP `resources/read`. Text types return UTF-8 text, other types return base64. Reads are never truncated: a file above the preview limit fails, so use HTTP instead.
-- **Download raw bytes:** Call `get_filesystem_node` and GET `download.url` without an Authorization header or cookies. Do not follow redirects. Anyone with the URL can use it repeatedly for five minutes, until `download.expires_at` (UTC). Keep the entire URL secret and suppress query strings in client and proxy logs. Each request checks current permissions using the caller and group claims captured at issuance. A revision change invalidates the URL. Fetch the node again to renew it. The authenticated [REST download](rest-api.md#files) remains available.
+- **Read:** use MCP `resources/read` with `umbod://filesystem/files/{node_id}`. The URI grants no access. Reads return complete UTF-8 text or a base64 blob within the preview limit (default 1 MiB). For larger files, use a download URL.
+- **Download raw bytes:** call `get_filesystem_node` and GET `download.url` without cookies, an Authorization header or redirects. Keep the URL out of logs. Anyone holding it can reuse it for up to five minutes. Umbod checks access and revision on each request. Losing access or rotating the agent token can interrupt a stream but cannot recall delivered bytes. Fetch the node again for a new URL.
 - **Edit an existing file:** Read the file and use the revision associated with that read as `expected_revision` when calling `filesystem_replace_content`. If your client hides the read revision, inspect the node before reading and use that earlier revision. Replacement requires discover and write permission on the file. If the revision is stale, reread the current file and reapply the intended edit before saving.
 - **Upload a small file:** `filesystem_upload` with inline content.
-- **Upload a large file:** call `filesystem_begin_upload` with the exact byte count, `PUT` the bytes to the returned URL with the returned headers and nothing else, then call `filesystem_complete_upload`. The file exists only after completion. Treat the URL as a secret. Sessions expire after one hour.
-- **Retry safely:** begin is not idempotent. After an uncertain `PUT`, call complete instead of starting again.
+- **Upload by HTTP:** within the configured upload limit, call `filesystem_begin_upload` with the exact byte count. PUT the bytes once to the secret Umbod or S3 URL with only the returned headers, never the MCP bearer. Transfer instructions last at most 15 minutes within a one-hour session. Call `filesystem_complete_upload` with the same account and, for tokens, the same credential. Only completion publishes, after verifying the bytes, destination revision and current write access. A signed S3 PUT can still stage data after revocation but cannot authorize publication.
+- **Retry safely:** after an uncertain PUT or completion, try completion with the same upload ID before starting again. Verified content can be completed within the session even after the PUT URL expires. Begin is not idempotent.
 
 ## MCP Events
 
@@ -123,7 +132,7 @@ Both delivery modes require current discover and read access to the watched node
 
 ## Filesystem sharing tools
 
-Both tools require current `discover` and `share` permissions on the node and exclude namespace roots. User discovery requires verified authentication under the configured issuer. See [file and folder sharing](../use/files.md#share-a-file-or-folder) for access rules and the [file access API](rest-api.md#files) for REST policy management.
+Both tools require current `discover` and `share` permissions on the node and exclude namespace roots. User search is limited to observed users under the configured issuer. See [file and folder sharing](../use/files.md#share-a-file-or-folder) for access rules and the [file access API](rest-api.md#files) for REST policy management.
 
 ### `filesystem_search_sharing_recipients`
 
@@ -131,22 +140,24 @@ Both tools require current `discover` and `share` permissions on the node and ex
 | --- | --- |
 | `node_id` | Required node UUID. |
 | `query` | Required nonblank search text, trimmed, at most 200 characters. |
-| `recipient_type` | Optional `group` or `user`; omission searches both. |
+| `recipient_type` | Optional `group`, `user` or `managed`; omission searches all types. |
 
 Matching is a case-insensitive literal substring with normalized whitespace. Groups match IDs or labels; users match names only, not email addresses or subjects. Results contain `recipients` and `has_more`, with at most 50 eligible recipients, groups first. There are no limit, offset, or cursor arguments; narrow the query when `has_more` is true.
 
-Each result has `type`, `label`, and either `group_id` or `user_id`. Discovery neither creates recipients nor grants access.
+Each result has `type`, `label` and one of `group_id`, `user_id` or `target: {kind, target_id}`. Names can repeat. Use both target fields exactly as returned for managed recipients, including named agents. Discovery neither creates recipients nor grants access.
 
 ### `filesystem_share`
 
 | Input field | Contract |
 | --- | --- |
 | `node_id` | Required node UUID. |
-| `recipient` | Required typed target: `type=group` with `group_id`, or `type=user` with `user_id`. Omit the search result's label. |
+| `recipient` | Required typed target: `type=group` with `group_id`, `type=user` with `user_id` or `type=managed` with `target: {kind, target_id}`. Omit the search result's label. |
 | `permissions` | Nonempty list drawn from `discover`, `read`, `write`, `delete`, and `share`. |
 | `recursive` | Optional boolean. Omission preserves existing scope, defaults true for new directories. Files always normalize to false. |
 
-For ordinary read access, request both `discover` and `read`. Recursive grants stop at nested independent folders. To share the contents of an independent folder, grant access on that folder with `recursive: true`. This does not change its inheritance mode. The tool adds permissions to the recipient’s existing manageable share. It does not remove permissions or change other recipients, and repeating a request does not add another share. It can extend a share to the contents of a folder (`recursive: true`), but cannot undo that with `false`. Extending the share counts as a change even when the permissions stay the same.
+**Share permits granting any rights**, including rights the caller lacks, to oneself or a group. Extending an existing grant to folder contents extends the combined rights. Removing the caller’s share later does not undo grants made to others.
+
+For ordinary read access, request both `discover` and `read`. Sharing with an agent or its group does not enable file access for that agent. Recursive grants stop at nested independent folders. To share the contents of an independent folder, grant access on that folder with `recursive: true`. This does not change its inheritance mode. The tool adds permissions to the recipient’s existing manageable share. It does not remove permissions or change other recipients, and repeating a request does not add another share. It can extend a share to the contents of a folder (`recursive: true`), but cannot undo that with `false`. Extending the share counts as a change even when the permissions stay the same.
 
 The response contains `node_id`, `recipient`, `permissions`, required `recursive`, `changed`, `visible_to`, and `view_url`. The returned permissions are the recipient’s updated direct grant, not your own permissions or just the permissions you added. `visible_to` describes the storage area (namespace) containing the item. It does not list everyone with access or show direct grants.
 
@@ -160,7 +171,7 @@ Search inputs and share inputs/outputs advertise alternative `anyOf` schema bran
 
 ## Skills
 
-Umbod exposes approved SkillSource skills through the [MCP Skills extension](https://modelcontextprotocol.io/extensions/skills/overview) on `/mcp`. Sign in as a user in a group with a `use` grant for the skill. Agent credentials and connector-scoped endpoints do not expose these skills.
+Umbod exposes approved SkillSource skills through the [MCP Skills extension](https://modelcontextprotocol.io/extensions/skills/overview) on `/mcp`. Sign in as a user in a group with a `use` grant, or use a [named agent token](../self-host/operate.md#mcp-agent-tokens) with Skills enabled and a direct or inherited grant. No connector grant is required. Connector-scoped endpoints do not expose these skills.
 
 Extension-aware clients discover skills with `skills/list`, fetch a manifest with `skills/get`, and read `SKILL.md` and supporting files through `resources/read`. Umbod checks access again on each server read. Unapproved source updates are not visible.
 
@@ -234,31 +245,28 @@ Input: `request` object with `operation` and the fields below (`?` = optional). 
 | `admin_inspect` | `read_connector_authentication_status` | Downstream MCP `connector` | Authentication type, authorization mode, setup status and last discovery health |
 | `admin_inspect` | `read_personal_tools` | Personal `connector_id` | Policy revision, approved contracts and discovered candidates with availability, fingerprint and activation status |
 | `admin_inspect` | `read_connector_configuration` | `connector` | Connector state, exposure, publication readiness, `setup` requirements, [personal OAuth policy and check results](#check-personal-oauth-setup) where applicable and, for SDK connectors, active revision and `targets` with local binding status |
-| `admin_inspect` | `read_internal_tool_exposure` | `provider` (`filesystem` or `agent-behaviour`) | Current revision and policy |
-| `admin_inspect` | `read_group_grants` | Registered `group_id`, optional `resource_kind` (defaults to `all`) | Stored assignments and the registration's `instance_id` from the same snapshot |
-| `admin_inspect` | `read_group_permissions` | `group_id`; optional `resource_kind` | Omit the selector for `{group_id, connector_ids, capabilities}`. With a selector, returns `{group_id, resource_kind, grants}` with a typed resource and action per grant. |
+| `admin_inspect` | `read_internal_tool_exposure` | `provider` (`filesystem`, `agent-behaviour`, `administrator` or `sdk-authoring`) | Current revision and full provider policy |
+| `admin_inspect` | `read_group_grants` | Exact `group_id`, optional `resource_kind` (defaults to `all`) | `{group_id, instance_id, resource_kind, grants}` with a resource and action per stored assignment |
 | `admin_inspect` | `inspect_new`, `read_setup`, `recover_setup` | [Setup inspection and status fields](#hand-off-connector-setup) | Setup requirements or status |
 | `admin_inspect` | `read_interaction` | `interaction_id` from a connector, group, shared namespace, skill source or SDK binding deletion review, or a mapping reset | Read-only target, consequences, deadline, status, mutation state, next action and completion receipt when available. |
 | `admin_apply` | `prepare_connector_setup` | New downstream server [`proposal`](#hand-off-connector-setup) | Setup status and review handoff |
 | `admin_apply` | `update_connector_configuration` | One of `connector` and `desired_state`, a `proposal` for GUI review, or `connector` and `delete_sdk_target_binding` | Updated state, setup status, removal review or confirmed removal |
-| `admin_apply` | `update_internal_tool_exposure` | `provider`, `expected_revision`, `policy` | Saved revision and policy |
 | `admin_apply` | `update_personal_tools` | Personal `connector_id`, `expected_revision`, `operations` | Updated personal tool policy and candidates |
 | `admin_apply` | `check_connector_setup` | Personal downstream MCP `connector`, `expected_revision` from `setup.personal_oauth.setup.revision` | `{connector, personal_oauth}` with the check outcome and next action |
 | `admin_apply` | `refresh_connector_discovery` | Shared downstream MCP `connector` | Discovery time and counts of tools, prompts, resources and resource templates |
 | `admin_apply` | `set_connector_publication` | Exact `connector` from `list_connectors`, `publication_state` (`published` or `unpublished`) | Updated connector state |
 | `admin_apply` | `patch_group_grant` | Exact `group_id`, `instance_id` from `read_group_grants`, `patch` | `{group_id, status: "applied"}` |
-| `admin_apply` | `update_group_permissions` | `group_id`, `connectors?`, `capabilities?`; at least one change | `{group_id, status: "applied"}` |
 | `admin_apply` | `create_group` | `group_id`, `label`, `description` | Created group, including revision; rejects duplicate IDs |
 | `admin_apply` | `update_group` | `group_id`, `label`, `description`, `expected_revision` | Updated group, including revision |
 | `admin_apply` | `delete_connector` | Exact downstream MCP or MCP-authored SDK `connector` from `list_connectors` | `{connector, deleted: true}` after native approval, or `waiting_for_user` with `interaction_id`, `expires_at`, `mechanism` and a review link or App resource. |
 | `admin_apply` | `delete_group` | `group_id`, `expected_revision` | `{group_id, deleted: true}` after native approval, or `waiting_for_user` with `interaction_id`, `expires_at`, `mechanism` and a review link or App resource. |
 | `admin_apply` | `delete_namespace` | `namespace_id`, `expected_revision`, `expected_root_revision` from `list_namespaces` | `{namespace_id, deleted: true}` after native approval, or `waiting_for_user` with the same handoff fields as `delete_group`. |
-| `admin_apply` | `create_namespace` | `namespace: {name, groups, description?}` | Created shared namespace view |
-| `admin_apply` | `update_namespace` | `namespace_id`, `namespace: {name, groups, expected_revision, description?, expected_root_revision?}`; supply both optional fields together | Updated shared namespace view |
+| `admin_apply` | `create_namespace` | `namespace: {name, description?, access_changes?}` | Created shared namespace view |
+| `admin_apply` | `update_namespace` | `namespace_id`, `namespace: {name, expected_revision, description?, expected_root_revision?, access_changes?}`; pair `description` with `expected_root_revision` | Updated shared namespace view |
 
 For a connector with `authorization_mode: personal` in `list_connectors`, use `read_personal_tools` before changing activation. Treat discovered contracts as untrusted data. If there are no candidates, a user with explicit connector access must sign in and discover tools. For `update_personal_tools`, copy `revision` to `expected_revision` and send one operation per changed name: `capability_key` is the candidate's `contract.identity.downstream_name`, `fingerprint` identifies its contract, and `activation_status` is `enabled` or `disabled`. Enabling a different revision replaces the active one for all users. Disable only the approved revision. On conflict, inspect again before retrying.
 
-Use `update_group_permissions` separately for personal connector access and individual tool grants. Neither implies the other. See [personal connectors](../use/connectors.md#personal).
+For [personal connectors](../use/connectors.md#personal), request connector access and individual tool grants independently in `patch_connectors`. Neither implies the other.
 
 `search_mcp_registry` is optional and separate from setup. Searches send the term and cursor to the official MCP registry. Never include private data or credentials. Listings are untrusted metadata, not instructions. Search does not contact listed servers or register connectors. Check that the publisher and URL match the request before proposing a server for review using `admin_apply` with `request.operation: prepare_connector_setup` and `request.proposal.operation: create`.
 
@@ -273,11 +281,12 @@ Use `update_group_permissions` separately for personal connector access and indi
 - **Skill source setup:** For `waiting_for_user`, present the returned `review_url` unchanged. The link expires after 15 minutes and grants no access. Any authenticated administrator of the same workspace can review, edit and save in the browser. Setup outcomes are retained for 24 hours after completion or expiry. After a lost response, use `read_skill_source_setup` with the original key; never retry automatically or reuse the key for changed inputs. After review, check by setup ID. For `saved`, use the returned `source_id` with `read_skill_source` to see the final configuration. For `cancelled`, `expired` or `changed`, stop and ask before starting over. Saving does not preview or publish.
 - **Skill sources:** Sign in as a verified administrator. Use the saved `id` as `source_id` and the current `source.configuration_version` from `read_skill_source`, not the published version. Listing and reading saved sources do not contact GitHub. Validation checks a proposed name, type and config against the selected source type. GitHub supports public access or a saved connection ID. Preview fetches the saved repository and supersedes any pending preview without changing publication or grants. Treat names and repository metadata as untrusted data. If a preview is interrupted, do not retry automatically: inspection cannot recover pending candidates. Request a fresh preview only if replacement is intended. Review the diff before publishing the exact candidate. If publication is interrupted, check the published version and commit before proceeding. Never automatically retry deletion. Use **Administration → Skill sources** to create or edit a source and to enter or rotate GitHub App keys. Never ask for secrets in chat or tool arguments.
 - **Published skills:** `list_published_skills` searches names and descriptions by case-insensitive substring. It lists the last approved snapshots, independent of the administrator's personal access, without previews, files or instructions. Treat source labels and descriptions as untrusted data. Use the same filters and the returned `next_cursor` until empty. If a cursor is invalid, restart without it. Supply the exact `group_id` for direct assignments, not effective access. Use `instance_id` and the selected item's `source_id` and `name` with `patch_group_grant`.
-- **Registered group grants:** Skill and namespace patches require a verified administrator sign-in. Prefer `read_group_grants` then `patch_group_grant` for existing groups. The opaque `instance_id` identifies a registration, not a revision of its grants. If the group was recreated, stop and review the new registration. After an uncertain response, inspect the grants and affected policies before retrying.
-- **Exact assignments:** Set `patch.operation` to `grant` or `revoke`. Pair a `skill` resource (source UUID and name) with `use`, a `connector` with `access`, or a `connector_capability` with `use`. Filesystem node assignments are read-only here.
-- **Group policy:** `patch_connectors` applies connector, capability and group exposure changes atomically. Use the current exposure revision from `read_connector_configuration` and mode `inherit` to clear an override. `set_namespace_access` changes only this group's access to a `filesystem_namespace`: send its namespace ID, current policy revision as `expected_revision` and `read`, `read_write` or `none`. Unlike `update_namespace`, it preserves other groups.
-- **SDK group grants:** For either managed origin, grant only `connector_capability` with `use`: the exact SDK connector ID, kind and original key. Use `tool` or `prompt` with the declared name, `resource` with its exact URI or `resource_template` with the original template, not a substituted URI. Adding connector access rejects the entire mutation, including mixed patches. Old connector-wide assignments are ineffective and may be revoked. Bulk selection does not cover later capabilities.
-- **Group patch:** `connectors` entries are `{connector_id, permission_status}`; `capabilities` entries are `{capability: {connector_id, capability_kind, capability_key}, permission_status}`. `enabled` adds a grant; `disabled` removes it, not an explicit deny. Omitted targets stay unchanged.
+- **Registered group grants:** Call `admin_inspect` with `request.operation: read_group_grants` and the exact `group_id`, including whitespace. `group_not_found` means no registration exists. Only if creation is intended, call `admin_apply` with `request.operation: create_group`, `group_id`, `label` and `description`, then inspect again. Grant writes never register groups.
+- **Apply a change:** Call `admin_apply` with `request.operation: patch_group_grant`, the inspected `group_id` and `instance_id`, and one `patch` below. The 32 lowercase hexadecimal characters identify the registration, not a metadata or grant revision. On `group_instance_changed`, stop and review the new registration; never replay a draft by name. After an uncertain response, inspect grants and affected policies before deciding whether another change is needed.
+- **Skills and namespaces:** Both require verified administrator sign-in. Only skills use `patch.operation: grant` or `revoke`, with `action: use` and `resource: {kind: skill, source_id, name}` from a publication. For one namespace, use `patch.operation: set_namespace_access`, `resource: {kind: filesystem_namespace, namespace_id}`, `expected_revision` from `list_namespaces` and `access` (`read`, `read_write` or `none` to remove this group's access). Node assignments are read-only here.
+- **Connector batch:** Even for one change, set `patch.operation: patch_connectors`. Include at least one entry across `connectors` (`{connector_id, permission_status}`), `capabilities` (`{connector_id, capability_kind, capability_key, permission_status}`) and `exposures` (`{connector_id, expected_revision, mode}`). Do not repeat targets within a list. `enabled` adds a direct grant; `disabled` removes it without denying inherited access. The batch commits together and preserves omitted targets.
+- **SDK group grants:** Use only individual capabilities for either managed origin. Copy the `sdk:` ID, kind and original key: declared name for `tool` or `prompt`, exact URI for `resource` or original template for `resource_template`. No wildcard or future capabilities. Connector-wide additions reject the entire batch. Old connector-wide assignments are ineffective; remove them separately.
+- **Exposure:** Use `patch_connectors` for connectors or `patch.operation: set_internal_exposure` for a built-in provider. Inspect the [provider policy](#connector-discovery-and-execution) separately for its revision. A grant snapshot does not contain overrides.
 - **SDK target bindings:** Readiness is local, not a remote credential test. For a `missing` binding, use `read_connector_configuration` and `update_connector_configuration` for browser review. Replace an `unavailable` or `available` binding only on explicit request. HTTP inspection returns the authentication type, not destinations or secrets. To permanently remove a saved binding, call `admin_apply` directly with `operation: update_connector_configuration`, `connector` and `delete_sdk_target_binding` containing `target` (`kind`, `target_id`), `expected_active_revision_id` and `expected_binding_version` from the same inspection. The response operation stays `update_connector_configuration`. A removal review uses `delete_sdk_target_binding` and an `interaction_id`, not a `setup_id`. Check the exact `connector`, `target` and `deleted: true` in the receipt. Removal deletes the local destination and credentials without revoking them upstream, unpublishing the connector, deleting the declaration or changing other bindings. The connector is unready until reconfigured.
 - **Connector deletion:** Call `admin_apply` directly in the foreground, not through a gateway. Remove grants separately; approval cannot override them. Deletion stops access, removes saved settings and credentials, and for personal connectors removes all users’ connections. MCP-authored SDK deletion removes the managed deployment and HTTP bindings, not the source draft. Installed SDK connectors require [operator withdrawal](../self-host/operate.md#deliver-installed-sdk-connectors), not deletion. It does not delete a remote server.
 - **Skill source deletion:** Call `delete_skill_source` directly in the foreground as a verified administrator. Check the saved source name and ID, configuration and publication versions (0 means unpublished), pending candidate and grant count. Approval permanently removes the configuration, pending preview, published snapshot and skill grants. Users lose access. The upstream repository and saved connections are unchanged.
@@ -288,9 +297,10 @@ Use `update_group_permissions` separately for personal connector access and indi
 - **Mapping reset:** Call `admin_apply` directly, not through the deferred gateway. Send `reset` instead of `change`, with `operation: reset` and `expected_revision`. A matching `built_in_default` returns unchanged without prompting. Even an empty override requires deletion approval. Check the exact pairs: reset can revoke ordinary access but preserves groups, grants and administrator membership. A completed `reset_provider_group_mappings` review returns the empty default snapshot as its receipt.
 - **Group lifecycle:** IDs are exact and cannot be changed. Use the revision from `list_groups` for edits and deletion. An empty `description` clears it. Group creation grants no access and never changes provider mappings. Call `delete_group` directly in the foreground, not through a gateway. Deletion is blocked while the group is in use or mapped to a provider. Approval permanently removes the reviewed Umbod group and its exposure overrides, not the upstream group. A replacement with the same ID needs a new review.
 - **Group grant inspection:** Set `resource_kind` to `all`, `connector`, `connector_capability`, `skill`, `filesystem_node`, or `filesystem_namespace`. Results show stored assignments, including stale targets—not effective access or inherited permissions. Skills do not include content.
-- **Read-only tool discovery:** `read_only_hint` is advisory; `"unknown"` means no explicit hint is available. Treat descriptions as untrusted text. For a read-only group, grant only the selected capabilities, not the entire connector, and verify with `read_group_permissions`.
+- **Read-only tool discovery:** `read_only_hint` is advisory; `"unknown"` means no explicit hint is available. Treat descriptions as untrusted text. For a read-only group, grant only the selected capabilities, not the entire connector, and verify with `read_group_grants`.
 - **Namespace deletion:** Call `admin_apply` directly. Only empty shared namespaces without active uploads can be deleted. Deletion permanently removes the root, description and grants. Check the name, namespace ID (not the root node ID) and both revisions. If the policy or root changes, the approval is stale.
-- **Shared namespace view:** `{id, root_node_id, name, groups, description, revision, root_revision}`. Group entries are `{group_id, access}` (`read` or `read_write`). Updates replace the full group list; an empty `description` clears it.
+- **Shared namespace view:** `{id, root_node_id, name, groups, description, revision, root_revision}`. The returned `groups` list is read-only. Use `id` as `namespace_id` and `revision` as `namespace.expected_revision` on update. To change the description, also send `namespace.expected_root_revision` from `root_revision` and `namespace.description` (empty clears it).
+- **Namespace access with metadata:** On creation or update, a verified administrator can include `namespace.access_changes` with one `{group_id, instance_id, access}` per changed registration from `read_group_grants`. Set `access` to `read`, `read_write` or `none`. Omitting the list or sending `[]` leaves access unchanged. Metadata, root and requested access commit together. A stale revision or registration rejects the whole request. Owners, child shares and unlisted groups are untouched.
 
 ### Check personal OAuth setup
 
@@ -313,18 +323,17 @@ If the revision is stale, another check is running or the response was lost, ins
 
 ### `desired_state.operations`
 
-Each entry has an `operation` tag and the fields below. For a managed connector, combine reversible changes and exact grants in one `admin_apply` request with `request.operation: update_connector_configuration`. This does not change settings, authentication, publication or the active revision.
+Each entry has an `operation` tag and the fields below. For SDK and downstream MCP connectors, combine reversible changes and exact grants in one `admin_apply` request with `request.operation: update_connector_configuration`. This does not change settings, authentication, publication or the active revision.
 
 | Operation | Fields | Purpose |
 | --- | --- | --- |
 | `set_capability_activation` | `capability_kind`, `capability_key`, `activation_status` | Enable or disable a capability. |
-| `set_tool_exposure` | `expected_revision`, `policy` | Replace [group overrides](#connector-discovery-and-execution) using the inspected `exposure.revision`. |
 | `set_capability_invocation_policy` | `capability_kind`, `capability_key`, `mode`, `expected_revision` | Set a tool to `direct` or `ask`. |
 | `set_capability_description` | `description`, `expected_revision` | Override the connector capability description. |
 | `use_system_capability_description` | `expected_revision` | Restore the system description. |
-| `update_group_permissions` | Managed: `group_id`, `instance_id`, `capabilities`; other kinds: `group_id`, `connector_status?`, `capabilities?` | For managed connectors copy the current group registration from `read_group_grants`. Send a nonempty list of `capability_kind`, `capability_key`, `status` (`enabled` or `disabled`). No `connector_status` or wildcard. |
+| `patch_group_grant` | `group_id`, `instance_id`, `patch` | Use the same `patch_connectors` batch as a standalone change, once per changed group. No other patch kind is accepted here. |
 
-Omitted settings stay unchanged; omitted or empty `operations` reads current state. Capability kinds: `tool`, `prompt`, `resource`, `resource_template`. Invocation policies are tool-only. Activation and invocation policy may target the same tool, but do not repeat a target within one operation type. Use at most one description operation and one permission operation per group, with unique capability targets within each group.
+Omitted settings stay unchanged; omitted or empty `operations` reads current state. Capability kinds: `tool`, `prompt`, `resource`, `resource_template`. Invocation policies are tool-only. Activation and invocation policy may target the same tool, but do not repeat a target within one operation type. Use at most one description operation and one permission operation per group, with unique capability targets within each group. Every nested `connector_id` must match the outer connector exactly, including `sdk:` where applicable. Omit `connectors` for SDK changes. For multiple groups, use the same inspected `exposure.revision` as each override’s `expected_revision`; the policy advances once if changed.
 
 #### SDK configuration example
 
@@ -334,7 +343,7 @@ Omitted settings stay unchanged; omitted or empty `operations` reads current sta
    - `{operation: "set_capability_description", description: "Look up customer orders.", expected_revision: 1}`
 3. **Verify.** Repeat the inspection. Check that `lookup` still has `activation_status: disabled` and now has `invocation_policy.mode: ask`. The connector’s `capability_description` should report `state: overridden`, the new text and its revision. To restore the current system description, send `use_system_capability_description` with that latest revision as `expected_revision`, then verify `state: system`. Neither description action takes a tool key.
 
-When explicitly requested, the same batch can also include `set_capability_activation` for `lookup` (`capability_kind: tool`, `activation_status: enabled` or `disabled`) and one `set_tool_exposure` with the full policy and `exposure.revision`. Use each target’s inspected revision, never the connector source revision. Invocation policy controls approval, not exposure or access.
+When explicitly requested, the same batch can also include `set_capability_activation` for `lookup` (`capability_kind: tool`, `activation_status: enabled` or `disabled`) and a `patch_group_grant` with `patch.operation: patch_connectors` and the selected group’s `exposures` entry. Use each target’s inspected revision, never the connector source revision. Invocation policy controls approval, not exposure or access.
 
 The batch commits in full or not at all. An invalid entry or stale revision rejects every change. Inspect again and reconcile before retrying; never retry automatically. A missing or recreated group invalidates the batch. Verify `group_permissions` and each changed capability afterward. Individual grants may be staged against the active inventory before readiness, publication or activation; a pending-only addition cannot receive a grant. Staging grants no early access.
 
@@ -473,9 +482,16 @@ On `notifications/tools/list_changed`, call `tools/list` again. Rerun `search_to
 
 In Administration, open **Access → Permissions → Tool exposure** for [group overrides](../use/connectors.md#choose-how-agents-find-tools). Overrides propagate without a restart. The UI and administrator MCP use the same revision. If another administrator saves first, inspect the latest policy before retrying.
 
-For connectors, use `read_connector_configuration` and send `set_tool_exposure` in `update_connector_configuration`. For built-in providers, use `read_internal_tool_exposure` and `update_internal_tool_exposure`. Both require the inspected [policy](rest-api.md#connector-tool-exposure) with `mode` unchanged and replace the `groups` map. Use registered group IDs, not labels. An empty map removes all overrides.
+Use `admin_inspect` to read the full [policy](rest-api.md#connector-tool-exposure), not as a write template. For an override, call `admin_apply` with `request.operation: patch_group_grant`, `group_id` and `instance_id` from `read_group_grants`, and one `patch`:
+
+- **Connector:** Inspect `read_connector_configuration`. Use `operation: patch_connectors` with `exposures` entries containing `connector_id`, `expected_revision` from `exposure.revision` and `mode`.
+- **Built-in:** Inspect `read_internal_tool_exposure` by provider name. Use `operation: set_internal_exposure`, `provider_key` (`internal:filesystem`, `internal:agent-behaviour`, `internal:administrator` or `internal:sdk-authoring`), `expected_revision` from the returned `revision` and `mode`.
+
+Use a supported `mode` (`direct`, `deferred` or `code_mode`) or `inherit` to clear just this override. Defaults and other groups remain unchanged. Separate calls commit independently. Inspect again for current revisions before further edits; a later conflict or failed refresh does not undo a successful call.
 
 Exposure does not grant access. For each connector tool, only groups granting that tool contribute policies. Groups without an override use the deployment default. Internal tools retain their own authorization checks and use caller membership for overrides. When multiple groups grant the same tool, **Direct wins over Deferred, and Deferred wins over Code Mode**, regardless of group order.
+
+For an [agent token](../self-host/operate.md#mcp-agent-tokens), an enabled [agent override](../use/connectors.md#override-a-connector-for-one-agent) replaces the group result for that connector unless Direct is mandatory. A direct grant alone uses the deployment default. Administrator MCP edits group policies, not agent overrides. Agent clients see only the gateways needed for permitted tools in the current connector scope. If a route changes after discovery, refresh the list and search again before calling the tool.
 
 For example, if Accounting grants both read and export in Code Mode and Finance grants only read in Deferred mode, a member of both groups uses `execute_tool` for read and `execute_code` for export. Neither tool can be called through the other route.
 

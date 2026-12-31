@@ -1,5 +1,6 @@
 from umbod.core.persistence import (
     Database,
+    Equals,
     TransactionMode,
     Query,
     NoFilter,
@@ -11,7 +12,8 @@ from umbod.core.permissions.stores.schema import (
     CONNECTOR_PERMISSION_TABLE,
     CONNECTOR_PERMISSION_GROUP_ID_PROJECTION,
     CAPABILITY_PERMISSION_TABLE,
-    CAPABILITY_PERMISSION_GROUP_ID_PROJECTION,
+    CAPABILITY_PERMISSION_TARGET_KIND,
+    CAPABILITY_RECIPIENT_PROJECTION,
 )
 from umbod.core.filesystem.stores.schema import GRANT_TABLE, OWNER_TABLE
 from umbod.core.filesystem.models import PrincipalType
@@ -25,7 +27,7 @@ async def reconcile_group_catalogue(database: Database) -> None:
         )
         capability_rows = await session.find_many(
             CAPABILITY_PERMISSION_TABLE,
-            Query(NoFilter(), CAPABILITY_PERMISSION_GROUP_ID_PROJECTION, Unordered()),
+            Query(Equals(CAPABILITY_PERMISSION_TARGET_KIND, "group"), CAPABILITY_RECIPIENT_PROJECTION, Unordered()),
         )
         grants = await session.find_many(
             GRANT_TABLE, Query(NoFilter(), AllFields(), Unordered())
@@ -33,7 +35,8 @@ async def reconcile_group_catalogue(database: Database) -> None:
         owners = await session.find_many(
             OWNER_TABLE, Query(NoFilter(), AllFields(), Unordered())
         )
-        group_ids = {row.group_id for row in (*connector_rows, *capability_rows)}
+        group_ids = {row.group_id for row in connector_rows}
+        group_ids.update(row.target_id for row in capability_rows)
         group_ids.update(
             row.principal_id
             for row in grants

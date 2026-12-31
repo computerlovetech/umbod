@@ -55,6 +55,10 @@ async def test_postgresql_v1_upgrade_preserves_data_and_history(
         "postgresql_sdk_connectors",
         "postgresql_messaging_webhooks",
         "postgresql_filesystem_directory_boundaries",
+        "postgresql_agent_identities",
+        "postgresql_grant_targets",
+        "postgresql_skill_grants",
+        "postgresql_grant_scopes",
     ]
     schema = sql.Identifier(namespace.schema)
     history = sql.SQL("SELECT * FROM {}.__umbod_migrations WHERE version=1").format(
@@ -78,8 +82,8 @@ async def test_postgresql_v1_upgrade_preserves_data_and_history(
     assert (await commands.status()).applied == before.applied + before.pending
     assert await (await namespace.control.execute(history)).fetchone() == original
     cursor = await namespace.control.execute(sql.SQL(
-        "SELECT capability_kind, grant_id FROM {}.mcp_group_capability_permissions "
-        "WHERE group_id = 'engineering' AND connector_id = 'alpha' AND capability_key = 'echo'"
+        "SELECT capability_kind, grant_id FROM {}.mcp_capability_grants "
+        "WHERE target_kind = 'group' AND target_id = 'engineering' AND connector_id = 'alpha' AND capability_key = 'echo'"
     ).format(schema))
     grants = await cursor.fetchall()
     assert {kind for kind, _ in grants} == {"prompt", "tool"}

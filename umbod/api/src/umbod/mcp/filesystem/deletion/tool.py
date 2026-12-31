@@ -5,6 +5,7 @@ from fastmcp.tools.base import Tool, ToolResult
 from mcp.types import ToolAnnotations
 from pydantic import PrivateAttr
 
+from umbod.core.filesystem.authorization.managed import FilesystemCaller, ManagedFilesystemCaller
 from umbod.core.filesystem.errors import RevisionConflict
 
 from ..argument_errors import argument_json
@@ -14,6 +15,15 @@ from ..errors import filesystem_delete_approval_denied, filesystem_preflight
 from .models import DeleteFileCommand, FileDeletionResult
 from .ports import FileDeletionApproval, FilesystemDeletionApproval
 from ..ports import FilesystemCallerCapture, FilesystemServiceFactory
+
+
+def _same_caller(original: FilesystemCaller, current: FilesystemCaller) -> bool:
+    if isinstance(original, ManagedFilesystemCaller) or isinstance(current, ManagedFilesystemCaller):
+        return (
+            isinstance(original, ManagedFilesystemCaller) and isinstance(current, ManagedFilesystemCaller)
+            and original.registry is current.registry and original == current
+        )
+    return original.caller == current.caller
 
 
 class FilesystemDeleteFileTool(Tool):
@@ -61,7 +71,7 @@ class FilesystemDeleteFileTool(Tool):
             if approval is not FileDeletionApproval.APPROVED:
                 raise filesystem_delete_approval_denied()
             current_caller = self._callers.capture()
-            if current_caller.caller != caller.caller:
+            if not _same_caller(caller, current_caller):
                 raise filesystem_delete_approval_denied()
             operation_started()
             await deletion.delete_file(

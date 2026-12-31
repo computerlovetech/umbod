@@ -1,11 +1,8 @@
 from umbod.core.groups.stores.reads import read_group_instance
-from umbod.core.persistence import Equals, Query, ReadSession, Unordered
+from umbod.core.persistence import Query, ReadSession, Unordered
 
-from .schema import (
-    GRANT_GROUP_INSTANCE_ID,
-    GRANT_GROUP_INSTANCE_PROJECTION,
-    GROUP_GRANT_TABLE,
-)
+from .models import GroupGrantTarget
+from .schema import GRANT_TABLE, GRANT_TARGET_PROJECTION, matches_target
 
 
 class ExplicitGrantGroupUsage:
@@ -16,12 +13,13 @@ class ExplicitGrantGroupUsage:
         group = await read_group_instance(self._session, group_id)
         if group is None:
             return False
+        target = GroupGrantTarget(kind="group", instance_id=group.instance_id)
         return (
             await self._session.find_one(
-                GROUP_GRANT_TABLE,
+                GRANT_TABLE,
                 Query(
-                    Equals(GRANT_GROUP_INSTANCE_ID, group.instance_id),
-                    GRANT_GROUP_INSTANCE_PROJECTION,
+                    matches_target(target),
+                    GRANT_TARGET_PROJECTION,
                     Unordered(),
                     limit=1,
                 ),

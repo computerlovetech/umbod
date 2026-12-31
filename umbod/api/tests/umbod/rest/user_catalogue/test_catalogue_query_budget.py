@@ -6,7 +6,9 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.persistence_runtime import create_inmemory_runtime
-from tests.support.connector_permissions import permission_grants
+from tests.support.connector_permissions import patch_group_permissions
+from tests.support.explicit_group_grants import register_group_instance
+from umbod.core.groups import GroupInstance
 from tests.umbod.rest.user_catalogue.query_budget_support import CountingRuntime, QueryCounts
 from umbod.config import AppConfig
 from umbod.core.activation import ActivationStatus, CapabilityActivationState, CapabilityRef
@@ -29,7 +31,7 @@ from umbod.core.connectors.downstream_mcp.stores import (
 from umbod.core.permissions.domain import (
     CapabilityPermissionUpdate,
     ConnectorCapabilityRef,
-    UpdateGroupPermissionsRequest,
+    ConnectorPermissionPatch,
 )
 from umbod.core.permissions.stores.schema import CAPABILITY_PERMISSION_TABLE, CONNECTOR_PERMISSION_TABLE
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
@@ -62,7 +64,7 @@ def catalogue_http(
         yield client, factories, counts
 
 
-async def seed_shared_tools(factories: ConnectorApiDependencyFactories, tool_count: int) -> None:
+async def seed_shared_tools(factories: ConnectorApiDependencyFactories, group: GroupInstance, tool_count: int) -> None:
     stores = await get_downstream_stores(factories)
     await stores.definitions.save(SaveConnectorDefinition(definition=NoAuthConnectorDefinition(
         connector_id="shared", display_name="Shared", tool_name_prefix="Shared",
@@ -85,12 +87,9 @@ async def seed_shared_tools(factories: ConnectorApiDependencyFactories, tool_cou
         ),
         activation_status=ActivationStatus.ENABLED,
     ) for key in keys))
-    permissions = await factories.group_permission_store.create()
-    await permissions.update_group_permissions(permission_grants(
-        group_id="readers", connector_ids=(),
-        capabilities=tuple(ConnectorCapabilityRef(
-            connector_id="shared", capability_kind="tool", capability_key=key,
-        ) for key in keys),
+    await patch_group_permissions(factories.persistence_runtime.database, group, ConnectorPermissionPatch(
+        connectors=(),
+        capabilities=tuple(CapabilityPermissionUpdate(ConnectorCapabilityRef("shared", "tool", key), "enabled") for key in keys),
     ))
 
 
@@ -119,8 +118,9 @@ def test_shared_catalogue_read_and_session_budgets_do_not_grow_per_tool(
 ) -> None:
     client, factories, counts = catalogue_http
     budgets: list[tuple[Counter[str], int]] = []
+    group = client.portal.call(register_group_instance, factories.persistence_runtime.database, "readers")
     for tool_count in (1, 40):
-        client.portal.call(seed_shared_tools, factories, tool_count)
+        client.portal.call(seed_shared_tools, factories, group, tool_count)
         catalogue = read_catalogue(client, counts)
         assert len(catalogue.connectors) == 1
         connector = catalogue.connectors[0]
@@ -135,11 +135,10 @@ def test_shared_catalogue_read_and_session_budgets_do_not_grow_per_tool(
     assert budgets[0] == budgets[1]
 
 
-async def revoke_shared_grants(factories: ConnectorApiDependencyFactories) -> None:
+async def revoke_shared_grants(factories: ConnectorApiDependencyFactories, group: GroupInstance) -> None:
     permissions = await factories.group_permission_store.create()
-    current = await permissions.list_group_permissions("readers")
-    await permissions.update_group_permissions(UpdateGroupPermissionsRequest(
-        group_id="readers",
+    current = await permissions.list_group_permissions(group.group_id)
+    await patch_group_permissions(factories.persistence_runtime.database, group, ConnectorPermissionPatch(
         connectors=(),
         capabilities=tuple(CapabilityPermissionUpdate(capability, "disabled") for capability in current.capabilities),
     ))
@@ -149,12 +148,13 @@ def test_shared_catalogue_observes_committed_grant_revocation_on_next_request(
     catalogue_http: tuple[TestClient, ConnectorApiDependencyFactories, QueryCounts],
 ) -> None:
     client, factories, counts = catalogue_http
-    client.portal.call(seed_shared_tools, factories, 40)
+    group = client.portal.call(register_group_instance, factories.persistence_runtime.database, "readers")
+    client.portal.call(seed_shared_tools, factories, group, 40)
     before = read_catalogue(client, counts)
     assert len(before.connectors) == 1
     assert len(before.connectors[0].capabilities) == 40
     assert_bounded_reads(counts)
-    client.portal.call(revoke_shared_grants, factories)
+    client.portal.call(revoke_shared_grants, factories, group)
     after = read_catalogue(client, counts)
     assert after.connectors == ()
     assert_bounded_reads(counts)

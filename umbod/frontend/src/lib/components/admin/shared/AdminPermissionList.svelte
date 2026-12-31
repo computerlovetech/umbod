@@ -4,20 +4,21 @@
   interface Props {
     label: string;
     identityHeading: string;
+    accessHeading?: string;
     showActions?: boolean;
     busy?: boolean;
     emptyMessage?: string;
     children: Snippet;
   }
 
-  let { label, identityHeading, showActions, busy, emptyMessage, children }: Props = $props();
+  let { label, identityHeading, accessHeading = 'Access', showActions, busy, emptyMessage, children }: Props = $props();
 </script>
 
 <div class="permission-panel">
   <div class={['permission-table', { 'with-actions': showActions }]} role="table" aria-label={label} aria-busy={busy}>
     <div class="permission-header" role="row">
       <div role="columnheader">{identityHeading}</div>
-      <div class="secondary-heading" role="columnheader">Access</div>
+      <div class="secondary-heading" role="columnheader">{accessHeading}</div>
       {#if showActions}<div class="secondary-heading actions-heading" role="columnheader">Actions</div>{/if}
     </div>
     {@render children()}

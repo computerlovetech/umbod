@@ -21,9 +21,10 @@ from live_runtime_tests.support.deletion import (
 )
 from live_runtime_tests.support.echo import InstalledEcho, installed_echo
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
+from live_runtime_tests.support.group_target import GroupTarget, group_target
 from live_runtime_tests.support.filesystem.homes import NAMESPACE_ADMIN
 from live_runtime_tests.support.mcp import checked, mcp_client, proxy_token
-from live_runtime_tests.support.sdk import configuration_changes, prepare_configuration
+from live_runtime_tests.support.sdk import configuration_changes, failure_code, prepare_configuration
 
 pytestmark = pytest.mark.live_signed_identity
 
@@ -292,6 +293,62 @@ def _signed_admin(runtime_endpoints: RuntimeEndpoints) -> Client[Any]:
 
 
 @pytest.mark.asyncio
+async def test_rest_and_mcp_share_internal_exposure_revisions(runtime_endpoints: RuntimeEndpoints) -> None:
+    headers = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
+    async with _signed_admin(runtime_endpoints) as administrator, httpx2.AsyncClient(
+        base_url=runtime_endpoints.api_base_url, headers=headers, timeout=10,
+    ) as api:
+        target = GroupTarget.select(await api.get("/api/admin/groups"), "admin")
+        path = target.path("tool-exposure")
+
+        async def provider() -> dict[str, Any]:
+            providers = checked(await api.get(path))["providers"]
+            return next(item for item in providers if item["name"] == "agent-behaviour")
+
+        current = await provider()
+        inspect = {"request": {"operation": "read_internal_tool_exposure", "provider": "agent-behaviour"}}
+        before = await administrator.call_tool("admin_inspect", inspect)
+        original = before.structured_content["result"]["result"]
+        assert original["revision"] == current["revision"]
+        assert current["mode"] == "inherit" and current["default_mode"] == "direct"
+        policy = original["policy"]
+        assert "admin" not in policy["groups"]
+        updated = {**policy, "groups": {**policy["groups"], "admin": {"mode": "code_mode"}}}
+        revision = current["revision"] + 1
+        try:
+            retired = await administrator.call_tool("admin_apply", {"request": {
+                "operation": "update_internal_tool_exposure", "provider": "agent-behaviour",
+                "expected_revision": current["revision"], "policy": updated,
+            }}, raise_on_error=False)
+            assert failure_code(retired) == "invalid_arguments"
+            assert await provider() == current
+            await administrator.call_tool("admin_apply", {"request": {
+                "operation": "patch_group_grant", **target.membership,
+                "patch": {
+                    "operation": "set_internal_exposure", "provider_key": current["key"],
+                    "expected_revision": current["revision"], "mode": "code_mode",
+                },
+            }})
+            changed = await administrator.call_tool("admin_inspect", inspect)
+            assert changed.structured_content["result"]["result"] == {"revision": revision, "policy": updated}
+            saved = await provider()
+            assert saved == {**current, "revision": revision, "mode": "code_mode"}
+            checked(await api.patch(path, json={
+                "provider_key": saved["key"], "expected_revision": saved["revision"], "mode": "deferred",
+            }), 204)
+            revision += 1
+            assert await provider() == {**current, "revision": revision, "mode": "deferred"}
+        finally:
+            saved = await provider()
+            checked(await api.patch(path, json={
+                "provider_key": saved["key"], "expected_revision": saved["revision"], "mode": "inherit",
+            }), 204)
+        assert await provider() == {**current, "revision": revision + 1}
+        after = await administrator.call_tool("admin_inspect", inspect)
+        assert after.structured_content["result"]["result"] == {"revision": revision + 1, "policy": policy}
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("decision", "status"), [("approve", "completed"), ("cancel", "cancelled")])
 async def test_connector_deletion_without_elicitation_uses_one_authenticated_browser_review(
     runtime_endpoints: RuntimeEndpoints, disposable_connector: dict[str, str], decision: str, status: str,
@@ -351,7 +408,7 @@ async def test_namespace_deletion_receipt_crosses_signed_mcp_and_browser_workers
     async with _signed_admin(runtime_endpoints) as admin:
         with workspace_client(runtime_endpoints) as rest:
             namespace = rest.post(NAMESPACE_ADMIN, json={
-                "name": f"review-{uuid4().hex}", "description": "Browser review", "groups": [],
+                "name": f"review-{uuid4().hex}", "description": "Browser review",
             }).raise_for_status().json()
             identity = {"namespace_id": namespace["id"]}
             try:
@@ -391,49 +448,57 @@ async def test_group_deletion_receipt_crosses_signed_mcp_and_browser_workers(run
 async def test_mcp_namespace_grant_uses_same_registration_and_policy_as_rest(runtime_endpoints: RuntimeEndpoints) -> None:
     if not os.environ.get("UMBOD_TEST_MEMBER_BEARER_TOKEN"):
         pytest.skip("Requires the verified-user runtime stage")
-    url = runtime_endpoints.admin_mcp_url
-    context = ssl.create_default_context(cafile=os.environ["UMBOD_TEST_PERSONAL_CA"])
-    with httpx2.Client(base_url=os.environ["UMBOD_TEST_PERSONAL_URL"], verify=context, timeout=30) as identity:
-        token = proxy_token(url, runtime_endpoints.bearer_token, identity)
     headers = {"Authorization": f'Bearer {os.environ["UMBOD_TEST_BEARER_TOKEN_B"]}'}
-    group = {"group_id": "namespace-access-" + uuid4().hex}
-    groups = "/api/admin/groups"
-    with httpx2.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers=headers, timeout=30) as rest:
-        rest.post(groups, json=group).raise_for_status()
-        try:
-            created = rest.post(NAMESPACE_ADMIN, json={"name": "access-" + uuid4().hex, "groups": []}).raise_for_status().json()
+    group = {"group_id": f" namespace/access+{uuid4().hex} "}
+    async with _signed_admin(runtime_endpoints) as admin:
+        with httpx2.Client(base_url=os.environ["UMBOD_TEST_API_B_BASE_URL"], headers=headers, timeout=30) as rest:
+            query = {"request": {"operation": "read_group_grants", **group}}
+            missing = await admin.call_tool("admin_inspect", query, raise_on_error=False)
+            assert failure_code(missing) == "group_not_found"
+            await admin.call_tool("admin_apply", {"request": {
+                "operation": "create_group", **group, "label": "Namespace access", "description": "Signed MCP grant",
+            }})
             try:
-                stored = rest.get("/api/admin/permissions/group-grants", params=group).raise_for_status()
-                async with mcp_client(url, token) as admin:
-                    read = await admin.call_tool("admin_inspect", {"request": {"operation": "read_group_grants", **group}})
-                    assert read.structured_content is not None
-                    snapshot = read.structured_content["result"]["result"]
-                    assert snapshot == {**stored.json(), "instance_id": stored.headers["Group-Instance"]}
-                    catalogue = rest.get("/api/admin/permissions/skill-grants", params=group).raise_for_status()
-                    skills = await admin.call_tool("admin_discover", {"request": {
-                        "operation": "list_published_skills", **group,
-                    }})
-                    assert skills.structured_content is not None
-                    page = skills.structured_content["result"]["result"]
-                    assert page["group_id"] == group["group_id"]
-                    assert page["instance_id"] == catalogue.headers["Group-Instance"]
-                    assert page["items"] == catalogue.json()["items"][:20]
-                    assert bool(page["next_cursor"]) == (len(catalogue.json()["items"]) > 20)
-                    applied = await admin.call_tool("admin_apply", {"request": {
-                        "operation": "patch_group_grant", **group, "instance_id": snapshot["instance_id"],
+                target = group_target(rest, group["group_id"])
+                read = await admin.call_tool("admin_inspect", query)
+                assert read.structured_content is not None
+                snapshot = read.structured_content["result"]["result"]
+                assert snapshot == {**target.membership, "resource_kind": "all", "grants": []}
+                catalogue = rest.get(target.path("skill-grants")).raise_for_status().json()
+                assert target.identity.items() <= catalogue.items()
+                skills = await admin.call_tool("admin_discover", {"request": {
+                    "operation": "list_published_skills", **group,
+                }})
+                assert skills.structured_content is not None
+                page = skills.structured_content["result"]["result"]
+                assert page["group_id"] == group["group_id"]
+                assert page["instance_id"] == target.instance_id
+                assert page["items"] == catalogue["items"][:20]
+                assert bool(page["next_cursor"]) == (len(catalogue["items"]) > 20)
+                creation = await admin.call_tool("admin_apply", {"request": {
+                    "operation": "create_namespace", "namespace": {
+                        "name": "access-" + uuid4().hex,
+                        "access_changes": [{**target.membership, "access": "read_write"}],
+                    },
+                }})
+                assert creation.structured_content is not None
+                created = creation.structured_content["result"]["result"]
+                try:
+                    assert created["groups"] == [{**group, "access": "read_write"}]
+                    await admin.call_tool("admin_apply", {"request": {
+                        "operation": "patch_group_grant", **target.membership,
                         "patch": {
                             "operation": "set_namespace_access", "access": "read", "expected_revision": created["revision"],
                             "resource": {"kind": "filesystem_namespace", "namespace_id": created["id"]},
                         },
                     }})
-                    assert not applied.is_error
-                policies = rest.get(NAMESPACE_ADMIN).raise_for_status().json()["namespaces"]
-                changed = next(item for item in policies if item["id"] == created["id"])
-                assert changed["groups"] == [{**group, "access": "read"}]
+                    policies = rest.get(NAMESPACE_ADMIN).raise_for_status().json()["namespaces"]
+                    changed = next(item for item in policies if item["id"] == created["id"])
+                    assert changed["groups"] == [{**group, "access": "read"}]
+                finally:
+                    delete_namespace(rest, created["id"])
             finally:
-                delete_namespace(rest, created["id"])
-        finally:
-            delete_group(rest, group["group_id"])
+                delete_group(rest, group["group_id"])
 
 
 @pytest.mark.asyncio
@@ -474,16 +539,17 @@ async def test_verified_administrator_tools_remain_authorized_only_on_administra
                 assert payload["connector"] == echo.reference
             assert result.meta["computerlove.tech/umbod"]["guidance"]["outcome"] == "success"
             if tool_name == "admin_inspect":
-                group_id = f"missing-{uuid4().hex}"
-                query = {"operation": "read_group_permissions", "group_id": group_id}
-                for selector, expected in (
-                    ({}, {"group_id": group_id, "connector_ids": [], "capabilities": []}),
-                    ({"resource_kind": "all"}, {"group_id": group_id, "resource_kind": "all", "grants": []}),
-                ):
-                    grants = await administrator.call_tool(tool_name, {"request": {**query, **selector}})
-                    assert grants.is_error is False
-                    Draft202012Validator(output_schema).validate(grants.structured_content)
-                    assert grants.structured_content["result"]["result"] == expected
+                group = {"group_id": "admin"}
+                retired = await administrator.call_tool(tool_name, {"request": {
+                    "operation": "read_group_permissions", **group,
+                }}, raise_on_error=False)
+                assert failure_code(retired) == "invalid_arguments"
+                query = {"operation": "read_group_grants", **group}
+                grants = await administrator.call_tool(tool_name, {"request": query})
+                Draft202012Validator(output_schema).validate(grants.structured_content)
+                assert grants.structured_content["result"]["result"]["resource_kind"] == "all"
+                explicit = await administrator.call_tool(tool_name, {"request": {**query, "resource_kind": "all"}})
+                assert explicit.structured_content == grants.structured_content
 
         if runtime_endpoints.admin_mcp_url != runtime_endpoints.mcp_url:
             public_token = proxy_token(

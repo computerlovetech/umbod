@@ -30,7 +30,9 @@ async def get_verified_caller_snapshot(
     if caller.authentication != AuthenticationProvenance.UPSTREAM_VERIFIED:
         return VerifiedCallerSnapshotStatus.NOT_APPLICABLE
     resolver = await membership.capture()
-    return CallerSnapshot(caller=caller, groups=resolver.resolve_verified(claims.claims))
+    return CallerSnapshot(
+        caller=caller, groups=resolver.resolve_verified(claims.claims), direct_grants_allowed=True,
+    )
 
 
 RequestCallerSnapshot = Annotated[

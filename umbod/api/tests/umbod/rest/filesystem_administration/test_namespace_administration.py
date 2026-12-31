@@ -7,25 +7,25 @@ from fastapi.testclient import TestClient
 from pydantic import TypeAdapter, ValidationError
 
 from umbod.config import AdminAuthConfig, AppConfig
-from umbod.core.filesystem.namespaces import SaveSharedNamespace, SaveSharedNamespaceDescription
+from umbod.core.filesystem.namespaces import SaveNamespaceMetadata, SaveNamespaceDescription
 from umbod.rest.filesystem_administration.routes import save_namespace
 from umbod.rest.main import create_app
 
 
 PATH = "/api/admin/filesystem/namespaces"
 SAVE_COMMAND = TypeAdapter(get_type_hints(save_namespace)["command"])
-SAVE = {"name": "Shared", "groups": [], "expected_revision": 1}
+SAVE = {"name": "Shared", "expected_revision": 1}
 EDIT = {**SAVE, "description": "Edited", "expected_root_revision": 1}
 CLEAR = {**EDIT, "description": ""}
 MISSING = object()
 
 
 @pytest.mark.parametrize("body,shape", [
-    pytest.param(SAVE, SaveSharedNamespace, id="omit"),
-    pytest.param(EDIT, SaveSharedNamespaceDescription, id="edit"),
-    pytest.param(CLEAR, SaveSharedNamespaceDescription, id="clear"),
+    pytest.param(SAVE, SaveNamespaceMetadata, id="omit"),
+    pytest.param(EDIT, SaveNamespaceDescription, id="edit"),
+    pytest.param(CLEAR, SaveNamespaceDescription, id="clear"),
 ])
-def test_save_selects_command_by_description(body: dict[str, object], shape: type[SaveSharedNamespace]) -> None:
+def test_save_selects_command_by_description(body: dict[str, object], shape: type[SaveNamespaceMetadata]) -> None:
     command = SAVE_COMMAND.validate_python(body)
     assert type(command) is shape
     assert command.model_dump() == body
@@ -82,18 +82,17 @@ def namespace_client(namespace_settings: AppConfig) -> Iterator[TestClient]:
         yield client
 
 
-def test_namespace_management_uses_real_admin_mount_with_optimistic_replacement(namespace_client: TestClient) -> None:
+def test_namespace_management_uses_real_admin_mount_with_optimistic_metadata_save(namespace_client: TestClient) -> None:
     client = namespace_client
     assert client.get(PATH).json() == {"namespaces": []}
-    assert client.post("/api/admin/groups", json={"group_id": "team"}).status_code == 204
-    created = client.post(PATH, json={"name": "Shared", "groups": [{"group_id": "team", "access": "read_write"}]})
+    created = client.post(PATH, json={"name": "Shared"})
     assert created.status_code == 201
     assert created.headers["cache-control"] == "no-store"
     view = created.json()
     assert set(view) == {"id", "root_node_id", "name", "revision", "groups", "description", "root_revision"}
-    assert view["revision"] == 1
+    assert view["revision"] == 1 and view["groups"] == []
     path = PATH + "/" + view["id"]
-    command = {"expected_revision": view["revision"], "name": "Renamed", "groups": []}
+    command = {"expected_revision": view["revision"], "name": "Renamed"}
     saved = client.put(path, json=command)
     assert saved.status_code == 200
     assert saved.json()["revision"] == 2 and saved.json()["groups"] == []
@@ -109,27 +108,9 @@ def test_namespace_management_uses_real_admin_mount_with_optimistic_replacement(
     assert client.get("/api/me/filesystem/browse", params={"node_id": view["root_node_id"]}).status_code == 403
 
 
-def test_namespace_exists_independently_of_groups_and_supports_multiple_group_assignments(namespace_client: TestClient) -> None:
-    created = namespace_client.post(PATH, json={"name": "Independent", "groups": []})
-    assert created.status_code == 201
-    original = created.json()
-    assert original["groups"] == []
-    for group_id in ("readers", "writers"):
-        assert namespace_client.post("/api/admin/groups", json={"group_id": group_id}).status_code == 204
-    grants = [{"group_id": "readers", "access": "read"}, {"group_id": "writers", "access": "read_write"}]
-    assigned = namespace_client.put(PATH + "/" + original["id"], json={
-        "expected_revision": original["revision"], "name": original["name"], "groups": grants,
-    })
-    assert assigned.status_code == 200
-    saved = assigned.json()
-    assert saved["id"] == original["id"]
-    assert saved["root_node_id"] == original["root_node_id"]
-    assert saved["groups"] == grants
-    assert namespace_client.get(PATH).json() == {"namespaces": [saved]}
-
-
 @pytest.mark.parametrize("body", [
-    pytest.param({"name": "Shared", "groups": [], "owner": "untrusted"}, id="untrusted-owner"),
+    pytest.param({"name": "Shared", "groups": []}, id="empty-groups"),
+    pytest.param({"name": "Shared", "owner": "untrusted"}, id="untrusted-owner"),
     pytest.param({"name": "Shared", "groups": [{"group_id": "unknown", "access": "read"}]}, id="unknown-group"),
 ])
 def test_mounted_namespace_rejects_invalid_create_without_mutation(namespace_client: TestClient, body: dict[str, object]) -> None:
@@ -141,17 +122,17 @@ def test_mounted_namespace_rejects_invalid_create_without_mutation(namespace_cli
 
 
 @pytest.mark.parametrize("change", [
+    pytest.param({"groups": []}, id="empty-groups"),
     pytest.param({"groups": [{"group_id": "unregistered", "access": "read"}]}, id="unknown-group"),
     pytest.param({"expected_root_revision": True}, id="boolean-root-revision"),
 ])
 def test_mounted_namespace_rejects_invalid_save_without_mutation(namespace_client: TestClient, change: dict[str, object]) -> None:
-    created = namespace_client.post(PATH, json={"name": "Shared", "description": "Original", "groups": []})
+    created = namespace_client.post(PATH, json={"name": "Shared", "description": "Original"})
     assert created.status_code == 201
     view = created.json()
 
     response = namespace_client.put(f"{PATH}/{view['id']}", json={
         "name": "Changed",
-        "groups": [],
         "description": "Changed description",
         "expected_revision": view["revision"],
         "expected_root_revision": view["root_revision"],
@@ -166,32 +147,32 @@ def test_mounted_namespace_rejects_invalid_save_without_mutation(namespace_clien
 
 def test_description_create_edit_clear_and_omitted_save(namespace_client: TestClient) -> None:
     client = namespace_client
-    created = client.post(PATH, json={"name": "Shared", "description": "Original", "groups": []})
+    created = client.post(PATH, json={"name": "Shared", "description": "Original"})
     assert created.status_code == 201
     view = created.json()
     assert view["description"] == "Original" and view["root_revision"] >= 1
     path = PATH + "/" + view["id"]
-    unchanged = client.put(path, json={"name": view["name"], "groups": [], "expected_revision": view["revision"]})
+    unchanged = client.put(path, json={"name": view["name"], "expected_revision": view["revision"]})
     assert unchanged.status_code == 200
     current = unchanged.json()
     assert current["description"] == "Original" and current["root_revision"] == view["root_revision"]
-    changed = client.put(path, json={"name": "Renamed", "groups": [], "expected_revision": current["revision"], "description": "Edited", "expected_root_revision": current["root_revision"]})
+    changed = client.put(path, json={"name": "Renamed", "expected_revision": current["revision"], "description": "Edited", "expected_root_revision": current["root_revision"]})
     assert changed.status_code == 200
     current = changed.json()
     assert current["description"] == "Edited" and current["root_revision"] == view["root_revision"] + 1
-    cleared = client.put(path, json={"name": current["name"], "groups": [], "expected_revision": current["revision"], "description": "", "expected_root_revision": current["root_revision"]})
+    cleared = client.put(path, json={"name": current["name"], "expected_revision": current["revision"], "description": "", "expected_root_revision": current["root_revision"]})
     assert cleared.status_code == 200
     assert cleared.json()["description"] == ""
     assert client.get(PATH).json() == {"namespaces": [cleared.json()]}
 
 
 def test_stale_description_root_revision_returns_conflict(namespace_client: TestClient) -> None:
-    created = namespace_client.post(PATH, json={"name": "Shared", "groups": []})
+    created = namespace_client.post(PATH, json={"name": "Shared"})
     assert created.status_code == 201
     original = created.json()
     path = f"{PATH}/{original['id']}"
     command = {
-        "name": "Shared", "groups": [], "expected_revision": original["revision"],
+        "name": "Shared", "expected_revision": original["revision"],
         "description": "Current", "expected_root_revision": original["root_revision"],
     }
     saved = namespace_client.put(path, json=command)
@@ -216,7 +197,7 @@ def test_save_requires_an_existing_shared_namespace(
     target_id = personal["id"] if target_kind == "personal" else str(uuid4())
 
     response = client.put(f"{PATH}/{target_id}", json={
-        "name": "Shared", "groups": [], "expected_revision": 1, **description_fields,
+        "name": "Shared", "expected_revision": 1, **description_fields,
     })
 
     assert response.status_code == 409
@@ -226,7 +207,7 @@ def test_save_requires_an_existing_shared_namespace(
 
 
 def test_duplicate_shared_name_is_conflict(namespace_client: TestClient) -> None:
-    command = {"name": "Shared", "groups": []}
+    command = {"name": "Shared"}
     assert namespace_client.post(PATH, json=command).status_code == 201
     assert namespace_client.post(PATH, json=command).status_code == 409
 
@@ -242,14 +223,14 @@ def test_namespace_administration_requires_admin_membership(
     settings = namespace_settings.model_copy(update={"admin_authentication": authentication})
     with TestClient(create_app(settings)) as client:
         path = PATH + "/" + str(uuid4()) if method == "PUT" else PATH
-        body = {"name": "Shared", "groups": [], "expected_revision": 1}
+        body = SAVE if method == "PUT" else {"name": "Shared"}
         response = client.request(method, path, json=body)
     assert response.status_code == status
     assert response.headers["cache-control"] == "no-store"
 
 
 def test_namespace_mutations_keep_cookie_csrf_protection(namespace_client: TestClient) -> None:
-    command = {"name": "Shared", "groups": []}
+    command = {"name": "Shared"}
     blocked = namespace_client.post(PATH, json=command, headers={"Cookie": "gateway=yes"})
     assert blocked.status_code == 403
     assert namespace_client.get(PATH).json() == {"namespaces": []}

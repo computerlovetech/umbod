@@ -25,7 +25,7 @@
   <div class="choices">
     {#each matches as capability, index (`${capability.kind}:${capability.key}`)}
       <div class="choice">
-        <Checkbox inline id={`${id}-item-${index}`} label={capability.label} aria-label={`${capability.label} permission`}
+        <Checkbox inline id={`${id}-item-${index}`} label={capability.label} aria-label={`${capability.label} ${picker.managed ? 'direct ' : ''}permission`}
           aria-describedby={capability.description ? `${id}-description-${index}` : undefined}
           disabled={picker.saving} checked={picker.granted(capability)}
           onchange={(event: Event) => picker.set([capability], (event.currentTarget as HTMLInputElement).checked)}>
@@ -36,6 +36,15 @@
             <code>{capability.key}</code>
             {#if capability.description}
               <span id={`${id}-description-${index}`} title={capability.description}>{capability.description}</span>
+            {/if}
+            {#if picker.managed}
+              {@const inherited = picker.sources(capability)}
+              {@const direct = picker.granted(capability)}
+              <small>
+                {#if direct || inherited.length}<b>Effective</b>{:else}No access{/if}
+                {#if direct} · Direct{/if}
+                {#if inherited.length} · Inherited from {inherited.join(', ')}{/if}
+              </small>
             {/if}
           {/snippet}
         </Checkbox>
@@ -74,6 +83,8 @@
   }
   .choice { border-radius: 5px; padding: 0.5625rem 0.25rem; }
   .choice:hover { background: var(--admin-soft); }
+  small { display: block; color: var(--admin-muted); overflow-wrap: anywhere; }
+  b { color: var(--admin-accent); }
   strong { display: block; font-weight: 600; }
   code { font-family: var(--admin-mono); }
   strong + code { color: var(--admin-muted); font-size: .75rem; }

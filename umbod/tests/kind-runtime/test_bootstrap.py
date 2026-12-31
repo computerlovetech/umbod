@@ -6,7 +6,6 @@ from pathlib import Path
 from urllib.request import Request
 from uuid import UUID
 
-import httpx2
 import pytest
 from starlette.testclient import TestClient
 
@@ -17,9 +16,8 @@ from umbod.rest.main import create_app
 
 
 class BootstrapResponse(BytesIO):
-    def __init__(self, content: bytes, headers: httpx2.Headers, status: int) -> None:
+    def __init__(self, content: bytes, status: int) -> None:
         super().__init__(content)
-        self.headers = headers
         self.status = status
 
 
@@ -48,7 +46,7 @@ def api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]
             result = client.request(
                 request.get_method(), request.full_url, content=request.data, headers=dict(request.header_items()),
             ).raise_for_status()
-            with BootstrapResponse(result.content, result.headers, result.status_code) as response:
+            with BootstrapResponse(result.content, result.status_code) as response:
                 yield response
 
         monkeypatch.setattr(bootstrap, "urlopen", open_request)
@@ -67,11 +65,14 @@ def test_bootstrap_reviews_installed_echo_and_grants_only_its_tool(api: TestClie
     assert saved["revision"] != before["revision"]
     bootstrap.main()
     assert api.get(f"{url}/configuration").raise_for_status().json() == saved
-    grants = api.get("/api/admin/permissions/group-grants?group_id=admin").raise_for_status().json()
-    assert grants["grants"] == [{"action": "use", "resource": {
-        "kind": "connector_capability", "connector_id": f"sdk:{identifier}",
-        "capability_kind": "tool", "capability_key": "echo",
-    }}]
+    admin, = api.get("/api/admin/groups").raise_for_status().json()["groups"]
+    assert admin["group_id"] == "admin"
+    path = f"/api/admin/permissions/targets/group/{admin['instance_id']}/connector-grants"
+    grants = api.get(path).raise_for_status().json()
+    assert grants["connectors"] == []
+    assert grants["direct"] == [{
+        "connector_id": f"sdk:{identifier}", "capability_kind": "tool", "capability_key": "echo",
+    }]
     mappings = "/api/admin/system-settings/provider-group-mappings"
     assert api.get(mappings).raise_for_status().json()["mappings"] == []
     bootstrap.seed_signed_group_mappings("http://testserver")

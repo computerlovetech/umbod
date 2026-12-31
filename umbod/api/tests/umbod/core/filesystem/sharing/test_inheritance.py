@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 import pytest
 import pytest_asyncio
 
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.filesystem import AccessGrant, NodeKind, Ownership, Permission, Principal, PrincipalType, RevisionConflict, StorageFailure
 from umbod.core.filesystem.authorization import FILESYSTEM_DISCOVERY_CHANGED, PermissionDenied, VerifiedIdentityResolver
 from umbod.core.filesystem.models import DirectoryInheritance
@@ -86,6 +87,7 @@ async def test_grant_and_mode_compare_same_revision_even_for_stale_noop(granted:
 @pytest.mark.parametrize("inherited", [True, False])
 async def test_admin_with_share_is_not_exact_owner(context: SharingContext, inherited: bool) -> None:
     child = await context.namespace.create_node(context.node.id, "child", NodeKind.DIRECTORY, metadata())
+    await context.groups.register_group(RegisterGroup(group_id="admin"))
     await context.policies.set_owner(Ownership(node_id=child.id, owner=alice()))
     await context.policies.add_grant(AccessGrant(
         node_id=context.node.id if inherited else child.id,
@@ -104,7 +106,7 @@ async def test_admin_with_share_is_not_exact_owner(context: SharingContext, inhe
 
 class PausedTransactions(DatabaseSharingTransactions):
     def __init__(self, context: SharingContext) -> None:
-        super().__init__(context.database)
+        super().__init__(context.database, registry=DEFAULT_TARGET_REGISTRY)
         self.written = asyncio.Event()
         self.release = asyncio.Event()
 
@@ -154,7 +156,7 @@ async def test_rollback_restores_policy_and_unsent_discovery_events(granted: Sha
     before = await context.service.inspect(caller(), context.node.id, ALL_SCOPE)
     events = DatabaseEventStream(context.database)
     previous = await events.list_after(0, 100)
-    service = SharingService(VerifiedIdentityResolver(), AbortedTransactions(context.database), "issuer")
+    service = SharingService(VerifiedIdentityResolver(), AbortedTransactions(context.database, registry=DEFAULT_TARGET_REGISTRY), "issuer")
     with pytest.raises(StorageFailure, match="Aborted"):
         await service.set_inheritance(caller(), context.node.id, independent(before.revision))
     assert await context.service.inspect(caller(), context.node.id, ALL_SCOPE) == before

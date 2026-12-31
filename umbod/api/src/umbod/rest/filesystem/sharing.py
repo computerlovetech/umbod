@@ -10,7 +10,7 @@ from umbod.core.callers import CallerSnapshot
 from umbod.core.identity_directory.user_models import SearchText
 from umbod.core.filesystem.models import DirectoryInheritance
 from umbod.core.filesystem.sharing import (
-    FilesystemSharing, NodePolicyView, ReplaceNodePolicy, SetDirectoryInheritance,
+    ALL_RECIPIENT_TYPES, FilesystemSharing, NodePolicyView, ReplaceNodePolicy, SetDirectoryInheritance,
     ShareNodePolicy, SharingRecipientSearchQuery, SharingRecipientSearchResult,
     SharingRecipientType, SharingScope,
 )
@@ -28,7 +28,7 @@ Caller = Annotated[CallerSnapshot, Depends(get_filesystem_caller)]
 Sharing = Annotated[FilesystemSharing, Depends(get_filesystem_sharing)]
 RECIPIENT_QUERY = {
     "name": "recipient_type", "in": "query",
-    "schema": {"type": "string", "enum": ["group", "user"]},
+    "schema": {"type": "string", "enum": sorted(ALL_RECIPIENT_TYPES)},
 }
 
 
@@ -70,17 +70,17 @@ def required_recipient_type(request: Request) -> SharingRecipientType:
     values = request.query_params.getlist("recipient_type")
     if len(values) == 1:
         value = values[0]
-        if value == "group" or value == "user":
+        if value in ALL_RECIPIENT_TYPES:
             return value
     raise HTTPException(422, detail=[{
         "loc": ["query", "recipient_type"], "type": "value_error",
-        "msg": "Expected exactly one recipient_type: group or user.",
+        "msg": "Expected exactly one recipient_type: group, user or managed.",
     }])
 
 
 def sharing_scope(request: Request) -> SharingScope:
     if "recipient_type" not in request.query_params:
-        return SharingScope(recipient_types=frozenset(("group", "user")))
+        return SharingScope(recipient_types=ALL_RECIPIENT_TYPES)
     return SharingScope(recipient_types=frozenset((required_recipient_type(request),)))
 
 
@@ -106,7 +106,7 @@ def expected_sharing_revision(request: Request) -> str:
     "/nodes/{node_id}/access/recipients", response_model=SharingRecipientSearchResult,
     openapi_extra={"parameters": [{
         **RECIPIENT_QUERY, "required": False,
-        "description": "Filter recipients by type; omitted searches both types.",
+        "description": "Filter recipients by type; omitted searches all types.",
     }]},
 )
 async def search_recipients(
@@ -123,7 +123,7 @@ async def search_recipients(
     "/nodes/{node_id}/access", response_model=NodePolicyResponse,
     openapi_extra={"parameters": [{
         **RECIPIENT_QUERY, "required": False,
-        "description": "Filter the access view by recipient type; omitted returns both types.",
+        "description": "Filter the access view by recipient type; omitted returns all types.",
     }]},
 )
 async def inspect_access(

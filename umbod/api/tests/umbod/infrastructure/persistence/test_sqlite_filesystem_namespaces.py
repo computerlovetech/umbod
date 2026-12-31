@@ -7,11 +7,10 @@ from umbod.core.filesystem import NodeKind, NodeMetadata, Ownership, SYSTEM_ROOT
 from umbod.core.filesystem.authorization import VerifiedIdentityResolver
 from umbod.core.filesystem.homes import HomeBinding
 from umbod.core.filesystem.namespace import ROOT_ID
-from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceGroupAccess, NamespacePolicy, SaveSharedNamespace, SaveSharedNamespaceDescription
+from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceAccessChange, NamespacePolicy, SaveSharedNamespace, SaveSharedNamespaceDescription
 from umbod.core.filesystem.stores.homes import DatabaseHomeTransactions
 from umbod.core.filesystem.stores.namespaces import NAMESPACE_TABLE, persist_policy
-from umbod.core.groups.models import RegisterGroup
-from umbod.core.groups.stores.composition import create_group_management
+from tests.support.explicit_group_grants import register_group_instance
 from umbod.core.persistence import AllFields, NoFilter, Query, TransactionMode, Unordered
 from umbod.infrastructure import create_filesystem_namespaces, create_filesystem_namespace_management, create_namespace_driver
 from tests.persistence_runtime import create_sqlite_runtime, prepared_sqlite_runtime
@@ -24,17 +23,17 @@ async def test_sqlite_reopening_retains_namespace_identity_policy_and_revision(t
     runtime = await prepared_sqlite_runtime(path)
     caller = snapshot("alice", "issuer", ("team",))
     try:
-        await create_group_management(runtime.database).register_group(RegisterGroup(group_id="team"))
+        team = await register_group_instance(runtime.database, "team")
         management = create_filesystem_namespace_management(database=runtime.database, issuer="issuer")
         namespace = create_namespace_driver(database=runtime.database)
         dormant = await namespace.create_node(ROOT_ID, "Shared", NodeKind.FILE, NodeMetadata(content_type="text/plain", attributes={}))
-        shared = await management.create(CreateSharedNamespace(name="Shared", groups=[NamespaceGroupAccess(group_id="team", access="read_write")]))
+        shared = await management.create(CreateSharedNamespace(name="Shared", access_changes=[NamespaceAccessChange(**team.model_dump(), access="read_write")]))
         root = await namespace.get_node(shared.root_node_id)
         assert isinstance(root.parent_id, UUID)
         container = await namespace.get_node(root.parent_id)
         assert container.parent_id == ROOT_ID
         listing = await create_filesystem_namespaces(database=runtime.database, resolver=VerifiedIdentityResolver()).list(caller)
-        saved = await management.save(shared.id, SaveSharedNamespaceDescription(name="Renamed", description="Durable description", expected_root_revision=shared.root_revision, expected_revision=1, groups=[NamespaceGroupAccess(group_id="team", access="read")]))
+        saved = await management.save(shared.id, SaveSharedNamespaceDescription(name="Renamed", description="Durable description", expected_root_revision=shared.root_revision, expected_revision=1, access_changes=[NamespaceAccessChange(**team.model_dump(), access="read")]))
     finally:
         await runtime.shutdown()
     reopened = create_sqlite_runtime(path)
@@ -100,7 +99,7 @@ async def test_sqlite_legacy_rename_relocation_is_durable_without_changing_desce
             await persist_policy(session, policy)
         namespace = create_namespace_driver(database=runtime.database)
         dormant = await namespace.create_node(ROOT_ID, "Occupied", NodeKind.FILE, metadata)
-        saved = await create_filesystem_namespace_management(database=runtime.database, issuer="issuer").save(policy.id, SaveSharedNamespace(name="Occupied", expected_revision=1, groups=[]))
+        saved = await create_filesystem_namespace_management(database=runtime.database, issuer="issuer").save(policy.id, SaveSharedNamespace(name="Occupied", expected_revision=1))
         relocated = await namespace.get_node(root.id)
         assert isinstance(relocated.parent_id, UUID) and relocated.parent_id != ROOT_ID
         container = await namespace.get_node(relocated.parent_id)

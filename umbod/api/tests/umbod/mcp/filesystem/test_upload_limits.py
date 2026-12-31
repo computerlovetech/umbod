@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 from fastmcp import Client, FastMCP
 
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.logging import create_application_failure_signal
 from umbod.core.filesystem.authorization import VerifiedIdentityResolver
 from umbod.core.filesystem.uploads import UploadService
@@ -35,6 +36,7 @@ async def test_lower_configured_limit_rejects_without_storage(filesystem_state: 
         filesystem_state.database, filesystem_state.content, 3, "https://issuer", "https://api.example",
         max_read_bytes=1_048_576, site_base_url="https://admin.example",
         resolver=VerifiedIdentityResolver(), download_issuer=filesystem_state.services.download_issuer(),
+        registry=DEFAULT_TARGET_REGISTRY,
     )
     async with Client(server_for(filesystem_state, services)) as client:
         result = await upload(client, await root_id(client), {"encoding": "utf-8", "text": "four"})
@@ -44,7 +46,7 @@ async def test_lower_configured_limit_rejects_without_storage(filesystem_state: 
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("stage", ["capture", "factory", "begin", "put", "complete"])
+@pytest.mark.parametrize("stage", ["capture", "factory", "begin", "put", "complete_verified"])
 async def test_upload_sanitizes_failures_at_every_stage(
     browse_validation_mcp: FilesystemMcp, stage: str,
 ) -> None:
@@ -60,7 +62,7 @@ async def test_upload_sanitizes_failures_at_every_stage(
         callers = browse_validation_mcp.callers
     if stage == "factory":
         services.uploads.side_effect = failure
-    elif stage in {"begin", "put", "complete"}:
+    elif stage in {"begin", "put", "complete_verified"}:
         setattr(uploads, stage, AsyncMock(side_effect=failure))
     server = FastMCP()
     register_filesystem_tools(

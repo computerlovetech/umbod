@@ -8,6 +8,7 @@ from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.types import CallToolResult, ElicitRequest, ElicitResult as WireElicitResult, InputRequiredResult
 
 from tests.persistence_runtime import prepared_inmemory_runtime
+from umbod.config.identity_policy import application_identities
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity
 from umbod.core.connectors.downstream_mcp.models import OAuthConnectorDefinition
 from umbod.core.connectors.downstream_mcp.stores import (
@@ -79,7 +80,7 @@ async def test_legacy_backchannel_never_offers_a_browser_after_dispatch(
         return {"value": "not a boolean" if decision == "invalid" else True}
 
     try:
-        server = await build_administrator_mcp(settings, persistence, telemetry=telemetry)
+        server = await build_administrator_mcp(settings, persistence, telemetry=telemetry, registry=application_identities(settings).registry)
         await register_downstream(persistence.database)
         token = await server.auth.verify_token(settings.mcp.test_bearer_token)
         with auth_context_var.set(AuthenticatedUser(token)):
@@ -229,15 +230,19 @@ async def test_grants_block_deletion_even_if_added_during_approval(
     ):
         await observer.call_tool("admin_apply", {"request": CREATE})
 
+        registration = await observer.call_tool("admin_inspect", {"request": {"operation": "read_group_grants", "group_id": GROUP_ID}})
+        instance_id = registration.structured_content["result"]["result"]["instance_id"]
+
         async def grant() -> None:
             patch = {"connectors": [{"connector_id": "operations", "permission_status": "enabled"}]} if grant_kind == "connector" else {
                 "capabilities": [{
-                    "capability": {"connector_id": "operations", "capability_kind": "tool", "capability_key": "read_logs"},
+                    "connector_id": "operations", "capability_kind": "tool", "capability_key": "read_logs",
                     "permission_status": "enabled",
                 }],
             }
             await observer.call_tool("admin_apply", {"request": {
-                "operation": "update_group_permissions", "group_id": GROUP_ID, **patch,
+                "operation": "patch_group_grant", "group_id": GROUP_ID, "instance_id": instance_id,
+                "patch": {"operation": "patch_connectors", **patch},
             }})
 
         async def elicit(message: str, *args: object) -> dict[str, bool]:

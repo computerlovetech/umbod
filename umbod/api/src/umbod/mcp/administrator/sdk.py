@@ -6,7 +6,7 @@ from umbod.core.administrator import AdministratorAccess
 from umbod.core.administrator.connector_configuration.managed import ManagedConfiguration, ManagedConfigurationState
 from umbod.core.administrator.connector_configuration.capability_mutation import CapabilityMutation
 from umbod.core.administrator.connector_configuration.models import (
-    AdministratorPrincipal, CapabilityState, ManagedDesiredState, InvocationPolicyState,
+    AdministratorPrincipal, CapabilityState, ConnectorDesiredState, InvocationPolicyState,
 )
 from umbod.core.administrator.connector_configuration.results import ConfigurationRejected
 from umbod.core.administrator.models import SdkReference
@@ -78,7 +78,7 @@ class SdkOperations:
         return _project(connector, await self._management(administration).read(identifier))
 
     async def update(
-        self, principal: AdministratorPrincipal, connector: SdkReference, desired: ManagedDesiredState,
+        self, principal: AdministratorPrincipal, connector: SdkReference, desired: ConnectorDesiredState,
     ) -> SdkState:
         async with self._open(principal, connector) as (administration, identifier):
             result = await self._management(administration).update(identifier, desired)

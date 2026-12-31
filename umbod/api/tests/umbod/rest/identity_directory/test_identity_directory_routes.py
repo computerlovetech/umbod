@@ -5,10 +5,23 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 
-from umbod.rest.main import create_app
+from tests.persistence_runtime import create_inmemory_runtime
+from umbod.core.identity_directory.models import DirectoryScope, ObservedUser
+from umbod.core.identity_directory.store import DatabaseIdentityDirectory
+from umbod.rest.factories import ConnectorApiDependencyFactories
+from umbod.rest.main import create_app_with_dependency_factories
 from umbod.rest.settings import APISettings
 
 ISSUER = "https://identity.example.com/"
+
+
+def observed_users(
+    client: TestClient, factories: ConnectorApiDependencyFactories,
+) -> tuple[ObservedUser, ...]:
+    assert client.portal is not None
+    directory = DatabaseIdentityDirectory(factories.persistence_runtime.database)
+    scope = DirectoryScope(issuer=ISSUER, claim="permissions", query="", limit=50)
+    return client.portal.call(directory.search_users, scope).users
 
 
 def headers(key: rsa.RSAPrivateKey, **changes: object) -> dict[str, str]:
@@ -64,8 +77,15 @@ def test_ordinary_user_observation_and_admin_only_scoped_search(
     users = client.get(
         "/api/admin/identity-directory/users", headers=admin_headers
     ).json()["users"]
-    assert users[0]["subject"] == "user"
-    assert users[0]["name"] == ""
+    [user] = users
+    assert set(user) == {"user_id", "name"}
+    assert user["name"] == ""
+    path = "/api/admin/identity-directory/users/" + user["user_id"]
+    assert client.get(path, headers=admin_headers).json() == user
+    anonymous = client.get(path)
+    assert anonymous.status_code == 401
+    assert anonymous.headers["cache-control"] == "no-store"
+    assert anonymous.json() == {"detail": "Unauthorized"}
 
 
 @pytest.mark.parametrize(
@@ -152,7 +172,8 @@ def test_search_rejects_invalid_limits_and_source_overrides(
 
 
 def test_bound_profile_enrichment_never_supplies_groups_or_mixed_verification(
-    client: TestClient, signing_key: rsa.RSAPrivateKey
+    client: TestClient, signing_key: rsa.RSAPrivateKey,
+    observation_factories: ConnectorApiDependencyFactories,
 ) -> None:
     request_headers = headers(
         signing_key, email="access@example.test", email_verified=True
@@ -178,10 +199,9 @@ def test_bound_profile_enrichment_never_supplies_groups_or_mixed_verification(
         ).status_code
         == 204
     )
-    user = client.get(
-        "/api/admin/identity-directory/users", headers=headers(signing_key)
-    ).json()["users"][0]
-    assert (user["name"], user["email"], user["email_verification"]) == (
+    [user] = observed_users(client, observation_factories)
+    assert (user.subject, user.name, user.email, user.email_verification) == (
+        "user",
         "Real Name",
         "profile@example.test",
         "unknown",
@@ -193,7 +213,8 @@ def test_bound_profile_enrichment_never_supplies_groups_or_mixed_verification(
 
 
 def test_invalid_profile_falls_back_without_losing_discovery(
-    client: TestClient, signing_key: rsa.RSAPrivateKey
+    client: TestClient, signing_key: rsa.RSAPrivateKey,
+    observation_factories: ConnectorApiDependencyFactories,
 ) -> None:
     request_headers = headers(
         signing_key,
@@ -209,10 +230,9 @@ def test_invalid_profile_falls_back_without_losing_discovery(
         ).status_code
         == 204
     )
-    user = client.get(
-        "/api/admin/identity-directory/users", headers=headers(signing_key)
-    ).json()["users"][0]
-    assert (user["name"], user["email"], user["email_verification"]) == (
+    [user] = observed_users(client, observation_factories)
+    assert (user.subject, user.name, user.email, user.email_verification) == (
+        "user",
         "Access Name",
         "access@example.test",
         "unverified",
@@ -227,9 +247,12 @@ def test_local_simulation_is_accepted_but_not_persisted() -> None:
     config = APISettings(
         admin_authentication={"mode": "simulation", "simulated_admin": True},
         rest={"metrics_enabled": False},
+        oidc={"issuer_url": ISSUER, "audience": "umbod-api", "client_id": "web-client"},
     )
-    with TestClient(create_app(config)) as transport:
+    factories = ConnectorApiDependencyFactories.from_settings(config, create_inmemory_runtime())
+    with TestClient(create_app_with_dependency_factories(factories)) as transport:
         assert transport.post("/api/me/identity-observations").status_code == 204
-        assert (
-            transport.get("/api/admin/identity-directory/users").json()["users"] == []
-        )
+        assert observed_users(transport, factories) == ()
+        response = transport.get("/api/admin/identity-directory/users")
+        assert response.status_code == 401
+        assert response.headers["cache-control"] == "no-store"

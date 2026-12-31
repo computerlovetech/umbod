@@ -35,12 +35,15 @@ def assert_shared_targets(
     targets: AssignablePermissionTargetsResponse, keys: set[str],
 ) -> None:
     assert [connector.model_dump() for connector in targets.connectors] == (
-        [{"connector_id": "shared", "display_name": "Shared", "icon_url": ""}] if keys else []
+        [{
+            "connector_id": "shared", "display_name": "Shared", "icon_url": "",
+            "direct_only": False, "exposure": {"revision": 0, "default_mode": "direct"},
+        }] if keys else []
     )
     assert [capability.model_dump() for capability in targets.capabilities] == [
         {
             "connector_id": "shared", "capability_kind": "tool",
-            "capability_key": key, "display_name": key,
+            "capability_key": key, "display_name": key, "description": key,
         }
         for key in sorted(keys)
     ]

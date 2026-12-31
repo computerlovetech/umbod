@@ -17,6 +17,8 @@ class LocalDevelopmentIdentityResolver:
         self._verified = VerifiedIdentityResolver()
 
     async def resolve(self, caller: CallerSnapshot) -> ResolvedIdentity | UnresolvedIdentity:
+        if not isinstance(caller, CallerSnapshot):
+            return UnresolvedIdentity()
         if caller.caller.authentication == AuthenticationProvenance.UPSTREAM_VERIFIED:
             return await self._verified.resolve(caller)
         subject = caller.caller.subject

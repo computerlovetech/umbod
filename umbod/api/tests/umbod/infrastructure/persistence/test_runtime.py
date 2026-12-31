@@ -79,7 +79,7 @@ async def test_sqlite_runtime_reports_inaccessible_database_as_startup_failure(t
 @pytest.mark.asyncio
 async def test_sqlite_runtime_readiness_owns_credentials_and_permissions(sqlite_runtime: PersistenceRuntime) -> None:
     from pydantic import SecretStr
-    from tests.support.connector_permissions import permission_grants
+    from tests.support.connector_permissions import register_group_with_grants
     from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test
     from umbod.core.connectors.downstream_mcp.models import StaticBearerCredentialState
     from umbod.core.connectors.downstream_mcp.stores import ConnectorIdQuery, CredentialFound, SaveCredential
@@ -90,11 +90,11 @@ async def test_sqlite_runtime_readiness_owns_credentials_and_permissions(sqlite_
     permission_store = await create_group_permission_store(runtime.database)
     credential = StaticBearerCredentialState(connector_id="shared", bearer_token=SecretStr("private"))
     await stores.credentials.save(SaveCredential(credential=credential))
-    await permission_store.update_group_permissions(permission_grants("engineering", ("shared",), ()))
+    await register_group_with_grants(runtime.database, "engineering", ("shared",), ())
     assert await stores.credentials.get(ConnectorIdQuery(connector_id="shared")) == CredentialFound(credential=credential)
     assert (await permission_store.list_group_permissions("engineering")).connector_ids == ("shared",)
-    summaries = await permission_store.list_group_identifiers()
-    assert any((summary.group_id == 'engineering' for summary in summaries))
+    groups = await permission_store.list_all_group_permissions()
+    assert any(group.group_id == "engineering" for group in groups)
 
 @pytest.mark.asyncio
 async def test_sqlite_runtime_readiness_owns_messaging_schema_and_state(sqlite_runtime: PersistenceRuntime) -> None:

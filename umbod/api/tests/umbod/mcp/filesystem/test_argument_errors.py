@@ -65,8 +65,8 @@ def _model_tool(model: type[BaseModel], name: str = "filesystem_upload") -> File
         ({"operation": "stat", "target": {"type": "path", "path": SENTINEL}}, "target.path", "absolute path"),
         ({"operation": "tree", "target": {"type": "root"}, "depth": 20}, "depth", "1 through 16"),
         ({"operation": "ls", "target": {"type": "root"}, "max_entries": 0}, "max_entries", "1 through 1000"),
-        ({"operation": SENTINEL}, "operation", "ls, tree, stat, home, or namespaces"),
-        ({}, "operation", "ls, tree, stat, home, or namespaces"),
+        ({"operation": SENTINEL}, "operation", "ls, tree, stat, home, namespaces, or shared_with_me"),
+        ({}, "operation", "ls, tree, stat, home, namespaces, or shared_with_me"),
         ({"operation": "stat", "target": {}}, "target.type", "root, path, or node"),
     ],
 )
@@ -149,9 +149,32 @@ async def test_undiscriminated_union_selects_least_error_root_branch() -> None:
     with pytest.raises(ValidationError) as caught:
         await tool.run({"node_id": NODE_ID, "recipient": {}, "permissions": ["read"]})
     message = str(caught.value)
-    assert "recipient.type: Use group or user." in message
+    assert "recipient.type: Use group, user, or managed." in message
     assert "group_id:" not in message
     assert "ShareNodeCommand" not in message
+
+
+@pytest.mark.parametrize("identifier,permissions,guidance", [
+    (SENTINEL, ["read"], "recipient.target.target_id: Use the exact target ID returned by filesystem_search_sharing_recipients."),
+    ("a" * 32, [], "permissions: Use a nonempty list of discover, read, write, delete, or share."),
+])
+@pytest.mark.asyncio
+async def test_managed_share_guidance_excludes_legacy_fields_and_private_values(
+    identifier: str, permissions: list[str], guidance: str,
+) -> None:
+    tool = FilesystemArgumentErrorsTool(ParsingTool(
+        "filesystem_share", SHARE_COMMAND.json_schema(),
+        lambda arguments: SHARE_COMMAND.validate_json(json.dumps(arguments)),
+    ))
+    with pytest.raises(ValidationError) as caught:
+        await tool.run({
+            "node_id": NODE_ID, "permissions": permissions,
+            "recipient": {"type": "managed", "target": {"kind": "service", "target_id": identifier}},
+        })
+    message = str(caught.value)
+    assert guidance in message
+    assert "group_id:" not in message
+    assert SENTINEL not in message
 
 
 @pytest.mark.parametrize("query", ["", " \n ", "x" * 201])

@@ -36,6 +36,7 @@ from umbod.core.skills.deletion import SourceDeletionFailure
 from umbod.core.system_settings.provider_group_mappings import (
     EffectiveProviderGroupMappings, ProviderGroupMappingsRevisionConflict,
 )
+from umbod.rest.mcp_permissions.dependencies import TargetRegistryDependency
 from umbod.review_descriptors import ACTION_REVIEW, DELETION, ReviewDescriptor
 from umbod.rest.connectors.sdk.binding_reviews import (
     MAX_BATCH_BYTES, ApproveBindings, BindingDecision, BindingService, CancelBindings, CheckSettings, PrepareBindings, binding_error,
@@ -113,6 +114,7 @@ def review_id(interaction_id: str) -> UUID:
 
 
 async def get_reviews(
+    registry: TargetRegistryDependency,
     request: Request,
     config: Annotated[AppConfig, Depends(get_app_config)],
     factories: Annotated[ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)],
@@ -122,7 +124,9 @@ async def get_reviews(
         await runtime.readiness.ensure_ready()
     except STORAGE_ERRORS:
         raise unavailable(request) from None
-    return create_action_reviews(runtime.database, namespace_issuer=filesystem_managed_issuer(config))
+    return create_action_reviews(
+        runtime.database, namespace_issuer=filesystem_managed_issuer(config), registry=registry,
+    )
 
 
 Actor = Annotated[ReviewActor, Depends(review_actor)]

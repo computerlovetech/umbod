@@ -1,6 +1,9 @@
-import { SchemaValidationError, type Transport } from '../infrastructure/transport';
+import { agentIdSegment } from '../agent-id-segment';
+import type { Transport } from '../infrastructure/transport';
 import {
-  agentIdSchema,
+  agentTokenMetadataSchema,
+  updateAgentSchema,
+  type UpdateAgentInput,
   agentTokenListSchema,
   createAgentTokenSchema,
   issuedAgentTokenSchema,
@@ -14,14 +17,8 @@ import type { AgentTokens } from './port';
 
 const path = '/admin/tokens/agents';
 
-function tokenIdSegment(id: string): string {
-  const parsed = agentIdSchema.safeParse(id);
-  if (!parsed.success) throw new SchemaValidationError('outbound', parsed.error.issues);
-  return parsed.data;
-}
-
 function agentPath(agentId: string): string {
-  return `${path}/${tokenIdSegment(agentId)}`;
+  return `${path}/${agentIdSegment(agentId)}`;
 }
 
 export class AgentTokensRoute implements AgentTokens {
@@ -29,6 +26,15 @@ export class AgentTokensRoute implements AgentTokens {
 
   list(): Promise<AgentTokenMetadata[]> {
     return this.transport.request({ method: 'GET', path, outputSchema: agentTokenListSchema });
+  }
+
+  async update(agentId: string, input: UpdateAgentInput): Promise<AgentTokenMetadata> {
+    return this.transport.request({
+      method: 'PUT',
+      path: agentPath(agentId),
+      requestBody: { kind: 'json', value: input, schema: updateAgentSchema },
+      outputSchema: agentTokenMetadataSchema.refine((agent) => agent.agent_id === agentId)
+    });
   }
 
   create(input: CreateAgentTokenInput): Promise<IssuedAgentToken> {
@@ -45,18 +51,18 @@ export class AgentTokensRoute implements AgentTokens {
       method: 'POST',
       path: `${agentPath(agentId)}/rotate`,
       requestBody: { kind: 'json', value: input, schema: rotateAgentTokenSchema },
-      outputSchema: issuedAgentTokenSchema
+      outputSchema: issuedAgentTokenSchema.refine((issued) => issued.metadata.agent_id === agentId)
     });
   }
 
   async revoke(agentId: string): Promise<void> {
-    return this.transport.request({ method: 'DELETE', path: agentPath(agentId) });
+    return this.transport.request({ method: 'DELETE', path: agentPath(agentId), expectedStatus: 204, redirect: 'error' });
   }
 
   async deleteRevoked(agentId: string, credentialId: string): Promise<void> {
     return this.transport.request({
       method: 'DELETE',
-      path: `${agentPath(agentId)}/credentials/${tokenIdSegment(credentialId)}`,
+      path: `${agentPath(agentId)}/credentials/${agentIdSegment(credentialId)}`,
       expectedStatus: 204,
       redirect: 'error'
     });

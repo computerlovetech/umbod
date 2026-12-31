@@ -1,13 +1,19 @@
-from asyncio import gather, to_thread
+from asyncio import Event, Task, create_task, gather, timeout, to_thread
 from base64 import b64encode
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from copy import deepcopy
+from dataclasses import replace
 from hashlib import sha256
 from pathlib import Path
 from re import fullmatch
 from uuid import UUID, uuid4
 
 import pytest
+import pytest_asyncio
 from fastmcp import Client, FastMCP
 from fastmcp.apps import UI_EXTENSION_ID, UI_MIME_TYPE
+from fastmcp.client.client import CallToolResult as ClientToolResult
 from fastmcp.exceptions import ToolError
 from fastmcp.resources import Resource
 from fastmcp.server.providers.base import Provider
@@ -24,9 +30,12 @@ from umbod.core.connectors.sdk.managed.capabilities import ManagedCapability
 from umbod.core.connectors.sdk.managed.runtime_projection import SdkCapabilityDescriptor
 from umbod.core.connectors.sdk.managed.tool_names import sdk_public_tool_name
 from umbod.core.invocation import ConnectorInvocationDenied
+from umbod.core.permissions.runtime import ConnectorCapabilityPermission, ConnectorGrants
 from umbod.core.responses import ToolResponseMetadataFactory
 from umbod.mcp.connectors.file_app import upload_evidence
+from umbod.mcp.connectors.sdk.provider import ManagedSdkProvider
 from umbod.mcp.connectors.sdk.uploads import ManagedUploads
+from umbod.mcp.tools.exposure import ProviderRouting
 
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.usefixtures("upload_bundle")]
@@ -38,11 +47,11 @@ def _payload() -> dict[str, JsonValue]:
     return {"name": "same.pdf", "type": "application/pdf", "size": len(_DATA), "data": _ENCODED}
 
 
-def _descriptor() -> SdkCapabilityDescriptor:
+def _descriptor(*, upload: str = "authored_name") -> SdkCapabilityDescriptor:
     tool = ValidatedToolSnapshot(
         operation_name="scan", handler_id="tool:scan", description="{{ pending[0].data }}",
         input_schema={"type": "object", "properties": {}, "additionalProperties": False},
-        output_schema=DeclaredOutputSchema(state="declared", json_schema={"type": "string"}), upload="authored_name",
+        output_schema=DeclaredOutputSchema(state="declared", json_schema={"type": "string"}), upload=upload,
     )
     return SdkCapabilityDescriptor(
         uuid4(), "scanner", "Scanner", ManagedCapability("tool", "scan", tool), "Scan PDFs", True, uuid4(),
@@ -87,6 +96,145 @@ class _Access:
         return "ok"
 
 
+class _GatedAccess(_Access):
+    def __init__(self, projection: "_Projection") -> None:
+        super().__init__()
+        self.projection = projection
+        self.reading = Event()
+        self.picking = Event()
+        self.resume = Event()
+
+    def capture(self) -> ConnectorGrants:
+        return ConnectorGrants(frozenset(), frozenset(
+            ConnectorCapabilityPermission(entry.permission_ref.connector_id, "tool", entry.capability.key)
+            for entry in self.projection.descriptors if self.allows(entry)
+        ))
+
+    async def check_access(self, descriptor: SdkCapabilityDescriptor) -> None:
+        self.reading.set()
+        await self.resume.wait()
+
+    async def upload_ticket(self, descriptor: SdkCapabilityDescriptor) -> str:
+        self.picking.set()
+        await self.resume.wait()
+        return "a" * 64
+
+
+class _Projection:
+    def __init__(self) -> None:
+        self.first = _descriptor()
+        self.other = _descriptor()
+        self.descriptors: tuple[SdkCapabilityDescriptor, ...] = (self.first, self.other)
+
+    async def read_capabilities(self) -> tuple[SdkCapabilityDescriptor, ...]:
+        return deepcopy(self.descriptors)
+
+
+@pytest.fixture
+def projection() -> _Projection:
+    return _Projection()
+
+
+@pytest.fixture
+def access(projection: _Projection) -> _GatedAccess:
+    return _GatedAccess(projection)
+
+
+def _client(server: FastMCP) -> Client:
+    return Client(
+        server, mode="legacy", cache=False,
+        extensions=[advertise(UI_EXTENSION_ID, {"mimeTypes": [UI_MIME_TYPE]})],
+    )
+
+
+@pytest_asyncio.fixture
+async def uploads(projection: _Projection, access: _GatedAccess) -> AsyncIterator[tuple[ManagedSdkProvider, Client]]:
+    server = FastMCP("uploads")
+    provider = ManagedSdkProvider(
+        projection, access, access, response_factory=ToolResponseMetadataFactory("test", "current"),
+        routing=ProviderRouting(server, {}, connector_mode="direct"), max_file_bytes=len(_DATA),
+    )
+    await provider.reconcile()
+    server.add_provider(provider)
+    async with _client(server) as client:
+        yield provider, client
+
+
+@asynccontextmanager
+async def _pending_upload(
+    client: Client, access: _GatedAccess, descriptor: SdkCapabilityDescriptor,
+) -> AsyncIterator[tuple[Task[str], Task[ClientToolResult]]]:
+    name = sdk_public_tool_name(descriptor.connector_id, "scanner", "scan")
+    picker = next(tool for tool in await client.list_tools() if tool.name == name)
+
+    async def read_html() -> str:
+        renderer, = await client.read_resource(picker.meta["ui"]["resourceUri"])
+        return renderer.text
+
+    read = create_task(read_html())
+    pick = create_task(client.call_tool(name, {}, raise_on_error=False))
+    try:
+        async with timeout(5):
+            await gather(access.reading.wait(), access.picking.wait())
+            yield read, pick
+    finally:
+        access.resume.set()
+        await gather(read, pick, return_exceptions=True)
+
+
+async def test_reordered_uploads_survive_refresh_while_other_tools_change(
+    uploads: tuple[ManagedSdkProvider, Client], projection: _Projection, access: _GatedAccess,
+) -> None:
+    provider, client = uploads
+    plain = _descriptor(upload="")
+    async with _pending_upload(client, access, projection.first) as (read, pick):
+        projection.descriptors = (projection.other, projection.first, plain)
+        await provider.reconcile()
+    assert await read == "<main>Select a file</main>"
+    payload = (await pick).structured_content
+    assert payload["ticket"] == "a" * 64
+    names = {tool.name for tool in await client.list_tools()}
+    assert payload["submit"] in names
+    assert sdk_public_tool_name(plain.connector_id, "scanner", "scan") in names
+
+
+@pytest.mark.parametrize("change", ["revision", "removal", "revocation"])
+async def test_pending_upload_denied_after_replacement_removal_or_revocation(
+    uploads: tuple[ManagedSdkProvider, Client], projection: _Projection, access: _GatedAccess, change: str,
+) -> None:
+    provider, client = uploads
+    first = projection.first
+    async with _pending_upload(client, access, first) as (read, pick):
+        if change == "revision":
+            projection.descriptors = (replace(first, revision_id=uuid4()), projection.other)
+        elif change == "removal":
+            projection.descriptors = (projection.other,)
+        await provider.reconcile()
+        access.visible = change != "revocation"
+    with pytest.raises(MCPError, match="File upload is unavailable"):
+        await read
+    result = await pick
+    assert result.is_error and result.structured_content is None
+    assert result.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "tool_operation_failed"
+    names = {tool.name for tool in await client.list_tools()}
+    assert (sdk_public_tool_name(first.connector_id, "scanner", "scan") in names) == (change == "revision")
+    assert len(await client.list_resources()) == {"revision": 2, "removal": 1, "revocation": 0}[change]
+
+
+async def test_duplicate_upload_rejection_preserves_pending_operations_and_discovery(
+    uploads: tuple[ManagedSdkProvider, Client], projection: _Projection, access: _GatedAccess,
+) -> None:
+    provider, client = uploads
+    claims = await provider.configured_tool_name_claims()
+    async with _pending_upload(client, access, projection.first) as (read, pick):
+        projection.descriptors = (projection.first, projection.first)
+        with pytest.raises(ValueError, match="Ambiguous managed upload routes"):
+            await provider.reconcile()
+    assert await read == "<main>Select a file</main>"
+    assert (await pick).structured_content["ticket"] == "a" * 64
+    assert await provider.configured_tool_name_claims() == claims
+
+
 class _Provider(Provider):
     def __init__(self, uploads: ManagedUploads) -> None:
         super().__init__()
@@ -118,10 +266,7 @@ class _App:
         self.picker = sdk_public_tool_name(self.first.connector_id, "scanner", "scan")
 
     def client(self) -> Client:
-        return Client(
-            self.server, mode="legacy", cache=False,
-            extensions=[advertise(UI_EXTENSION_ID, {"mimeTypes": [UI_MIME_TYPE]})],
-        )
+        return _client(self.server)
 
 
 async def _open(client: Client, picker: str) -> tuple[str, str]:

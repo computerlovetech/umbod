@@ -10,6 +10,7 @@ from tests.support.skill_snapshot_persistence import (
     preview_skill_snapshot,
     skill_source_snapshot,
 )
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.persistence import AllFields, Equals, Query, Unordered
 from umbod.core.skills import (
     PublishedSkillSnapshot,
@@ -35,7 +36,7 @@ async def test_sqlite_reopen_preserves_pending_and_published_binary_snapshots(
     first = await prepared_sqlite_runtime(database_path)
     try:
         source = await configure_skill_source(first.database)
-        store = DatabaseSkillSnapshotStore(first.database)
+        store = DatabaseSkillSnapshotStore(first.database, registry=DEFAULT_TARGET_REGISTRY)
         initial = await preview_skill_snapshot(store, source, "live")
         published = await store.approve_candidate(str(source.id), initial.candidate_id)
         assert isinstance(published, PublishedSkillSnapshot)
@@ -45,7 +46,7 @@ async def test_sqlite_reopen_preserves_pending_and_published_binary_snapshots(
 
     second = await prepared_sqlite_runtime(database_path)
     try:
-        reopened = DatabaseSkillSnapshotStore(second.database)
+        reopened = DatabaseSkillSnapshotStore(second.database, registry=DEFAULT_TARGET_REGISTRY)
         state = await reopened.read_source_state(str(source.id))
         assert isinstance(state, SkillSourceState)
         assert state.published == published
@@ -70,14 +71,14 @@ async def test_sqlite_delete_remains_durable_when_candidate_approval_races(
     try:
         source = await configure_skill_source(first.database)
         source_id = str(source.id)
-        store = DatabaseSkillSnapshotStore(first.database)
+        store = DatabaseSkillSnapshotStore(first.database, registry=DEFAULT_TARGET_REGISTRY)
         initial = await preview_skill_snapshot(store, source, "live")
         assert isinstance(
             await store.approve_candidate(source_id, initial.candidate_id),
             PublishedSkillSnapshot,
         )
         pending = await preview_skill_snapshot(store, source, "pending")
-        concurrent_store = DatabaseSkillSnapshotStore(second.database)
+        concurrent_store = DatabaseSkillSnapshotStore(second.database, registry=DEFAULT_TARGET_REGISTRY)
 
         removed, approval = await gather(
             delete_skill_source(first.database, source.id, source.configuration_version),
@@ -93,7 +94,7 @@ async def test_sqlite_delete_remains_durable_when_candidate_approval_races(
 
     reopened = await prepared_sqlite_runtime(database_path)
     try:
-        config = DatabaseSkillSourceConfigurationStore(reopened.database)
+        config = DatabaseSkillSourceConfigurationStore(reopened.database, registry=DEFAULT_TARGET_REGISTRY)
         assert await config.get(source.id) is SkillSourceConfigurationFailure.NOT_FOUND
         async with reopened.database.read_session() as session:
             assert (
@@ -129,8 +130,8 @@ async def test_concurrent_sqlite_approvals_publish_once(tmp_path: Path) -> None:
     second = await prepared_sqlite_runtime(database_path)
     try:
         source = await configure_skill_source(first.database)
-        first_store = DatabaseSkillSnapshotStore(first.database)
-        second_store = DatabaseSkillSnapshotStore(second.database)
+        first_store = DatabaseSkillSnapshotStore(first.database, registry=DEFAULT_TARGET_REGISTRY)
+        second_store = DatabaseSkillSnapshotStore(second.database, registry=DEFAULT_TARGET_REGISTRY)
         preview = await preview_skill_snapshot(first_store, source, "pending")
 
         results = await gather(

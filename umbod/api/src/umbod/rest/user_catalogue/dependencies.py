@@ -25,19 +25,19 @@ from umbod.core.connectors.sdk.managed.runtime_projection import DatabaseSdkProj
 from umbod.core.connectors.sdk.managed.tool_names import sdk_public_tool_name
 from umbod.core.identity.sdk import sdk_permission_id
 from umbod.core.permissions.runtime import ConnectorGrants
-from umbod.core.persistence import ReadPlan, TransactionMode
-from umbod.core.tool_exposure import ProviderExposure, deployment_policy, gateway_enabled
+from umbod.core.tool_exposure import ProviderExposure, deployment_policy
 from umbod.core.system_settings.provider_exposure import read_provider_exposure
 from umbod.core.user_catalogue import CatalogueSource, UserCatalogueReader, UserCatalogueService
 from umbod.core.user_catalogue.in_memory import InMemoryCatalogueSource
 from umbod.core.user_catalogue.sdk import SdkCatalogueSource
-from umbod.core.user_catalogue.read_state import CatalogueReadState, plan_catalogue_state
-from umbod.core.user_catalogue.shared import IndexedCapabilityPermissions, SharedCatalogueSource
+from umbod.core.user_catalogue.read_state import CatalogueReadState, read_catalogue_access
+from umbod.core.user_catalogue.shared import SharedCatalogueSource
 from umbod.rest.connectors.downstream_mcp.personal_connections.oauth_policy import OAuthPolicy
 from umbod.rest.connectors.dependencies import get_connector_capability_description_override_store, get_inventory_definitions
 from umbod.rest.connectors.sdk.dependencies import get_sdk_http_authentication
 from umbod.rest.dependencies import get_connector_api_dependency_factories
 from umbod.rest.factories import ConnectorApiDependencyFactories
+from umbod.rest.mcp_permissions.dependencies import TargetRegistryDependency
 
 from .caller import CatalogueCaller, get_catalogue_caller
 from .ports import PersonalCatalogueStoreSupplier
@@ -100,21 +100,17 @@ async def get_user_catalogue(
     supplier: Annotated[PersonalCatalogueStoreSupplier, Depends(get_personal_catalogue_store_supplier)],
     sdk: Annotated[DatabaseSdkProjection, Depends(get_sdk_projection)],
     descriptions: Annotated[ConnectorCapabilityDescriptionOverrideStore, Depends(get_connector_capability_description_override_store)],
+    *, registry: TargetRegistryDependency,
 ) -> UserCatalogueReader:
     settings = factories.settings
-    groups = captured.groups
     definition_list = await get_inventory_definitions(factories).list()
     definitions = InMemoryConnectorDefinitionReader(definition_list)
     credentials = factories.downstream_mcp_credential_store.create()
     catalogs = factories.downstream_mcp_catalog_store.create()
     connector_ids = tuple(definition.connector_id for definition in definition_list.definitions)
-    plan = ReadPlan()
-    state_reads = plan_catalogue_state(plan, connector_ids, groups.group_ids)
-    async with factories.persistence_runtime.database.session(mode=TransactionMode.READ_WRITE) as session:
-        results = await plan.execute(session)
-    state = state_reads.resolve(results)
+    async with factories.persistence_runtime.database.read_session() as session:
+        state, policy = await read_catalogue_access(session, captured, connector_ids, registry=registry)
     publishing = state.publishing
-    policy = await IndexedCapabilityPermissions.capture(state.permissions, groups.group_ids)
     downstream = StoreBackedDownstreamCapabilityCatalog(definitions, catalogs)
     downstream_records = await downstream.list_records()
     shared = SharedDownstreamCatalogue(downstream_records)
@@ -134,7 +130,6 @@ async def get_user_catalogue(
         key: deployment_policy(overrides.get(key, inherited), default_mode, direct_only=key in direct_only)
         for key in overrides.keys() | direct_only
     }
-    gateway = inherited.searchable or gateway_enabled(policies)
     for record in downstream_records:
         identity = record.capability.identity
         if uses_personal_oauth(record.definition) or not await publishing.is_published(identity.connector_id):
@@ -178,10 +173,9 @@ async def get_user_catalogue(
         identity for identity in names
         if identity[0] == "downstream_mcp" and identity[2] == "tool" and identity[1] in invalid_shared_ids
     )
-    if gateway and gateway_tools_unavailable(names, namespace, frozenset(personal_ids)):
-        grants = tuple([await state.permissions.list_group_permissions(group) for group in groups.group_ids])
+    if gateway_tools_unavailable(names, namespace, frozenset(personal_ids)):
         blocked = blocked.union(unavailable_provider_tools(
-            names, policies, grants, inherited=inherited,
+            names, policies, policy, inherited=inherited, direct_only=direct_only,
         ))
     return UserCatalogueService(
         tuple(CollisionSafeSource(source, names, namespace, blocked) for source in sources),

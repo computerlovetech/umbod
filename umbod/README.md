@@ -163,6 +163,20 @@ Native clients can use the same API with bearer credentials. Production JWT veri
 
 Connector setup executes in the backend with compensation on failure. UI validation and route guards never replace backend authorization. See [service routing and API access](docs/self-host/operate.md).
 
+## Adding a permission recipient
+
+For a new recipient using the existing four domains, start with the [registration contracts](api/src/umbod/core/group_grants/README.md). Keep persistence, membership resolution and lifecycle in the identity module. Resolve the exact target and its distinct current group instances in the supplied session. Revoke a credential without deleting assignments; on permanent removal, clear the exact kind and ID in the deletion transaction.
+
+Register one immutable replacement policy in the [application collection](api/src/umbod/core/group_grants/registry.py). A non-login recipient needs neither a verifier nor a bearer. For public MCP, supply an in-session verifier and a uniquely sourced bearer binding. REST reserves those credentials rather than accepting them. Audit receives verified kind and ID, not secrets, claims or synthetic human ownership. Only the original agent binding retains legacy client attribution.
+
+To make a filesystem recipient selectable in **Share**, supply `TargetRegistration.directory`. Use the supplied read session for bounded search and batched exact lookup. Return only `DirectoryEntry` values with the exact target and a safe display label. This directory is independent of sign-in and the administrator picker.
+
+An authenticating recipient with Filesystem enabled uses the [same public MCP tools](docs/reference/built-in-tools.md#filesystem-tools) as a user. Its account is keyed by the filesystem issuer, recipient kind and target ID, separate from user subjects and token IDs. Keep this identity stable across rotations. Review [activation and upgrade rules](docs/self-host/operate.md#upgrade-filesystem-access) before registering an ungated kind: it gets its own home and retains ownership of items it creates.
+
+For administrator selection, add the directory, labels, identity validation and URL handling to [picker composition](frontend/src/lib/components/admin/group-permissions/target-pickers.ts). The [admin catalogue](docs/reference/rest-api.md#permission-targets) supplies eligible categories and activation rules. Reuse the domain editors, routes, storage and runtime decisions without branching on the new kind.
+
+The [backend](api/tests/umbod/core/permissions/test_permission_module_boundaries.py) and [editor](frontend/src/lib/components/admin/group-permissions/permission-boundaries.test.ts) checks guard these boundaries. Identity composition and historical migrations may name concrete identities. Exact group inheritance and group-instance updates remain group-specific; human-only policies still require a human caller. Different ownership or inheritance semantics need separate design.
+
 ## Endpoints
 
 - Health: `GET /system/health`; frontend health measures static hosting only.

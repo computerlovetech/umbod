@@ -6,13 +6,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.umbod.rest.mcp_permissions.assignable_support import discover_shared_tools
-from tests.support.connector_grant_http import patch_connector_grants
-from tests.support.connector_permissions import connector_permissions_from_assignments, permission_grants
+from tests.support.connector_grant_http import connector_grants_path, group_instance_id, patch_connector_grants
 from tests.umbod.rest.groups.deletion_review_http import GroupDeletionHttp
 from umbod.core.permissions.domain import (
+    ConnectorCapabilityRef,
     ConnectorToolRef,
     GroupPermissionSet,
-    UpdateGroupPermissionsRequest,
 )
 from tests.persistence_runtime import create_inmemory_runtime
 from umbod.rest.factories import ConnectorApiDependencyFactories
@@ -54,15 +53,15 @@ class PermissionGroupAdminPorts:
     deletion: PermissionGroupDeletion
 
 
-class ExistingGroupPermissionManagement(Protocol):
-    update_group_permissions: Callable[[UpdateGroupPermissionsRequest], PermissionGroupChangeResult]
+class GroupConnectorGrants(Protocol):
+    grant: Callable[[str, tuple[str, ...], tuple[ConnectorCapabilityRef, ...]], PermissionGroupChangeResult]
 
 
 class ApplicationPermissionGroupsDsl:
     def __init__(
         self,
         registry: PermissionGroupAdminPorts,
-        permissions: ExistingGroupPermissionManagement,
+        permissions: GroupConnectorGrants,
     ) -> None:
         self.registry = registry
         self.permissions = permissions
@@ -78,9 +77,7 @@ class ApplicationPermissionGroupsDsl:
 
     def grant_permissions_to_new_group(self, group_id: str, tool: ConnectorToolRef) -> None:
         self.register_empty_group(group_id)
-        result = self.permissions.update_group_permissions(
-            permission_grants(group_id, (tool.connector_id,), (tool.as_capability(),))
-        )
+        result = self.permissions.grant(group_id, (tool.connector_id,), (tool.as_capability(),))
 
         assert result.status == "applied"
         assert self.registry.reader.get_permission_group(group_id) == GroupPermissionSet(
@@ -92,7 +89,7 @@ class ApplicationPermissionGroupsDsl:
         self, group_id: str, connector_id: str
     ) -> None:
         self.register_empty_group(group_id)
-        self.permissions.update_group_permissions(permission_grants(group_id, (connector_id,), ()))
+        self.permissions.grant(group_id, (connector_id,), ())
 
         result = self.registry.deletion.delete_permission_group(group_id)
 
@@ -106,7 +103,7 @@ class ApplicationPermissionGroupsDsl:
         self, group_id: str, tool: ConnectorToolRef
     ) -> None:
         self.register_empty_group(group_id)
-        self.permissions.update_group_permissions(permission_grants(group_id, (), (tool.as_capability(),)))
+        self.permissions.grant(group_id, (), (tool.as_capability(),))
 
         result = self.registry.deletion.delete_permission_group(group_id)
 
@@ -124,13 +121,18 @@ class FastApiPermissionGroupDriver:
         response = self.client.get("/api/admin/groups")
         response.raise_for_status()
         return tuple(
-            self.get_permission_group(group["group_id"]) for group in response.json()["groups"]
+            self._read_instance(group["instance_id"]) for group in response.json()["groups"]
         )
 
     def get_permission_group(self, group_id: str) -> GroupPermissionSet:
-        response = self.client.get("/api/admin/permissions/group-grants", params={"group_id": group_id})
-        response.raise_for_status()
-        return connector_permissions_from_assignments(response.json())
+        return self._read_instance(group_instance_id(self.client, group_id))
+
+    def _read_instance(self, instance_id: str) -> GroupPermissionSet:
+        snapshot = self.client.get(connector_grants_path(instance_id)).raise_for_status().json()
+        return GroupPermissionSet(
+            group_id=snapshot["group_id"], connector_ids=tuple(snapshot["connectors"]),
+            capabilities=tuple(ConnectorCapabilityRef(**item) for item in snapshot["direct"]),
+        )
 
     def register_permission_group(self, group_id: str) -> PermissionGroupChangeResult:
         response = self.client.post("/api/admin/groups", json={"group_id": group_id})
@@ -151,26 +153,22 @@ class FastApiPermissionGroupDriver:
         review.approve(response)
         return PermissionGroupChangeResult(status="applied", group_id=group_id, message=None)
 
-    def update_group_permissions(
-        self, request: UpdateGroupPermissionsRequest
+    def grant(
+        self, group_id: str, connector_ids: tuple[str, ...], capabilities: tuple[ConnectorCapabilityRef, ...],
     ) -> PermissionGroupChangeResult:
-        connectors = [
-            {"connector_id": update.connector_id, "permission_status": update.permission_status}
-            for update in request.connectors
-        ]
-        capabilities = [
-            {
-                "connector_id": update.capability.connector_id,
-                "capability_kind": update.capability.capability_kind,
-                "capability_key": update.capability.capability_key,
-                "permission_status": update.permission_status,
-            }
-            for update in request.capabilities
-        ]
-        patch_connector_grants(
-            self.client, request.group_id, {"connectors": connectors, "capabilities": capabilities},
-        )
-        return PermissionGroupChangeResult(status="applied", group_id=request.group_id, message=None)
+        patch_connector_grants(self.client, group_id, {
+            "connectors": [{"connector_id": key, "permission_status": "enabled"} for key in connector_ids],
+            "capabilities": [
+                {
+                    "connector_id": ref.connector_id,
+                    "capability_kind": ref.capability_kind,
+                    "capability_key": ref.capability_key,
+                    "permission_status": "enabled",
+                }
+                for ref in capabilities
+            ],
+        })
+        return PermissionGroupChangeResult(status="applied", group_id=group_id, message=None)
 
 
 class FastApiPermissionGroupAuthorizationDriver:

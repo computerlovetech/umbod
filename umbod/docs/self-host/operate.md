@@ -10,7 +10,7 @@ Day-two tasks for a self-hosted installation. Commands assume the `umbod` namesp
 
 Set the [tool exposure](../use/connectors.md#choose-how-agents-find-tools) default with `UMBOD_TOOL_EXPOSURE_DEFAULT_MODE` for both API and MCP processes. Docker Compose reads this variable from the environment or `.env`. In Helm, set `config.toolExposure.defaultMode`. Choose `direct` (default), `deferred` or `code_mode`, then redeploy both services.
 
-This setting replaces previous per-provider defaults for built-in tools and connectors. Explicit group overrides are preserved. Edit them under **Access → Permissions → Tool exposure** without restarting. Connectors with file upload tools always use Direct.
+This setting replaces previous per-provider defaults for built-in tools and connectors. Explicit group, user and agent overrides are preserved. Edit them under **Access → Permissions → Tool exposure** without restarting. Connectors with file upload tools always use Direct.
 
 ### Keep notification streams open
 
@@ -134,15 +134,44 @@ Umbod uses the configured OAuth issuer and `UMBOD_MCP_PERMISSION_CLAIM` for all 
 
 Saved changes take effect on subsequent REST and MCP requests without a restart. Removing the last pair keeps an empty override. To delete the override, choose **Reset to built-in default**, check the pairs and approve. Both leave ordinary OAuth users without mapped access. The API and MCP workers must share the same application database, as they do in the standard Helm and Compose installations.
 
+## Grant access to one user
+
+With an upstream OIDC issuer configured, open **Administration → Access → Permissions → Users**. Search for someone who has signed in through that issuer. If a name is missing or ambiguous, check the user ID before saving. You can assign connector capabilities, published skills and shared namespace access, or change tool exposure. Exposure changes discovery, not access.
+
+The editor shows direct assignments only. At sign-in, Umbod matches the verified issuer and subject, not a name or email address. Direct grants work without group mappings and apply alongside current group permissions. Removing a direct grant leaves any access through current groups intact. An MCP connection restricted to selected groups uses only those groups, never direct user grants.
+
+Users keep their existing sign-in, personal connections and file ownership. These assignments create no managed credentials and require no agent opt-ins.
+
 ## MCP agent tokens
 
-In **Administration → Access → Agent tokens**, administrators can issue, rotate, and revoke agent tokens. Choose 7, 30, 60, or 90 days, or choose **Never** for a token with no expiry. To issue a token through `POST /api/admin/tokens/agents`, specify an existing Umbod group and set `expires_at` to a future timestamp or explicitly to `null` for no expiry. The API returns the secret only on issuance or rotation. Store it in the agent's secret store and send it as a bearer credential on every HTTPS request to public `/mcp`. Do not put it in a URL.
+In **Administration → Access → Agents**, create a named agent. Names can repeat; each agent has its own identity and one current token. Choose zero or more groups and an expiry, or **Never**. Copy the secret when you issue or rotate the token. Store it in the agent's secret store and send it as a bearer credential on every HTTPS request to public `/mcp`. Do not put it in a URL.
+
+Choose **Manage permissions** to assign shared connector capabilities, approved **Skills** or [filesystem access](../use/files.md#give-a-named-agent-access). Edits change direct assignments only. Removing a direct assignment leaves access through any group that still grants it. Removing all memberships leaves direct assignments intact. Changes apply on the next MCP request without rotating the token.
+
+[Tool exposure overrides](../use/connectors.md#override-a-connector-for-one-agent) start off for both existing and new agents. No token rotation or migration is needed. While off, shared tools still follow granting groups and the deployment default. Changing exposure affects how a tool is called, not who may use it.
+
+**Filesystem upgrades:** [review and re-enable access](#upgrade-filesystem-access) before relying on existing agent assignments. New agents start with both filesystem switches off.
+
+Skills start off for new and existing agents. You can save direct assignments while Skills are off. Review inherited assignments, then select **Enable Skills** and **Save** to allow both direct grants and grants from current and future group memberships. Turning Skills off blocks both without deleting assignments. A skill does not grant access to the tools it describes.
+
+If a group is deleted, the entire token stops working, even for direct grants. Recreating the group with the same ID doesn't restore access. Edit the agent to remove the stale membership or explicitly select its replacement before rotating the token or editing permissions. You can still revoke the token. See the [REST contract](../reference/rest-api.md#mcp-agent-administration).
 
 For clients that use `mcp.json`, set `mcpServers.umbod.url` to your Umbod HTTPS endpoint ending in `/mcp`. Set `mcpServers.umbod.headers.Authorization` to `Bearer` followed by a space and the agent token. If the client supports environment variable expansion in headers, reference `UMBOD_AGENT_TOKEN` there and supply the token through the client's environment instead of saving it in the JSON file.
 
-Agent tokens work with configured public OIDC authentication. REST and MCP workers must share the application database. Upgrade all workers before issuing a token with no expiry; older workers cannot read those credentials. The assigned Umbod group controls access to shared connector capabilities; provider group mappings only apply to human OAuth. Agent tokens cannot authenticate to REST, telemetry, or administrator MCP, and cannot use personal connectors, files, or tools that require human approval. Rotating or revoking a token invalidates the old bearer on the next MCP request, including in an existing session.
+Agent tokens work with configured public OIDC authentication. REST and MCP workers must share the application database. Upgrade all workers together. Provider group mappings apply only to human OAuth. Agent tokens cannot authenticate to REST, telemetry or administrator MCP, or use personal connectors, Messaging, Events or connector tools set to **Ask**. Rotation, revocation and expiry invalidate the old bearer on the next MCP request, including in an existing session.
 
 After upgrading to this version, reconnect existing OAuth MCP sessions and restart any pending MCP approvals. Existing OAuth group mappings do not need to change.
+
+### Upgrade filesystem access
+
+1. Drain old workers and deploy the API, MCP and frontend together. Do not mix versions. Review custom registrations before rollout: an ungated Filesystem registration already authorizes the full toolset without a master switch.
+2. Open **Administration → Access → Permissions → Filesystem** for each agent. The v2 upgrade leaves assignments in place but resets both old opt-ins. Until you save **Enable Filesystem** again, agents cannot discover or call file tools. Reload stale editors after a conflict.
+3. Review direct and group namespace assignments first. **Read and write** includes file deletion, not sharing. Enabling Filesystem gives the agent a private home and full rights on items it creates, even after losing parent access. Existing system-owned items stay system-owned.
+4. Separately review **Allow file and folder shares**. This activates existing direct and group shares, including group **Delete** and **Share**. [Share permits granting any right](../use/files.md#share-a-file-or-folder). Leave it off unless needed. Save and [check access](../use/files.md#give-a-named-agent-access). Later disabling and re-enabling Filesystem preserves the saved item setting.
+
+Unsupported legacy managed grants containing Delete or Share remain blocked in their entirety. Have an operator review and repair the affected records before reissuing valid grants. Saving unrelated shares does not convert them.
+
+Rotation preserves the account, home and assignments but invalidates transfers and confirmations tied to the old token. Restart unfinished uploads with the new token. Revocation blocks the token without deleting the account. Permanent account removal retires the home and transfers ownership to the system. Files and other recipients’ shares survive; a new account with the same ID does not inherit ownership.
 
 ## Administrator MCP
 

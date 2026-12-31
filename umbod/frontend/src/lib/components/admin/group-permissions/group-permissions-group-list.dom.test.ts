@@ -30,7 +30,7 @@ function target(): HTMLElement {
 
 describe('shared permission group list', () => {
   it('renders labels, descriptions, decorative label initials and accessible selection', (): void => {
-    component = mount(GroupPermissionsGroupList<Group>, { target: target(), props: { groups, groupId: (group: Group): string => group.id, selectedGroupId: groups[0].id, onselect: vi.fn() } });
+    component = mount(GroupPermissionsGroupList, { target: target(), props: { groups, selectedGroupId: groups[0].id, onselect: vi.fn() } });
     flushSync();
     const buttons = document.querySelectorAll('button');
     expect(buttons).toHaveLength(2);
@@ -47,7 +47,7 @@ describe('shared permission group list', () => {
   it('delegates selection without optimistically changing the selected group', async (): Promise<void> => {
     const onselect = vi.fn();
     const selection = new SvelteMap<string, string>([['id', groups[0].id]]);
-    component = mount(GroupPermissionsGroupList<Group>, { target: target(), props: { groups, groupId: (group: Group): string => group.id, get selectedGroupId(): string { return selection.get('id')!; }, onselect } });
+    component = mount(GroupPermissionsGroupList, { target: target(), props: { groups, get selectedGroupId(): string { return selection.get('id')!; }, onselect } });
     flushSync();
     const buttons = document.querySelectorAll('button');
     buttons[1].click();
@@ -62,7 +62,7 @@ describe('shared permission group list', () => {
 
   it('updates catalogue labels and handles empty lists and labels', async (): Promise<void> => {
     const catalogue = new SvelteMap<string, Group[]>([['groups', groups]]);
-    component = mount(GroupPermissionsGroupList<Group>, { target: target(), props: { get groups(): Group[] { return catalogue.get('groups')!; }, groupId: (group: Group): string => group.id, selectedGroupId: null, onselect: vi.fn() } });
+    component = mount(GroupPermissionsGroupList, { target: target(), props: { get groups(): Group[] { return catalogue.get('groups')!; }, selectedGroupId: null, onselect: vi.fn() } });
     flushSync();
     const firstButton = document.querySelector('button');
     catalogue.set('groups', [{ ...groups[0], label: 'New name', description: 'Updated' }, { ...groups[1], label: '  ' }]);

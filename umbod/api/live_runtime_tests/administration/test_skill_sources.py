@@ -6,6 +6,7 @@ import pytest
 
 from live_runtime_tests.support.deletion import delete_group, delete_namespace, workspace_client
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
+from live_runtime_tests.support.group_target import GroupTarget
 
 pytestmark = pytest.mark.live_unmapped_identity
 
@@ -101,7 +102,7 @@ async def test_running_github_app_connection_routes_require_an_administrator(
 
 
 @pytest.mark.asyncio
-async def test_running_skill_grant_token_can_be_used_by_admin_across_workers(
+async def test_running_skill_grant_target_can_be_used_by_admin_across_workers(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
     group_id = f" Kind/skill-grants/{uuid4().hex} "
@@ -110,8 +111,6 @@ async def test_running_skill_grant_token_can_be_used_by_admin_across_workers(
     admin = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
     member = {"Authorization": f"Bearer {os.environ['UMBOD_TEST_MEMBER_BEARER_TOKEN']}"}
     secondary = os.environ["UMBOD_TEST_API_B_BASE_URL"]
-    catalogue = secondary + "/api/admin/permissions/skill-grants"
-    grants = "/api/admin/permissions/group-grants"
     command = {
         "operation": "revoke",
         "resource": {"kind": "skill", "source_id": str(uuid4()), "name": "unpublished"},
@@ -123,36 +122,29 @@ async def test_running_skill_grant_token_can_be_used_by_admin_across_workers(
         registered = await api.post(groups, json=group, headers=admin)
         assert registered.status_code == 204
         try:
-            visible = await api.get(catalogue, params=group, headers=admin)
+            target = GroupTarget.select(await api.get(groups, headers=admin), group_id)
+            grants = target.path("skill-grants")
+            visible = await api.get(secondary + grants, headers=admin)
             assert visible.status_code == 200
             assert visible.headers["Cache-Control"] == "no-store"
-            assert visible.json() == {"group_id": group_id, "items": []}
-            instance = {"Group-Instance": visible.headers["Group-Instance"]}
-            assert (await api.get(catalogue, params=group)).status_code == 401
-            assert (
-                await api.get(catalogue, params=group, headers=member)
-            ).status_code == 403
+            assert visible.json() == {**target.identity, "can_edit": True, "items": []}
+            for headers, status in (({}, 401), (member, 403)):
+                rejected = await api.get(secondary + grants, headers=headers)
+                assert rejected.status_code == status
+                assert rejected.headers["Cache-Control"] == "no-store"
+                assert target.instance_id not in rejected.text
 
-            applied = await api.patch(
-                grants, params=group, json=command, headers={**admin, **instance}
-            )
-            assert applied.status_code == 204
+            applied = await api.patch(grants, json=command, headers=admin)
+            assert applied.status_code == 204 and not applied.content
             assert applied.headers["Cache-Control"] == "no-store"
-            denied = await api.patch(
-                grants, params=group, json=command, headers={**member, **instance}
-            )
+            denied = await api.patch(grants, json=command, headers=member)
             assert denied.status_code == 403
             assert denied.headers["Cache-Control"] == "no-store"
         finally:
             with workspace_client(runtime_endpoints) as workspace:
                 delete_group(workspace, group_id)
 
-        stale = await api.patch(
-            secondary + grants,
-            params=group,
-            json=command,
-            headers={**admin, **instance},
-        )
+        stale = await api.patch(secondary + grants, json=command, headers=admin)
         assert stale.status_code == 409
         assert stale.json() == {"detail": {"code": "group_instance_changed"}}
 
@@ -166,7 +158,6 @@ async def test_running_group_patch_updates_shared_namespace_through_another_work
     group = {"group_id": group_id}
     groups = "/api/admin/groups"
     namespaces = "/api/admin/filesystem/namespaces"
-    grants = "/api/admin/permissions/group-grants"
     secondary = os.environ["UMBOD_TEST_API_B_BASE_URL"]
     admin = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
     async with httpx2.AsyncClient(
@@ -175,15 +166,24 @@ async def test_running_group_patch_updates_shared_namespace_through_another_work
         assert (await api.post(groups, json=group)).status_code == 204
         try:
             created = await api.post(
-                namespaces, json={"name": namespace_name, "groups": []}
+                namespaces, json={"name": namespace_name}
             )
             assert created.status_code == 201
             namespace = created.json()
             try:
-                catalogue = await api.get(secondary + grants, params=group)
-                assert catalogue.status_code == 200
-                assert catalogue.json()["grants"] == []
-                instance = {"Group-Instance": catalogue.headers["Group-Instance"]}
+                target = GroupTarget.select(await api.get(groups), group_id)
+                grants = target.path("filesystem-grants")
+
+                async def namespace_access(path: str, expected: str) -> int:
+                    snapshot = (await api.get(path)).raise_for_status().json()
+                    assert target.identity.items() <= snapshot.items()
+                    assert snapshot["can_edit"] and snapshot["nodes"] == []
+                    row, = (item for item in snapshot["namespaces"] if item["namespace_id"] == namespace["id"])
+                    assert row["direct"] == expected
+                    return row["revision"]
+
+                revision = await namespace_access(secondary + grants, "none")
+                assert revision == namespace["revision"]
                 access = {
                     "operation": "set_namespace_access",
                     "resource": {
@@ -191,37 +191,17 @@ async def test_running_group_patch_updates_shared_namespace_through_another_work
                         "namespace_id": namespace["id"],
                     },
                     "access": "read_write",
-                    "expected_revision": namespace["revision"],
+                    "expected_revision": revision,
                 }
-                changed = await api.patch(
-                    grants, params=group, json=access, headers=instance
-                )
-                assert changed.status_code == 204, changed.text
-                saved = await api.get(
-                    secondary + grants,
-                    params={**group, "resource_kind": "filesystem_namespace"},
-                )
-                assert saved.status_code == 200
-                assert {
-                    assignment["action"] for assignment in saved.json()["grants"]
-                } == {
-                    "discover",
-                    "read",
-                    "write",
-                    "delete",
-                }
-                cleared = await api.patch(
-                    secondary + grants,
-                    params=group,
-                    json={
-                        **access,
-                        "access": "none",
-                        "expected_revision": namespace["revision"] + 1,
-                    },
-                    headers=instance,
-                )
-                assert cleared.status_code == 204, cleared.text
-                assert (await api.get(grants, params=group)).json()["grants"] == []
+                changed = await api.patch(grants, json=access)
+                assert changed.status_code == 204 and not changed.content
+                saved = await namespace_access(secondary + grants, "read_write")
+                assert saved == revision + 1
+                cleared = await api.patch(secondary + grants, json={
+                    **access, "access": "none", "expected_revision": saved,
+                })
+                assert cleared.status_code == 204 and not cleared.content
+                assert await namespace_access(grants, "none") == saved + 1
             finally:
                 with workspace_client(runtime_endpoints) as workspace:
                     delete_namespace(workspace, namespace["id"])

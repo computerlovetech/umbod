@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 import pytest
 
 from tests.support.groups import delete_group, delete_group_in_session
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.groups import GroupDeleted, GroupDeletionRejection
 from umbod.core.filesystem import AccessGrant, RevisionConflict, StorageFailure
 from umbod.core.filesystem.authorization import VerifiedIdentityResolver
@@ -42,7 +43,7 @@ class GatedTransactions:
         async with self._transactions.transaction() as session:
             yield DatabaseSharingSession(
                 namespace=session.namespace, access_control=session.access_control,
-                groups=session.groups, grants=GatedGrants(session, self._checked, self._release), users=session.users,
+                managed=session.managed, groups=session.groups, grants=GatedGrants(session, self._checked, self._release), users=session.users,
             )
 
 
@@ -51,7 +52,7 @@ async def test_sharing_first_blocks_group_deletion_until_reference_is_committed(
     await context.groups.register_group(RegisterGroup(group_id="team"))
     before = await context.service.inspect(caller(), context.node.id, GROUP_SCOPE)
     checked, release, started = asyncio.Event(), asyncio.Event(), asyncio.Event()
-    service = SharingService(VerifiedIdentityResolver(), GatedTransactions(DatabaseSharingTransactions(context.database), checked, release), "issuer")
+    service = SharingService(VerifiedIdentityResolver(), GatedTransactions(DatabaseSharingTransactions(context.database, registry=DEFAULT_TARGET_REGISTRY), checked, release), "issuer")
     sharing = asyncio.create_task(service.replace(caller(), context.node.id, ReplaceNodePolicy(recipient_type="group", expected_revision=before.revision, grants=group_commands((group("team"),)))))
     await asyncio.wait_for(checked.wait(), 5)
 
@@ -104,8 +105,8 @@ async def test_independent_services_have_exactly_one_replacement_winner(context:
         await context.groups.register_group(RegisterGroup(group_id=identifier))
     before = await context.service.inspect(caller(), context.node.id, GROUP_SCOPE)
     services = (
-        SharingService(VerifiedIdentityResolver(), DatabaseSharingTransactions(context.database), "issuer"),
-        SharingService(VerifiedIdentityResolver(), DatabaseSharingTransactions(context.database), "issuer"),
+        SharingService(VerifiedIdentityResolver(), DatabaseSharingTransactions(context.database, registry=DEFAULT_TARGET_REGISTRY), "issuer"),
+        SharingService(VerifiedIdentityResolver(), DatabaseSharingTransactions(context.database, registry=DEFAULT_TARGET_REGISTRY), "issuer"),
     )
     results = await asyncio.gather(*(
         service.replace(caller(), context.node.id, ReplaceNodePolicy(recipient_type="group", expected_revision=before.revision, grants=group_commands((group(identifier),))))
@@ -140,7 +141,7 @@ class FailingTransactions:
         async with self._transactions.transaction() as session:
             yield DatabaseSharingSession(
                 namespace=session.namespace, access_control=session.access_control,
-                groups=session.groups, grants=FailingGrants(session, self._failure), users=session.users,
+                managed=session.managed, groups=session.groups, grants=FailingGrants(session, self._failure), users=session.users,
             )
 
 
@@ -152,7 +153,7 @@ async def test_partial_replacement_failure_restores_exact_policy(context: Sharin
     await replace(context, (group("old"),))
     before = await context.service.inspect(caller(), context.node.id, GROUP_SCOPE)
     failure = asyncio.CancelledError() if cancelled else RuntimeError("private persistence failure")
-    service = SharingService(VerifiedIdentityResolver(), FailingTransactions(DatabaseSharingTransactions(context.database), failure), "issuer")
+    service = SharingService(VerifiedIdentityResolver(), FailingTransactions(DatabaseSharingTransactions(context.database, registry=DEFAULT_TARGET_REGISTRY), failure), "issuer")
     with pytest.raises(asyncio.CancelledError if cancelled else StorageFailure):
         await service.replace(caller(), context.node.id, ReplaceNodePolicy(recipient_type="group", expected_revision=before.revision, grants=group_commands((group("first"), group("second")))))
     assert await context.service.inspect(caller(), context.node.id, GROUP_SCOPE) == before

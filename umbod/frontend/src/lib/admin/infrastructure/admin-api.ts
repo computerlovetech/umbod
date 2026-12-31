@@ -1,8 +1,11 @@
-import { InternalProvidersRoute } from '../tool-exposure-api';
 import { BooleanSettingRoute } from '../system-settings/boolean-setting-route';
 import type { FilesystemSettingsAdministration } from '../system-settings/boolean-setting-port';
 import { ProviderGroupMappingsRoute } from '../system-settings/provider-group-mappings-route';
 import { NamespacesRoute } from '../filesystem/namespaces-route';
+import { PermissionUsersRoute } from '../permission-users-api';
+import type { PermissionUserDirectory } from '../permission-users';
+import type { GroupTargetGrants, PermissionTargets } from '../permission-targets';
+import { PermissionTargetsRoute } from '../permission-targets-api';
 import { AgentTokensRoute } from '../agent-tokens/http-route';
 import type { AgentTokens } from '../agent-tokens/port';
 import { GroupsRoute } from '../groups/http-route';
@@ -19,12 +22,10 @@ import { SdkSetupRoute } from '../sdk-connectors/sdk-setup-route.js';
 import type { SdkSetup } from '../sdk-connectors/sdk-setup-port.js';
 import { SdkConnectorsRoute } from '../sdk-connectors/http-route';
 import type { SdkConnectors } from '../sdk-connectors/port';
-import { GroupPermissionsApi } from '../group-permissions-api';
+import { GroupPermissionsRoute } from '../group-permissions-api';
 import { HttpInstanceConfigurationRoute } from '../instance-configuration-api';
 import { McpEndpointSetupRoute } from '../mcp-endpoint-setup-api';
 import type { McpEndpointSetup } from '../mcp-endpoint-setup';
-import { SkillGrantsRoute } from '../skill-grants/http-route.js';
-import type { GroupSkillGrants } from '../skill-grants/port.js';
 import { GitHubAppConnectionsRoute } from '../skill-sources/github-app-connections-route.js';
 import type { GitHubAppConnections } from '../skill-sources/github-app-connections-port.js';
 import type { SkillSourceSetups } from '../skill-sources/setup-port.js';
@@ -43,18 +44,19 @@ export class AdminApi {
   readonly inventory: ConnectorInventory;
   readonly publication: ConnectorPublication;
   readonly namespaces: NamespacesRoute;
-  readonly internalProviders: InternalProvidersRoute;
   readonly filesystemSettings: FilesystemSettingsAdministration;
   readonly sdkConnectorSettings: BooleanSettingRoute;
   readonly providerGroupMappings: ProviderGroupMappingsRoute;
   readonly agentTokens: AgentTokens;
+  readonly permissionUsers: PermissionUserDirectory;
+  readonly permissionTargets: PermissionTargets & GroupTargetGrants;
   readonly groups: GroupsRoute;
   readonly personalTools: PersonalToolRoute;
   readonly personalServers: PersonalServersRoute;
   readonly personalServerDiscovery: PersonalServerDiscoveryRoute;
   readonly capabilities: ConnectorCapabilitiesRoute;
   readonly configuration: ConnectorConfiguration;
-  readonly groupPermissions: GroupPermissionsApi;
+  readonly groupPermissions: GroupPermissionsRoute;
   readonly instanceConfiguration: HttpInstanceConfigurationRoute;
   readonly downstreamMcpConnectors: DownstreamMcpConnectorsRoute;
   readonly sdkConnectors: SdkConnectors;
@@ -64,11 +66,9 @@ export class AdminApi {
   readonly gitHubAppConnections: GitHubAppConnections;
   readonly skillSourceSetups: SkillSourceSetups;
   readonly skillSources: SkillSources & SkillSourceSync;
-  readonly skillGrants: GroupSkillGrants;
 
   constructor(transport: Transport) {
     this.namespaces = new NamespacesRoute(transport);
-    this.internalProviders = new InternalProvidersRoute(transport);
     this.filesystemSettings = {
       approval: new BooleanSettingRoute(transport, 'filesystem'),
       mcp: new BooleanSettingRoute(transport, 'filesystem-mcp')
@@ -76,6 +76,8 @@ export class AdminApi {
     this.sdkConnectorSettings = new BooleanSettingRoute(transport, 'sdk-connectors');
     this.providerGroupMappings = new ProviderGroupMappingsRoute(transport);
     this.agentTokens = new AgentTokensRoute(transport);
+    this.permissionUsers = new PermissionUsersRoute(transport);
+    this.permissionTargets = new PermissionTargetsRoute(transport);
     this.groups = new GroupsRoute(transport);
     this.inventory = new ConnectorInventoryRoute(transport);
     this.personalTools = new PersonalToolRoute(transport);
@@ -83,7 +85,7 @@ export class AdminApi {
     this.personalServerDiscovery = new PersonalServerDiscoveryRoute(transport);
     this.publication = new ConnectorPublicationRoute(transport);
     this.capabilities = new ConnectorCapabilitiesRoute(transport);
-    this.groupPermissions = new GroupPermissionsApi(transport, this.groups);
+    this.groupPermissions = new GroupPermissionsRoute(transport);
     this.instanceConfiguration = new HttpInstanceConfigurationRoute(transport);
     this.downstreamMcpConnectors = new DownstreamMcpConnectorsRoute(transport, this.inventory);
     this.configuration = new ConnectorConfigurationRoute(transport, this.downstreamMcpConnectors);
@@ -94,7 +96,6 @@ export class AdminApi {
     this.gitHubAppConnections = new GitHubAppConnectionsRoute(transport);
     this.skillSourceSetups = new SkillSourceSetupsRoute(transport);
     this.skillSources = new SkillSourcesRoute(transport);
-    this.skillGrants = new SkillGrantsRoute(transport);
   }
 }
 

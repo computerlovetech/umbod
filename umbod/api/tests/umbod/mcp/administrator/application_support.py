@@ -13,6 +13,7 @@ from tests.mcp_telemetry_fixtures import (
     RecordingAuditSink,
     RecordingMetricsServerFactory,
 )
+from umbod.config.identity_policy import application_identities
 from umbod.config import AppConfig
 from umbod.core.persistence import Database, PersistenceRuntime
 from umbod.hosting.servers.administrator import build_administrator_app
@@ -103,7 +104,7 @@ async def application(
             await persistence.readiness.ensure_ready()
             await provision(persistence.database)
         app = await build_administrator_app(
-            settings, persistence, telemetry=telemetry, api_base_url=""
+            settings, persistence, telemetry=telemetry, api_base_url="", registry=application_identities(settings).registry
         )
         async with app.router.lifespan_context(app):
             yield app

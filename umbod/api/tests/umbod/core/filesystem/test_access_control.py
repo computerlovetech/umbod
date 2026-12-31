@@ -1,8 +1,6 @@
-from collections.abc import AsyncIterator
 from uuid import uuid4
 
 import pytest
-import pytest_asyncio
 from pydantic import ValidationError
 
 from umbod.core.filesystem import (
@@ -15,16 +13,18 @@ from umbod.core.filesystem import (
     PrincipalType,
 )
 from umbod.infrastructure import create_access_control_driver
-from tests.persistence_runtime import prepared_inmemory_runtime
+from tests.support.explicit_group_grants import register_group_instance
+from umbod.core.filesystem.errors import PolicyConflict
+from umbod.core.filesystem.stores.access_control import SessionAccessControl
+from umbod.core.filesystem.stores.sharing import DatabaseSharingTransactions
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
+from umbod.core.groups.stores.reads import read_registered_group_ids
+from umbod.core.persistence import PersistenceRuntime, TransactionMode
 
 
-@pytest_asyncio.fixture
-async def policies() -> AsyncIterator[AccessControlDriver]:
-    runtime = await prepared_inmemory_runtime()
-    try:
-        yield create_access_control_driver(database=runtime.database)
-    finally:
-        await runtime.shutdown()
+@pytest.fixture
+def policies(filesystem_runtime: PersistenceRuntime) -> AccessControlDriver:
+    return create_access_control_driver(database=filesystem_runtime.database)
 
 
 @pytest.mark.parametrize(
@@ -88,8 +88,9 @@ async def test_grant_replacement_preserves_empty_permissions_and_removal_is_idem
 
 @pytest.mark.asyncio
 async def test_principal_identity_uses_all_three_components(
-    policies: AccessControlDriver,
+    policies: AccessControlDriver, filesystem_runtime: PersistenceRuntime,
 ) -> None:
+    await register_group_instance(filesystem_runtime.database, "one")
     node_id = uuid4()
     subjects = [
         principal("one"),
@@ -110,6 +111,54 @@ async def test_principal_identity_uses_all_three_components(
     assert {grant.principal for grant in await policies.list_grants(node_id)} == set(
         subjects[1:]
     )
+
+
+@pytest.mark.asyncio
+async def test_missing_exact_group_rejects_owner_and_grant_before_writing(
+    filesystem_runtime: PersistenceRuntime,
+) -> None:
+    database = filesystem_runtime.database
+    await register_group_instance(database, "team")
+    node_id = uuid4()
+    owner = Ownership(node_id=node_id, owner=principal("original"))
+    group = Principal(type=PrincipalType.GROUP, issuer="provider", id=" team ")
+    grant = AccessGrant(node_id=node_id, principal=group, permissions={Permission.READ}, recursive=True)
+    async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        access = SessionAccessControl(session)
+        await access.set_owner(owner)
+        with pytest.raises(PolicyConflict, match="Group is not registered"):
+            await access.set_owner(Ownership(node_id=node_id, owner=group))
+        with pytest.raises(PolicyConflict, match="Group is not registered"):
+            await access.add_grant(grant)
+        assert await access.get_owner(node_id) == owner
+        assert await access.list_grants(node_id) == []
+        assert await read_registered_group_ids(session) == {"team"}
+
+
+@pytest.mark.asyncio
+async def test_scoped_sharing_writer_rejects_missing_group_and_rolls_back_batch(
+    filesystem_runtime: PersistenceRuntime, policies: AccessControlDriver,
+) -> None:
+    database = filesystem_runtime.database
+    await register_group_instance(database, "team")
+    node_id = uuid4()
+    transactions = DatabaseSharingTransactions(database, registry=DEFAULT_TARGET_REGISTRY)
+    grant = AccessGrant(
+        node_id=node_id, principal=Principal(type=PrincipalType.GROUP, issuer="provider", id="team"),
+        permissions={Permission.READ}, recursive=False,
+    )
+    missing = Principal(type=PrincipalType.GROUP, issuer="provider", id="missing")
+
+    async def write_batch() -> None:
+        async with transactions.transaction() as session:
+            assert await session.groups.registered_group_ids() == {"team"}
+            await session.grants.upsert(grant)
+            assert await session.access_control.list_grants(node_id) == [grant]
+            await session.grants.upsert(grant.model_copy(update={"principal": missing}))
+
+    with pytest.raises(PolicyConflict, match="Group is not registered"):
+        await write_batch()
+    assert await policies.list_grants(node_id) == []
 
 
 @pytest.mark.asyncio

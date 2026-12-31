@@ -387,7 +387,7 @@ test('aborts diagnostics work when the identity-scoped content is destroyed', as
   expect(document.querySelector('section[aria-label="System settings workspace"]')).toBeNull();
 });
 
-const registeredGroup = { group_id: 'registered-team', label: 'Registered Team', description: '', revision: 1 };
+const registeredGroup = { instance_id: 'a'.repeat(32), group_id: 'registered-team', label: 'Registered Team', description: '', revision: 1 };
 const savedMappings: ProviderGroupMappings = {
   revision: '1'.repeat(64),
   source: 'admin_override',
@@ -898,7 +898,7 @@ test('warns before deleting and saves the confirmed deletion immediately', async
 });
 
 test('rejects an exact duplicate pair but saves the same provider value for another group', async (): Promise<void> => {
-  const secondGroup = { ...registeredGroup, group_id: 'second-team', label: 'Second Team' };
+  const secondGroup = { ...registeredGroup, instance_id: 'b'.repeat(32), group_id: 'second-team', label: 'Second Team' };
   const [original] = savedMappings.mappings;
   const providerGroupMappings = mappingsAdministration(savedMappings);
   const update = vi.spyOn(providerGroupMappings, 'update');
@@ -927,7 +927,7 @@ test('rejects an exact duplicate pair but saves the same provider value for anot
 });
 
 test('deletes only the selected group when mappings share a provider value', async (): Promise<void> => {
-  const secondGroup = { ...registeredGroup, group_id: 'second-team', label: 'Second Team' };
+  const secondGroup = { ...registeredGroup, instance_id: 'b'.repeat(32), group_id: 'second-team', label: 'Second Team' };
   const [firstMapping] = savedMappings.mappings;
   const providerGroupMappings = mappingsAdministration({
     ...savedMappings,
@@ -1154,7 +1154,7 @@ test('blocks a stale edit after a revision conflict and publishes the latest map
 });
 
 test.each([409, 503])('refreshes newly registered targets after a conflicting save with HTTP %i', async (status): Promise<void> => {
-  const added = { ...registeredGroup, group_id: 'new-team', label: 'New Team' };
+  const added = { ...registeredGroup, instance_id: 'b'.repeat(32), group_id: 'new-team', label: 'New Team' };
   const sibling = { external_value: 'New provider value', group_id: added.group_id };
   const latest = { ...savedMappings, revision: '3'.repeat(64), mappings: [...savedMappings.mappings, sibling] };
   const providerGroupMappings = mappingsAdministration(latest);
@@ -1258,7 +1258,7 @@ test('completes a retry without a second write when read-back finds the requeste
 });
 
 test('reloads registered groups on 422 and retries the edit without changing its sibling', async (): Promise<void> => {
-  const removed = { ...registeredGroup, group_id: 'removed-team', label: 'Removed Team' };
+  const removed = { ...registeredGroup, instance_id: 'b'.repeat(32), group_id: 'removed-team', label: 'Removed Team' };
   const sibling = savedMappings.mappings[0];
   const initial = { external_value: 'Original value', group_id: removed.group_id };
   const providerGroupMappings = mappingsAdministration({ ...savedMappings, mappings: [initial, sibling] });

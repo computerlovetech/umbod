@@ -17,6 +17,7 @@ from umbod.config import AdminAuthConfig, AppConfig
 from umbod.config.defaults import PUBLIC_SITE_ORIGIN
 from umbod.core.administrator.skills.ownership import setup_owner
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.skills.configuration import (
     ConfiguredSkillSource,
     GitHubSourceConfig,
@@ -152,7 +153,7 @@ def test_verified_admin_can_review_another_admins_proposal_and_save_final_config
     source = GitHubSourceDefinition.model_validate(_github_source())
     with _checked_client(root, checker) as client:
         assert client.portal is not None
-        setup = get_skill_source_setup(runtime.database)
+        setup = get_skill_source_setup(runtime.database, registry=DEFAULT_TARGET_REGISTRY)
         pending = client.portal.call(setup.prepare, owner, uuid4(), CreateSource(action="create", source=source))
         assert isinstance(pending, Pending)
         path = f"/api/admin/skill-source-setups/{pending.setup_id}"

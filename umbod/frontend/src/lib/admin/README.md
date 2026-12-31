@@ -9,7 +9,6 @@ description: "Administration contracts, browser clients and feature state for co
 - [capability-catalogs.ts](./capability-catalogs.ts) — Prompt and resource catalogue contracts.
 - [capability-catalogs.spec.ts](./capability-catalogs.spec.ts) — Catalogue contract tests.
 - [Tool exposure](./tool-exposure.ts) — Revisioned policies, built-in provider capabilities and catalogue contracts.
-- [Tool exposure adapters](./tool-exposure-api.ts) — Built-in provider group override requests and revision conflicts.
 - [capability-contract.ts](./capability-contract.ts) — Selected capability sections, connector identities and permitted patch operations.
 - [connector-publication.ts](./connector-publication.ts) — Shared publication commands, receipts and port for downstream MCP and SDK connectors.
 - [connector-publication-api.ts](./connector-publication-api.ts) — Bodyless publish and unpublish requests by kind and raw connector ID.
@@ -36,10 +35,18 @@ description: "Administration contracts, browser clients and feature state for co
 - [downstream-mcp-connectors-api.ts](./downstream-mcp-connectors-api.ts) — MCP administration HTTP adapter.
 - [downstream-mcp-errors.ts](./downstream-mcp-errors.ts) — MCP failure presentation.
 - [downstream-mcp-errors.spec.ts](./downstream-mcp-errors.spec.ts) — MCP failure tests.
-- [group-permissions.ts](./group-permissions.ts) — Managed SDK grant identification, connector grant models, exposure policies and revisioned group overrides.
-- [group-permissions-api.ts](./group-permissions-api.ts) — Unified group grant reads and atomic, group-instance conditional connector permission updates.
+- [connector-grants.ts](./connector-grants.ts) — Shared exact capability schema and wire mappers.
+- [permission-targets.ts](./permission-targets.ts) — Validate recipient policies, grants, Filesystem and item share activation, and exposure evidence independently of identity directories.
+- [permission-targets-api.ts](./permission-targets-api.ts) — Share domain routes and identity validation across group patches and recipient replacements.
+- [permission-users.ts](./permission-users.ts) — Define protected profile search and exact observed user lookup contracts.
+- [permission-users-api.ts](./permission-users-api.ts) — Search the private identity directory and validate exact user lookups.
+- [permission-users-api.test.ts](./permission-users-api.test.ts) — Verify profile request limits, response shape and identity matching.
+- [permission-targets-api.test.ts](./permission-targets-api.test.ts) — Grant and exposure paths, writable fields and strict inbound and outbound validation.
+- [agent-id-segment.ts](./agent-id-segment.ts) — Validated agent identity segments for lifecycle routes.
+- [recording-transport.test-support.ts](./recording-transport.test-support.ts) — In-memory request recording with validation for client contract tests.
+- [group-permissions.ts](./group-permissions.ts) — Validate assignable targets and connector batches; calculate exact connector and capability changes.
+- [group-permissions-api.ts](./group-permissions-api.ts) — Assignable inventory with mandatory exposure defaults and revisions, independent of recipient overrides.
 - [group-permissions-api.spec.ts](./group-permissions-api.spec.ts) — Permissions API tests.
-- [group-permissions-forms.ts](./group-permissions-forms.ts) — Exact group identity validation for catalogue forms.
 - [instance-configuration.ts](./instance-configuration.ts) — Instance settings contracts.
 - [instance-configuration-api.ts](./instance-configuration-api.ts) — Instance settings HTTP adapter.
 - [instance-configuration-api.spec.ts](./instance-configuration-api.spec.ts) — Instance settings API tests.
@@ -61,7 +68,7 @@ description: "Administration contracts, browser clients and feature state for co
 - [Boolean system settings](./system-settings/boolean-setting-route.ts) — Validated namespace reads and revision-checked edits for deletion approval, filesystem MCP access and SDK authoring.
 - [Provider group mappings](./system-settings/provider-group-mappings-route.ts) — Validated reads and replacements of OAuth claim-to-group mappings.
 - [groups](./groups/README.md) — Shared group catalogue.
-- [Agent tokens](./agent-tokens/README.md) — Public MCP agent token lifecycle contracts and HTTP adapter.
+- [Agents](./agent-tokens/README.md) — Public MCP identity, credential and membership contracts and HTTP adapter.
 - [Skill sources](./skill-sources/README.md) — GitHub source settings, revision-checked saves, and editor state.
 - [Skill grants](./skill-grants/README.md) — Published skill metadata and stored assignments for a selected group.
 - [infrastructure](./infrastructure/README.md) — Transport and API composition.

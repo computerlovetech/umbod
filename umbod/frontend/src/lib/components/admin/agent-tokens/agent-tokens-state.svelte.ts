@@ -1,14 +1,13 @@
-import type { AgentTokenMetadata, IssuedAgentToken } from '#lib/admin/agent-tokens/domain/schemas.js';
+import type { CatalogueGroup } from '#lib/admin/groups/domain/schemas.js';
+import { sameMembership, type AgentMembership, type AgentTokenMetadata, type IssuedAgentToken } from '#lib/admin/agent-tokens/domain/schemas.js';
 import type { AgentTokens } from '#lib/admin/agent-tokens/port.js';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
-import type { CatalogueGroup } from '#lib/admin/groups/domain/schemas.js';
-import type { SelectOption } from '#lib/components/primitives/selection/select-state.svelte.js';
 import { defaultTokenExpiration, isTokenExpirationChoice, timestampForTokenExpiration, tokenExpirationOptions, type TokenExpirationChoice } from '#lib/components/shared/token-expiration.js';
 import { formText } from '#lib/admin/form-data-text.js';
 
 type TokenDialog =
   | { kind: 'closed' | 'create' }
-  | { kind: 'rotate' | 'revoke' | 'delete'; agent: AgentTokenMetadata }
+  | { kind: 'edit' | 'rotate' | 'revoke' | 'delete'; agent: AgentTokenMetadata }
   | { kind: 'issued'; token: string; title: string };
 
 export class AgentTokensState {
@@ -16,10 +15,11 @@ export class AgentTokensState {
   agents = $state.raw<readonly AgentTokenMetadata[]>([]);
   pending = $state(false);
   error = $state('');
-  selectedGroup = $state('');
+  selected = $state.raw<AgentMembership[]>([]);
+  dirty = $state(false);
+  readonly staleSelection = $derived(this.selected.some((pair) => !this.isCurrent(pair)));
   expiration = $state<TokenExpirationChoice>(defaultTokenExpiration);
   readonly expirationOptions = tokenExpirationOptions;
-  readonly groupOptions: SelectOption[];
   private disposed = false;
   private observedTime = $state(0);
 
@@ -31,13 +31,6 @@ export class AgentTokensState {
   ) {
     this.agents = agents;
     this.observedTime = this.now();
-    this.groupOptions = [
-      { value: '', label: 'Select a group', disabled: true },
-      ...groups.map((group): SelectOption => ({
-        value: group.group_id,
-        label: group.label === group.group_id ? group.label : `${group.label} (${group.group_id})`
-      }))
-    ];
   }
 
   observeExpiry = (): (() => void) => {
@@ -48,17 +41,43 @@ export class AgentTokensState {
   statusOf = (agent: AgentTokenMetadata): AgentTokenMetadata['status'] =>
     agent.status === 'active' && agent.expires_at !== null && Date.parse(agent.expires_at) <= this.observedTime ? 'expired' : agent.status;
 
-  selectGroup = (groupId: string): void => { this.selectedGroup = groupId; };
+  private currentGroup(pair: AgentMembership, agent?: AgentTokenMetadata): CatalogueGroup | undefined {
+    if (agent?.stale_memberships.some((stale) => sameMembership(pair, stale))) return undefined;
+    return this.groups.find((option) => sameMembership(option, pair));
+  }
+
+  isCurrent = (pair: AgentMembership): boolean =>
+    !!this.currentGroup(pair, this.dialog.kind === 'edit' ? this.dialog.agent : undefined);
+
+  staleGroups = (agent: AgentTokenMetadata): AgentMembership[] =>
+    agent.memberships.filter((pair) => !this.currentGroup(pair, agent));
+
+  groupLabels = (agent: AgentTokenMetadata): string => agent.memberships
+    .map((pair) => this.currentGroup(pair, agent)?.label).filter(Boolean).join(', ');
+
+  markDirty = (): void => { this.dirty = true; };
+
+  isSelected = (pair: AgentMembership): boolean => this.selected.some((group) => sameMembership(pair, group));
+
+  toggle = (pair: AgentMembership): void => {
+    this.markDirty();
+    this.selected = this.isSelected(pair)
+      ? this.selected.filter((group) => !sameMembership(group, pair))
+      : [...this.selected, { group_id: pair.group_id, instance_id: pair.instance_id }];
+  };
 
   selectExpiration = (value: string): void => {
+    this.markDirty();
     if (isTokenExpirationChoice(value)) this.expiration = value;
   };
 
-  openCreate = (): void => {
-    if (this.groups.length) this.open({ kind: 'create' });
-  };
+  openCreate = (): void => this.open({ kind: 'create' });
 
-  openRotate = (agent: AgentTokenMetadata): void => this.open({ kind: 'rotate', agent });
+  openEdit = (agent: AgentTokenMetadata): void => this.open({ kind: 'edit', agent });
+
+  openRotate = (agent: AgentTokenMetadata): void => {
+    if (!this.staleGroups(agent).length) this.open({ kind: 'rotate', agent });
+  };
 
   openRevoke = (agent: AgentTokenMetadata): void => this.open({ kind: 'revoke', agent });
 
@@ -70,6 +89,7 @@ export class AgentTokensState {
 
   close = (): void => {
     if (this.pending) return;
+    this.dirty = false;
     this.dialog = { kind: 'closed' };
     this.error = '';
   };
@@ -79,11 +99,9 @@ export class AgentTokensState {
     this.dialog = { kind: 'closed' };
   };
 
-  groupLabel = (groupId: string): string => this.groups.find((group) => group.group_id === groupId)?.label ?? groupId;
-
   save = async (fields: FormData): Promise<void> => {
     const dialog = this.dialog;
-    if (dialog.kind !== 'create' && dialog.kind !== 'rotate') return;
+    if (dialog.kind !== 'create' && dialog.kind !== 'edit' && dialog.kind !== 'rotate') return;
     const expires_at = timestampForTokenExpiration(this.expiration, this.now());
     if (dialog.kind === 'rotate') {
       await this.run(async (): Promise<void> => {
@@ -92,13 +110,22 @@ export class AgentTokensState {
       return;
     }
     const display_name = formText(fields, 'display_name').trim();
-    const group_id = this.selectedGroup;
-    if (!display_name || !this.groups.some((group) => group.group_id === group_id)) {
-      this.error = 'Enter an agent name and select a group.';
+    if (!display_name || this.staleSelection) {
+      this.error = 'Enter an agent name and remove any stale memberships.';
       return;
     }
+    const memberships = this.selected;
     await this.run(async (): Promise<void> => {
-      this.showIssued(await this.api.create({ display_name, group_id, expires_at }), 'Agent token created');
+      if (dialog.kind === 'edit') {
+        const updated = await this.api.update(dialog.agent.agent_id, {
+          display_name, memberships, expected_revision: dialog.agent.revision
+        });
+        if (this.disposed) return;
+        this.agents = this.agents.map((agent) => agent.agent_id === updated.agent_id ? updated : agent);
+        this.dialog = { kind: 'closed' };
+        return;
+      }
+      this.showIssued(await this.api.create({ display_name, memberships, expires_at }), 'Agent created');
     });
   };
 
@@ -109,7 +136,7 @@ export class AgentTokensState {
       await this.api.revoke(dialog.agent.agent_id);
       if (this.disposed) return;
       this.agents = this.agents.map((agent): AgentTokenMetadata =>
-        agent.agent_id === dialog.agent.agent_id ? { ...agent, status: 'revoked' } : agent
+        agent.agent_id === dialog.agent.agent_id ? { ...agent, revision: agent.revision + 1, status: 'revoked' } : agent
       );
       this.dialog = { kind: 'closed' };
     });
@@ -130,7 +157,8 @@ export class AgentTokensState {
   private open(dialog: TokenDialog): void {
     if (this.disposed || this.pending || this.dialog.kind !== 'closed') return;
     this.error = '';
-    this.selectedGroup = '';
+    this.selected = dialog.kind === 'edit' ? dialog.agent.memberships : [];
+    this.dirty = false;
     this.expiration = defaultTokenExpiration;
     this.dialog = dialog;
   }
@@ -149,20 +177,21 @@ export class AgentTokensState {
       await operation();
     } catch (failure) {
       if (this.disposed) return;
-      const missingGroup = this.dialog.kind === 'create' && failure instanceof HttpError && failure.status === 404;
+      const conflict = failure instanceof HttpError && [404, 409].includes(failure.status);
       this.dialog = { kind: 'closed' };
       try {
         const agents = await this.api.list();
         if (!this.disposed) {
           this.agents = agents;
-          this.error = missingGroup
-            ? 'The selected group no longer exists. Reload the page to update the group list.'
-            : 'The token change could not be confirmed. Check the list before trying again.';
+          this.error = conflict
+            ? 'The agent or group has changed. Reload the page before trying again.'
+            : 'The agent change could not be confirmed. Check the list before trying again.';
         }
       } catch {
-        if (!this.disposed) this.error = 'The token change could not be confirmed. Reload the page before trying again.';
+        if (!this.disposed) this.error = 'The agent change could not be confirmed. Reload the page before trying again.';
       }
     } finally {
+      this.dirty = false;
       this.pending = false;
     }
   }

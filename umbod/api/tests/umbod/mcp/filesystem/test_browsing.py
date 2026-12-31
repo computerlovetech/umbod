@@ -65,14 +65,14 @@ async def test_browse_discovery_declares_operations_without_constructing_service
         descriptor = next(tool for tool in await client.list_tools() if tool.name == TOOL)
     assert descriptor.input_schema["type"] == "object"
     branches = descriptor.input_schema["oneOf"]
-    assert {branch["properties"]["operation"]["const"] for branch in branches} == {"ls", "tree", "stat", "home", "namespaces"}
+    assert {branch["properties"]["operation"]["const"] for branch in branches} == {"ls", "tree", "stat", "home", "namespaces", "shared_with_me"}
     assert all(branch["additionalProperties"] is False for branch in branches)
     assert all(len(branch["properties"]["target"]["oneOf"]) == 3 for branch in branches if "target" in branch["properties"])
     assert "target" not in next(branch for branch in branches if branch["properties"]["operation"]["const"] == "home")["properties"]
     assert len(descriptor.input_schema["properties"]["target"]["oneOf"]) == 3
     for branch in branches:
         operation = branch["properties"]["operation"]["const"]
-        if operation in {"home", "namespaces"}:
+        if operation in {"home", "namespaces", "shared_with_me"}:
             tool_schemas.validate({"operation": operation}, branch)
             with pytest.raises(SchemaValidationError):
                 tool_schemas.validate({"operation": operation, "target": ROOT}, branch)
@@ -89,6 +89,15 @@ async def test_browse_discovery_declares_operations_without_constructing_service
     assert descriptor.annotations.idempotent_hint is True
     assert descriptor.output_schema["type"] == "object"
     factory.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_user_can_list_explicit_shares_without_a_target(filesystem_mcp: FilesystemMcp) -> None:
+    async with Client(filesystem_mcp.server) as client:
+        result = await client.call_tool(TOOL, {"operation": "shared_with_me"})
+    assert result.structured_content == {
+        "operation": "shared_with_me", "result": {"entries": [], "truncated": False},
+    }
 
 
 @pytest.mark.asyncio
@@ -216,6 +225,8 @@ async def test_browse_filters_other_owners_and_hides_path_existence(filesystem_i
 @pytest.mark.parametrize("arguments", [
     {},
     {"operation": "cd", "target": ROOT},
+    {"operation": "shared_with_me", "target": ROOT},
+    {"operation": "shared_with_me", "max_entries": True},
     {"operation": "ls", "target": ROOT, "depth": 2},
     {"operation": "stat", "target": ROOT, "max_entries": 10},
     {"operation": "ls", "target": ROOT, "owner": "alice"},

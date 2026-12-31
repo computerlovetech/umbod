@@ -15,6 +15,7 @@ from fastmcp import FastMCP
 from fastmcp.server.auth import AuthContext
 from fastmcp.tools.base import Tool
 from mcp.server.request_state import RequestStateSecurity
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.logging import create_application_failure_signal
 from umbod.mcp.connector_scope import current_request_connector_scope
 
@@ -156,6 +157,7 @@ async def _prepare_state(database: Database) -> FilesystemState:
         database, content, 20_971_520, "https://issuer", "https://api.example",
         max_read_bytes=1_048_576, site_base_url="https://admin.example",
         resolver=VerifiedIdentityResolver(), download_issuer=DownloadGrants.production("test-download-secret-for-mcp-only"),
+        registry=DEFAULT_TARGET_REGISTRY,
     )
     files = ContentService(
         VerifiedIdentityResolver(), create_filesystem_transactions(database=database),
@@ -209,7 +211,7 @@ def _share(state: FilesystemState) -> Tool:
     return _bind(state, FilesystemShareTool(state.callers, state.services))
 
 
-BROWSING = FastMcpTestApplicationFactory((BuiltinTool(_browse, frozenset({"ls", "tree", "stat", "home", "namespaces"})),))
+BROWSING = FastMcpTestApplicationFactory((BuiltinTool(_browse, frozenset({"ls", "tree", "stat", "home", "namespaces", "shared_with_me"})),))
 UPLOAD = FastMcpTestApplicationFactory((*BROWSING.tools, BuiltinTool(_upload, frozenset())))
 UPLOAD_SESSIONS = FastMcpTestApplicationFactory((
     BuiltinTool(_begin_upload, frozenset()), BuiltinTool(_complete_upload, frozenset()),
@@ -245,7 +247,9 @@ def create_filesystem_server(
             McpObservedToolRegistrar(server, publisher),
             state.callers, state.services, visibility, state.approval,
         )
-        register_filesystem_resources(server, state.callers, state.services, application_failures)
+        template = register_filesystem_resources(server, state.callers, state.services, application_failures)
+        if filtered:
+            visibility.register_template(template)
     return FilesystemMcp(
         callers=state.callers, metrics=state.metrics, services=state.services, content=state.content,
         files=state.files, database=state.database, visibility=visibility,

@@ -16,7 +16,9 @@ from starlette.routing import Mount
 
 from tests.support.sdk_configuration import begin_saved_check, save_settings
 from tests.support.capability_operations import activate, invocation_policy
-from tests.support.connector_grant_http import patch_connector_grants, register_group, request_connector_grant_patch
+from tests.support.connector_grant_http import (
+    connector_grants_path, group_instance_id, patch_connector_grants, register_group, request_connector_grant_patch,
+)
 from tests.support.sdk_deletion_grants import seed_existing_sdk_grants
 from tests.support.fastapi_applications import FastApiTestApplicationFactory
 from tests.support.messaging import reject_database_event_appends
@@ -45,6 +47,7 @@ from umbod.core.connectors.sdk.managed.readiness_ports import ConfigurationReadi
 from umbod.core.connectors.sdk.managed.readiness_store import DatabaseManagedSdkReadinessStore
 from umbod.core.connectors.sdk.managed.schema import MANAGED_INVENTORY_CONNECTOR_ID, MANAGED_INVENTORY_TABLE, ManagedInventoryRow
 from umbod.core.connectors.sdk.ports import SdkExecutionError, SdkExecutionTimeout
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.identity.sdk import sdk_permission_id
 from umbod.core.invocation import ConnectorInvocationPolicyUpdate, compare_and_set_invocation_policies
 from umbod.core.invocation.policy import ConnectorInvocationPolicyKey, ConnectorInvocationPolicyRecord
@@ -243,7 +246,7 @@ def test_mcp_binding_review_uses_only_generic_action_review_routes(sdk_http_admi
     headers = _review(admin, {}).headers
     saved = _save(admin, configuration_changes(admin, issues=_BEARER)).json()
     binding, = saved["http_authentication"]["targets"]
-    reviews = create_action_reviews(admin.runtime.database)
+    reviews = create_action_reviews(admin.runtime.database, registry=DEFAULT_TARGET_REGISTRY)
     selection = BindingSelection(
         admin.connector_id, admin.private_revision.revision_id, TargetRef(HTTP_INVENTORY.kind, "issues"), UUID(binding["version"]),
     )
@@ -1266,11 +1269,9 @@ def test_publication_requires_saved_configuration_and_preserves_disabled_default
     client = workspace_admin.client
     headers = actor_headers("umbod-admins")
     register_group(client, "readers", headers=headers)
-    policy = {"mode": "direct", "groups": {"readers": {"mode": "deferred"}}}
-    configured = client.patch(f"{workspace_admin.connector_url}/capabilities?include=exposure", headers=headers, json={
-        "operations": [{"operation": "set_tool_exposure", "expected_revision": 0, "policy": policy}],
-    })
-    assert configured.status_code == 200
+    patch_connector_grants(client, "readers", {
+        "exposures": [{"connector_id": sdk_permission_id(workspace_admin.connector_id), "expected_revision": 0, "mode": "deferred"}],
+    }, headers=headers)
     publication = f"{workspace_admin.connector_url}/publish"
     rejected = client.post(publication, headers=headers)
     assert rejected.status_code == 409
@@ -1302,8 +1303,9 @@ def test_managed_wildcard_rejects_entire_grant_and_exposure_batch(sdk_admin: Sdk
 
     assert response.status_code == 422
     assert response.json() == {"detail": {"code": "unsupported_resource_kind"}}
-    grants = client.get("/api/admin/permissions/group-grants?group_id=readers", headers=headers)
-    assert grants.json()["grants"] == []
+    grants = client.get(connector_grants_path(group_instance_id(client, "readers", headers=headers)), headers=headers)
+    assert grants.json()["connectors"] == []
+    assert grants.json()["direct"] == []
     url = f"{sdk_admin.connector_url}/capabilities?include=exposure"
     assert client.get(url, headers=headers).json()["exposure"]["revision"] == 0
 
@@ -1319,19 +1321,19 @@ def test_group_batch_grants_and_updates_the_exact_sdk_exposure(sdk_admin: SdkAdm
         "exposures": [{"connector_id": permission_id, "expected_revision": 0, "mode": "deferred"}],
     }, headers=headers)
 
-    response = client.get("/api/admin/permissions/assignable-targets?include=exposure", headers=headers)
+    response = client.get("/api/admin/permissions/assignable-targets", headers=headers)
     assert response.status_code == 200, response.text
     target, = response.json()["connectors"]
     assert target["connector_id"] == permission_id
     assert target["direct_only"] is False
     expected = {"revision": 1, "policy": {"mode": "direct", "groups": {"readers": {"mode": "deferred"}}}}
-    assert target["exposure"] == expected
+    assert target["exposure"] == {"revision": 1, "default_mode": "direct"}
     url = f"{sdk_admin.connector_url}/capabilities?include=exposure"
     assert client.get(url, headers=headers).json()["exposure"] == expected
-    grants = client.get("/api/admin/permissions/group-grants?group_id=readers", headers=headers)
-    assert grants.json()["grants"] == [
-        {"resource": {"kind": "connector_capability", "connector_id": permission_id,
-                      "capability_kind": "tool", "capability_key": "probe"}, "action": "use"},
+    grants = client.get(connector_grants_path(group_instance_id(client, "readers", headers=headers)), headers=headers)
+    assert grants.json()["connectors"] == []
+    assert grants.json()["direct"] == [
+        {"connector_id": permission_id, "capability_kind": "tool", "capability_key": "probe"},
     ]
 
 
@@ -1341,13 +1343,10 @@ def test_sdk_exposure_roundtrips_under_raw_connector_id(sdk_admin: SdkAdmin) -> 
     url = f"{sdk_admin.connector_url}/capabilities?include=exposure"
     register_group(client, "readers", headers=headers)
     policy = {"mode": "direct", "groups": {"readers": {"mode": "code_mode"}}}
-    response = client.patch(url, headers=headers, json={"operations": [
-        {"operation": "set_tool_exposure", "policy": policy, "expected_revision": 0},
-    ]})
-    assert response.status_code == 200
-    expected = {"revision": 1, "policy": policy}
-    assert response.json()["exposure"] == expected
-    assert client.get(url, headers=headers).json() == response.json()
+    patch_connector_grants(client, "readers", {
+        "exposures": [{"connector_id": sdk_permission_id(sdk_admin.connector_id), "expected_revision": 0, "mode": "code_mode"}],
+    }, headers=headers)
+    assert client.get(url, headers=headers).json()["exposure"] == {"revision": 1, "policy": policy}
 
 
 @pytest.fixture

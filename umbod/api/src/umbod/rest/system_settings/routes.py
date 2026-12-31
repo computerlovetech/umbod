@@ -8,7 +8,6 @@ from umbod.rest.connectors.sdk.request_body import decode_json_object
 from umbod.rest.instance_configuration.dependencies import get_app_config
 
 from .dependencies import SystemSettingsAccess, require_settings_administrator
-from .exposure import router as exposure_router
 from .models import (
     InvalidSettingsRequest,
     NamespaceItem,
@@ -26,7 +25,6 @@ from .route_policy import SettingsNamespaceRoute
 router = APIRouter(
     prefix="/system-settings", tags=["system-settings"], route_class=SettingsNamespaceRoute
 )
-router.include_router(exposure_router)
 router.include_router(provider_group_mappings_router)
 
 _AUTH_ERRORS = {401: {"model": SettingsAuthError}, 403: {"model": SettingsAuthError}}

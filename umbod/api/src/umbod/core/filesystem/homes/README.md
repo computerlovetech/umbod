@@ -1,7 +1,7 @@
 ---
 type: Software Module
 title: Caller filesystem homes
-description: Stable caller-owned upload destinations with explicit home bindings.
+description: Stable private filesystem roots for users and managed accounts.
 ---
 
 # Files
@@ -9,5 +9,9 @@ description: Stable caller-owned upload destinations with explicit home bindings
 - [__init__.py](./__init__.py) — Public contracts and service exports.
 
 - [models.py](./models.py) — Exact issuer/user bindings to stable node identities.
-- [ports.py](./ports.py) — Atomic home binding, namespace and ownership transaction contracts.
-- [service.py](./service.py) — Idempotent personal home provisioning with injected identity resolution and fail-closed binding and namespace adoption checks.
+- [ports.py](./ports.py) — Transactional home resolution and legacy binding storage.
+- [service.py](./service.py) — Resolve the caller’s private directory for browsing and uploads.
+
+# Related links
+
+- [Home store](../stores/homes.py) — Typed policy lookup, user binding adoption, serialized provisioning and managed root validation.

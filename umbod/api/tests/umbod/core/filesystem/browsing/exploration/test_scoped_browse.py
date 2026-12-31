@@ -2,7 +2,7 @@ from uuid import uuid4
 
 import pytest
 
-from umbod.core.filesystem import NodeKind
+from umbod.core.filesystem import NodeKind, RootParent
 from umbod.core.filesystem.authorization import PermissionDenied
 from umbod.core.filesystem.browsing.exploration import BrowseScope, ScopedBrowsingExplorer
 from umbod.core.filesystem.namespace import ROOT_ID, initial_root
@@ -23,6 +23,7 @@ async def test_scoped_listing_reuses_complete_sorted_listing_and_resolves_once()
     result = await ScopedBrowsingExplorer(reader, resolver).browse_node(caller("alice"), root.id)
     assert [node.name for node in result.entries] == ["a", "A", "a", "z"]
     assert not result.truncated
+    assert isinstance(result.node.parent_id, RootParent)
     assert result.breadcrumbs.complete
     assert [node.id for node in result.breadcrumbs.items] == [root.id]
     capabilities = result.capabilities[0]

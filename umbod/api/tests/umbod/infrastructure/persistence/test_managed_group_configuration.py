@@ -16,13 +16,13 @@ from tests.support.sdk_revision_application import (
     AUTHOR, BASELINE_SOURCE, CANDIDATE_SOURCE, EDITOR, RevisionApplyScenario, RevisionTestRuntime, mixed_revision, prepare_apply_scenario,
 )
 from tests.umbod.infrastructure.persistence.postgresql.support import postgresql_namespace
-from umbod.core.activation import create_capability_activation_store
+from umbod.core.activation import ActivationStatus, CapabilityRef, create_capability_activation_store
 from umbod.core.administrator.access import AdministratorAccess, AdministratorAccessDenied
 from umbod.core.administrator.connector_configuration.capabilities import CapabilityManagement
 from umbod.core.administrator.connector_configuration.capability_catalog import CapabilityCatalog
 from umbod.core.administrator.connector_configuration.capability_mutation import CapabilityMutation
 from umbod.core.administrator.connector_configuration.managed import ManagedConfiguration, ManagedConfigurationState
-from umbod.core.administrator.connector_configuration.models import AdministratorPrincipal, ManagedDesiredState
+from umbod.core.administrator.connector_configuration.models import AdministratorPrincipal, ConnectorDesiredState
 from umbod.core.administrator.connector_configuration.results import ConfigurationRejected
 from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
 from umbod.core.connectors.sdk.installed.models import InstalledPackage, InstalledSelection, ReconcileResult
@@ -38,8 +38,8 @@ from umbod.core.identity.sdk import sdk_permission_id
 from umbod.core.invocation import DatabaseConnectorInvocationPolicyStore
 from umbod.core.messaging import DatabaseEventStream
 from umbod.core.permissions.factories import create_group_permission_store
-from umbod.core.permissions.stores.schema import CAPABILITY_PERMISSION_TABLE
-from umbod.core.persistence import AllFields, Database, DatabaseSession, NoFilter, Query, TransactionMode, Unordered
+from umbod.core.permissions.stores.schema import CAPABILITY_PERMISSION_TABLE, CAPABILITY_PERMISSION_TARGET_KIND
+from umbod.core.persistence import AllFields, Database, DatabaseSession, Equals, Query, TransactionMode, Unordered
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.system_settings.provider_exposure import ExposureStore
 from umbod.core.tool_exposure import ExposureDefaults
@@ -104,30 +104,37 @@ async def _management(scenario: RevisionApplyScenario, notifications: _Notificat
     )
 
 
-def _grant(group: GroupInstance, status: str) -> dict[str, object]:
-    return {
-        "operation": "update_group_permissions", **group.model_dump(),
-        "capabilities": [{"capability_kind": "tool", "capability_key": "greet", "status": status}],
+def _grant(
+    identifier: UUID, group: GroupInstance, status: str, *, key: str = "greet", expose: bool = False,
+) -> dict[str, object]:
+    connector_id = sdk_permission_id(identifier)
+    patch = {
+        "operation": "patch_connectors",
+        "capabilities": [{
+            "connector_id": connector_id, "capability_kind": "tool", "capability_key": key, "permission_status": status,
+        }],
     }
+    if expose:
+        patch["exposures"] = [{"connector_id": connector_id, "expected_revision": 0, "mode": "deferred"}]
+    return {"operation": "patch_group_grant", **group.model_dump(), "patch": patch}
 
 
-def _desired(*operations: dict[str, object]) -> ManagedDesiredState:
-    return ManagedDesiredState.model_validate({"operations": operations})
+def _desired(*operations: dict[str, object]) -> ConnectorDesiredState:
+    return ConnectorDesiredState.model_validate({"operations": operations})
 
 
 async def _grants(database: Database) -> dict[str, str]:
     async with database.read_session() as session:
-        rows = await session.find_many(CAPABILITY_PERMISSION_TABLE, Query(NoFilter(), AllFields(), Unordered()))
-    return {row.group_id: row.grant_id for row in rows}
+        rows = await session.find_many(
+            CAPABILITY_PERMISSION_TABLE,
+            Query(Equals(CAPABILITY_PERMISSION_TARGET_KIND, "group"), AllFields(), Unordered()),
+        )
+    return {row.target_id: row.grant_id for row in rows}
 
 
 _ASK = {
     "operation": "set_capability_invocation_policy", "capability_kind": "tool", "capability_key": "greet",
     "mode": "ask", "expected_revision": 0,
-}
-_EXPOSE = {
-    "operation": "set_tool_exposure", "expected_revision": 0,
-    "policy": {"mode": "direct", "groups": {"first": {"mode": "deferred"}}},
 }
 _DISABLE = {
     "operation": "set_capability_activation", "capability_kind": "tool",
@@ -159,8 +166,11 @@ async def test_exact_staging_preserves_grant_incarnation_and_upload_ask(database
     group = await register_group_instance(database, "first")
     notifications = _Notifications()
     management = await _management(scenario, notifications)
-    grant = _grant(group, "enabled")
-    rejected = await management.update(identifier, _desired(grant, _ASK, _EXPOSE))
+    grant = _grant(identifier, group, "enabled")
+    before_rejection = await management.read(identifier)
+    rejected = await management.update(identifier, _desired(_grant(identifier, group, "enabled", expose=True), _ASK))
+    assert await management.read(identifier) == before_rejection
+    assert notifications.count == 0
     assert isinstance(rejected, ConfigurationRejected) and rejected.error.code == "direct_tools_required"
     assert not await _grants(database)
     state = await management.update(identifier, _desired(grant, _ASK))
@@ -179,7 +189,7 @@ async def test_exact_staging_preserves_grant_incarnation_and_upload_ask(database
     assert await _grants(database) == grants
     assert await events.list_after(0, 100) == before
     assert notifications.count == 1
-    await management.update(identifier, _desired(_grant(group, "disabled")))
+    await management.update(identifier, _desired(_grant(identifier, group, "disabled")))
     assert not await _grants(database)
     assert await management.update(identifier, _desired(grant)) == state
     assert (await _grants(database))["first"] != grants["first"]
@@ -194,8 +204,12 @@ class _Batch:
     first: GroupInstance
     last: GroupInstance
 
-    def desired(self) -> ManagedDesiredState:
-        return _desired(_DISABLE, _ASK, _DESCRIPTION, _EXPOSE, _grant(self.first, "enabled"), _grant(self.last, "enabled"))
+    def desired(self) -> ConnectorDesiredState:
+        return _desired(
+            _DISABLE, _ASK, _DESCRIPTION,
+            _grant(self.identifier, self.first, "enabled", expose=True),
+            _grant(self.identifier, self.last, "enabled", expose=True),
+        )
 
 
 @pytest_asyncio.fixture
@@ -223,6 +237,20 @@ async def test_permission_event_failure_rolls_back_all_controls(
     assert await batch.management.read(batch.identifier) == before
     assert await events.list_after(0, 100) == previous
     assert not await _grants(database)
+    assert batch.notifications.count == 0
+
+
+@pytest.mark.asyncio
+async def test_unauthorized_request_does_not_disclose_a_missing_registration(database: Database, batch: _Batch) -> None:
+    denied = replace(batch.management, current_principal=lambda: AdministratorPrincipal(memberships=()))
+    await delete_group(database, batch.last.group_id)
+    before = await batch.management.read(batch.identifier)
+    events = DatabaseEventStream(database)
+    previous = await events.list_after(0, 100)
+    with pytest.raises(AdministratorAccessDenied):
+        await denied.update(batch.identifier, batch.desired())
+    assert await batch.management.read(batch.identifier) == before
+    assert await events.list_after(0, 100) == previous
     assert batch.notifications.count == 0
 
 
@@ -255,6 +283,52 @@ def _before_write(database: Database, monkeypatch: pytest.MonkeyPatch, change: C
 
 
 @pytest.mark.asyncio
+async def test_concurrent_exposure_winner_survives_stale_configuration(
+    database: Database, batch: _Batch, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    winner = _desired(_grant(batch.identifier, batch.first, "disabled", expose=True))
+    events = DatabaseEventStream(database)
+    before = await events.list_after(0, 100)
+
+    async def change_exposure() -> None:
+        assert isinstance(await batch.management.update(batch.identifier, winner), ManagedConfigurationState)
+
+    _before_write(database, monkeypatch, change_exposure)
+    desired = _desired(_ASK, _DESCRIPTION, _grant(batch.identifier, batch.last, "enabled", expose=True))
+    result = await batch.management.update(batch.identifier, desired)
+    assert isinstance(result, ConfigurationRejected)
+    assert result.error.code == "tool_exposure_revision_conflict"
+    current = await batch.management.read(batch.identifier)
+    assert current.capabilities.exposure.revision == 1
+    assert set(current.capabilities.exposure.policy.groups) == {"first"}
+    assert current.capabilities.override.revision == 0
+    assert not await _grants(database)
+    assert batch.notifications.count == 1
+    assert [entry.event.event_type for entry in (await events.list_after(0, 100))[len(before):]] == ["mcp.provider_exposure.changed"]
+
+
+@pytest.mark.asyncio
+async def test_combined_edit_cannot_overwrite_a_reactivated_tool(
+    database: Database, batch: _Batch, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    activations = await create_capability_activation_store(database)
+    tool = CapabilityRef("sdk", sdk_permission_id(batch.identifier), "tool", "greet")
+    await activations.set_status(tool, ActivationStatus.ENABLED)
+
+    async def reactivate() -> None:
+        await activations.set_status(tool, ActivationStatus.DISABLED)
+        await activations.set_status(tool, ActivationStatus.ENABLED)
+
+    _before_write(database, monkeypatch, reactivate)
+    desired = _desired(_DISABLE, _grant(batch.identifier, batch.first, "enabled"))
+    result = await batch.management.update(batch.identifier, desired)
+    assert isinstance(result, ConfigurationRejected) and result.error.code == "revision_conflict"
+    assert await activations.get_status(tool) == ActivationStatus.ENABLED
+    assert not await _grants(database)
+    assert batch.notifications.count == 0
+
+
+@pytest.mark.asyncio
 async def test_grant_only_rechecks_publication_even_after_a_round_trip(
     database: Database, batch: _Batch, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -266,7 +340,7 @@ async def test_grant_only_rechecks_publication_even_after_a_round_trip(
         await publishing.publish_connector(identity)
 
     _before_write(database, monkeypatch, republish)
-    result = await batch.management.update(batch.identifier, _desired(_grant(batch.first, "enabled")))
+    result = await batch.management.update(batch.identifier, _desired(_grant(batch.identifier, batch.first, "enabled")))
     assert isinstance(result, ConfigurationRejected)
     assert not await _grants(database)
     assert batch.notifications.count == 0
@@ -283,7 +357,10 @@ async def test_recreated_last_group_rejects_the_whole_batch(
     _before_write(database, monkeypatch, recreate)
     result = await batch.management.update(batch.identifier, batch.desired())
     assert isinstance(result, ConfigurationRejected)
-    assert (await batch.management.read(batch.identifier)).capabilities.override.revision == 0
+    assert result.error.code == "group_instance_changed"
+    state = await batch.management.read(batch.identifier)
+    assert state.capabilities.override.revision == 0
+    assert state.capabilities.exposure.revision == 0
     assert not await _grants(database)
     assert batch.notifications.count == 0
 
@@ -304,7 +381,7 @@ async def test_grant_only_rejects_replaced_source_with_identical_inventory(
         await scenario.application.apply(EDITOR, command)
 
     _before_write(database, monkeypatch, switch)
-    result = await management.update(receipt.connector_id, _desired(_grant(group, "enabled")))
+    result = await management.update(receipt.connector_id, _desired(_grant(receipt.connector_id, group, "enabled")))
     assert isinstance(result, ConfigurationRejected) and result.error.code == "revision_conflict"
     assert await scenario.catalog.read_active_revision_id(receipt.connector_id) == command.candidate_revision_id
     assert not await _grants(database)
@@ -315,8 +392,8 @@ async def test_grant_only_rejects_replaced_source_with_identical_inventory(
 async def test_revocation_cannot_remove_a_concurrently_replaced_grant(
     database: Database, batch: _Batch, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    grant = _desired(_grant(batch.first, "enabled"))
-    revoke = _desired(_grant(batch.first, "disabled"))
+    grant = _desired(_grant(batch.identifier, batch.first, "enabled"))
+    revoke = _desired(_grant(batch.identifier, batch.first, "disabled"))
     await batch.management.update(batch.identifier, grant)
     before = await _grants(database)
 
@@ -333,9 +410,8 @@ async def test_revocation_cannot_remove_a_concurrently_replaced_grant(
 
 @pytest.mark.asyncio
 async def test_pending_only_addition_does_not_authorize_assignment(database: Database, batch: _Batch) -> None:
-    grant = _grant(batch.last, "enabled")
-    grant["capabilities"] = [{"capability_kind": "tool", "capability_key": "import_data", "status": "enabled"}]
-    result = await batch.management.update(batch.identifier, _desired(_ASK, _grant(batch.first, "enabled"), grant))
+    grant = _grant(batch.identifier, batch.last, "enabled", key="import_data")
+    result = await batch.management.update(batch.identifier, _desired(_ASK, _grant(batch.identifier, batch.first, "enabled"), grant))
     assert isinstance(result, ConfigurationRejected) and result.error.code == "capability_not_found"
     assert not await _grants(database)
     assert batch.notifications.count == 0

@@ -1,11 +1,11 @@
 from dataclasses import dataclass
 from typing import Protocol
 
-from umbod.core.groups.models import GroupInstance, GroupInstanceId
+from umbod.core.groups.models import GroupCatalogueEntry, GroupInstance, GroupInstanceId
 from umbod.core.groups.ports import GroupInstanceLookup
 from umbod.core.persistence import Database, ReadSession
 from umbod.core.persistence.plan import ManyRead, ReadPlanOperations
-from umbod.core.persistence.query import Equals, NoFilter, OneOf, Query, Unordered
+from umbod.core.persistence.query import AllFields, Equals, NoFilter, OneOf, Query, Unordered
 
 from .schema import (
     GROUP_ID,
@@ -25,6 +25,11 @@ _GROUP_IDS = Query(
 
 def plan_group_inventory_read(plan: ReadPlanOperations) -> ManyRead[GroupIdResult]:
     return plan.find_many(GROUP_TABLE, _GROUP_IDS)
+
+
+async def read_group_catalogue(session: ReadSession) -> tuple[GroupCatalogueEntry, ...]:
+    rows = await session.find_many(GROUP_TABLE, Query(NoFilter(), AllFields(), Unordered()))
+    return tuple(sorted(rows, key=lambda row: row.group_id))
 
 
 async def read_registered_group_ids(session: ReadSession) -> frozenset[str]:
@@ -56,10 +61,6 @@ async def read_group_by_instance_id(
     )
 
 
-async def group_instance_exists(session: ReadSession, instance_id: GroupInstanceId) -> bool:
-    return await read_group_by_instance_id(session, instance_id) is not None
-
-
 class RegisteredGroupRead(Protocol):
     @property
     def session(self) -> ReadSession: ...
@@ -69,8 +70,6 @@ class RegisteredGroupRead(Protocol):
 
     async def resolve_instance(self, instance_id: GroupInstanceId) -> GroupInstance | None: ...
 
-    async def contains_instance(self, instance_id: GroupInstanceId) -> bool: ...
-
 
 @dataclass(frozen=True, slots=True)
 class _RegisteredGroupRead:
@@ -79,9 +78,6 @@ class _RegisteredGroupRead:
 
     async def resolve_instance(self, instance_id: GroupInstanceId) -> GroupInstance | None:
         return self.group if self.group.instance_id == instance_id else None
-
-    async def contains_instance(self, instance_id: GroupInstanceId) -> bool:
-        return self.group.instance_id == instance_id
 
 
 async def bind_registered_group_read(session: ReadSession, group_id: str) -> RegisteredGroupRead | None:

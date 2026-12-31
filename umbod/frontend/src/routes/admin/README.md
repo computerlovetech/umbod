@@ -17,9 +17,9 @@ description: Capability-checked administration layout, workspaces and compatibil
 - [Agent diagnostics](./agent-diagnostics/+page.svelte) — Account-scoped pattern editing independent of Dashboard.
 - [SDK review links](./(connector-workspace)/sdk-connectors/+page.ts) — Validates complete revision pins and selects the exact connector without falling back to another row.
 - [SDK connectors](./(connector-workspace)/sdk-connectors/+page.svelte) — Configuration and Tools deep links, publication and activation for SDK connectors in the shared inventory.
-- [Access](./access/README.md) — Groups, shared namespaces, group permissions, and agent tokens.
+- [Access](./access/README.md) — Groups, shared namespaces, permissions, and agents.
 - [Skill Sources](./skill-sources/+page.svelte) — Create and edit saved GitHub skill-source configuration.
-- [System settings](./system-settings/+page.svelte) — Instance-wide filesystem, group mapping, reporting, SDK connector and built-in tool exposure settings.
+- [System settings](./system-settings/+page.svelte) — Instance-wide filesystem, group mapping, reporting and SDK connector settings.
 
 # Compatibility redirects
 

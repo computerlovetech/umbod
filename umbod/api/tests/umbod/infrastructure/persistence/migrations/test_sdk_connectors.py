@@ -1,15 +1,10 @@
 import json
-from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import dataclass
 from hashlib import sha256
-from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
-import pytest_asyncio
-from psycopg import sql
 
-from tests.umbod.infrastructure.persistence.postgresql.support import postgresql_namespace
+from tests.umbod.infrastructure.persistence.migrations.conftest import Upgrade
 from umbod.core.administrator.action_reviews import ActionReviews, BindingReview, Review, ReviewActor
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.sdk.installed.models import InstalledBatch, InstalledOrigin, McpOrigin, ReconcileResult
@@ -17,15 +12,8 @@ from umbod.core.connectors.sdk.installed.queries import connector_origin
 from umbod.core.connectors.sdk.installed.store import DatabaseInstalledStore
 from umbod.core.connectors.sdk.managed.http_authentication import SdkHttpAuthenticationKey
 from umbod.core.connectors.sdk.managed.http_authentication_store import DatabaseSdkHttpAuthenticationStore
-from umbod.core.persistence import Database
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.persistence.runtime import PersistenceStartupError
-from umbod.infrastructure.persistence.migrations import Revision, apply_migrations
-from umbod.infrastructure.persistence.postgresql import open_postgresql_database
-from umbod.infrastructure.persistence.postgresql.migrations import PostgreSQLMigrationHistory
-from umbod.infrastructure.persistence.postgresql.schema_preparation import migrate_postgresql_schema, postgresql_migrations
-from umbod.infrastructure.persistence.sqlite.factories import create_unpooled_sqlite_database
-from umbod.infrastructure.persistence.sqlite.migrations import SQLiteMigrationHistory
-from umbod.infrastructure.persistence.sqlite.schema_preparation import SQLiteCurrentSchemaPreparation, sqlite_migrations
 
 
 pytestmark = pytest.mark.asyncio
@@ -40,53 +28,6 @@ _SOURCE = 'name = "portable: untouched"'
 _DIGEST = sha256(_SOURCE.encode()).hexdigest()
 _ACTOR = {"issuer": "https://issuer.test", "subject": "portable"}
 _GRANT = "d" * 32
-
-
-@dataclass(frozen=True)
-class Upgrade:
-    database: Database
-    prepare: Callable[[int], Awaitable[None]]
-    apply: Callable[[], Awaitable[tuple[Revision, ...]]]
-    query: Callable[..., Awaitable[list[tuple[object, ...]]]]
-
-    async def insert(self, table: str, *values: object) -> None:
-        placeholders = ", ".join("%s" for _ in values)
-        await self.query(f"INSERT INTO {table} VALUES ({placeholders})", *values)
-
-
-@pytest_asyncio.fixture(params=["sqlite", "postgresql"])
-async def upgrade(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterator[Upgrade]:
-    if request.param == "sqlite":
-        sqlite = create_unpooled_sqlite_database(str(tmp_path / "upgrade.db"), create_parent_dirs=True)
-
-        async def sqlite_prepare(version: int) -> None:
-            async with sqlite.schema_connection() as connection:
-                await apply_migrations(SQLiteMigrationHistory(connection), sqlite_migrations(connection)[:version])
-
-        async def sqlite_query(query: str, *values: object) -> list[tuple[object, ...]]:
-            async with sqlite.schema_connection() as connection:
-                async with connection.execute(query.replace("%s", "?"), values) as cursor:
-                    return [tuple(row) for row in await cursor.fetchall()]
-
-        yield Upgrade(sqlite, sqlite_prepare, SQLiteCurrentSchemaPreparation(sqlite).migrate, sqlite_query)
-        return
-    async with postgresql_namespace() as namespace, open_postgresql_database(namespace.dsn, schema=namespace.schema) as postgres:
-        async def postgres_prepare(version: int) -> None:
-            async with postgres.schema_connection() as connection:
-                await apply_migrations(
-                    PostgreSQLMigrationHistory(connection, namespace.schema), postgresql_migrations(connection, namespace.schema)[:version],
-                )
-
-        async def postgres_query(query: str, *values: object) -> list[tuple[object, ...]]:
-            async with namespace.control.transaction():
-                await namespace.control.execute(sql.SQL("SET LOCAL search_path TO {}").format(sql.Identifier(namespace.schema)))
-                cursor = await namespace.control.execute(sql.SQL(query), values)
-                return await cursor.fetchall() if cursor.description else []
-
-        async def postgres_apply() -> tuple[Revision, ...]:
-            return await migrate_postgresql_schema(postgres, namespace.schema)
-
-        yield Upgrade(postgres, postgres_prepare, postgres_apply, postgres_query)
 
 
 @pytest.mark.parametrize("version", [7, 9])
@@ -119,7 +60,7 @@ async def test_upgrade_preserves_pins_encrypted_binding_and_grant_ownership(upgr
     await upgrade.insert("connector_configurations", "native-example", "opaque", _TIMESTAMP)
     await upgrade.insert("capability_activation_states", "native", "native-example", "tool", "portable", "enabled", _TIMESTAMP)
 
-    assert [step.version for step in await upgrade.apply()] == list(range(version + 1, 13))
+    assert [step.version for step in await upgrade.apply()] == list(range(version + 1, 17))
     assert await upgrade.apply() == ()
     assert await upgrade.query("SELECT * FROM sdk_connector_revisions") == [(_DRAFT, _REVISION, _SOURCE, _DIGEST)]
     assert await upgrade.query("SELECT * FROM sdk_managed_active_revisions") == [(_CONNECTOR, _REVISION, _DIGEST, "profile")]
@@ -147,8 +88,8 @@ async def test_upgrade_preserves_pins_encrypted_binding_and_grant_ownership(upgr
     assert await upgrade.query("SELECT * FROM mcp_group_connector_permissions ORDER BY group_id") == [
         ("legacy", _CURRENT), ("retired", "native-example"),
     ]
-    [(*grant, marker)] = await upgrade.query("SELECT * FROM mcp_group_capability_permissions")
-    assert grant == ["operators", _CURRENT, "tool", "portable"]
+    [(*grant, marker)] = await upgrade.query("SELECT * FROM mcp_capability_grants")
+    assert grant == ["group", "operators", _CURRENT, "tool", "portable"]
     assert isinstance(marker, str) and len(marker) == 32
     if version == 9:
         assert marker == _GRANT
@@ -214,7 +155,7 @@ async def test_binding_receipts_survive_but_pending_evidence_expires(upgrade: Up
     }
     await upgrade.insert("administrator_action_reviews", str(interaction_id), json.dumps(payload), 1893456000, "binding_batch:" + _CONNECTOR)
     await upgrade.apply()
-    service = ActionReviews(upgrade.database, lambda: 1893455999, uuid4)
+    service = ActionReviews(upgrade.database, lambda: 1893455999, uuid4, registry=DEFAULT_TARGET_REGISTRY)
     restored = await service.inspect_binding_batch(interaction_id, ReviewActor(**_ACTOR))
     assert restored and restored.operation == "save_sdk_bindings"
     if completed:
@@ -263,7 +204,7 @@ async def test_completed_deletion_receipt_keeps_target_and_actor(upgrade: Upgrad
     }
     await upgrade.insert("administrator_action_reviews", str(interaction_id), json.dumps(payload), 1893456000, key)
     await upgrade.apply()
-    restored = await ActionReviews(upgrade.database, lambda: 1893455999, uuid4).inspect(interaction_id)
+    restored = await ActionReviews(upgrade.database, lambda: 1893455999, uuid4, registry=DEFAULT_TARGET_REGISTRY).inspect(interaction_id)
     assert isinstance(restored, (Review, BindingReview)) and restored.status == "completed" and restored.receipt
     assert restored.receipt.connector.connector_id == _CURRENT and restored.receipt.connector.connector_kind == "sdk"
     [(stored,)] = await upgrade.query("SELECT payload FROM administrator_action_reviews")

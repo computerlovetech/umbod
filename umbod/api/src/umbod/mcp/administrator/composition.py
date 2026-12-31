@@ -16,7 +16,6 @@ from umbod.core.administrator import (
     AdministratorChanges,
     AdministratorDiscovery,
     AdministratorInspection,
-    AdministratorGrantChanges,
 )
 from umbod.core.administrator.connector_configuration.capabilities import CapabilityManagement
 from umbod.core.administrator.connector_configuration.managed import ManagedConfiguration
@@ -28,8 +27,8 @@ from umbod.core.administrator.connector_configuration.reader import CatalogAdmin
 from umbod.core.administrator.connectors.deletion import ConnectorDeletion
 from umbod.core.administrator.human_interaction import HumanInteractionService
 from umbod.core.administrator.connectors.inventory import CatalogConnectorInventory
-from umbod.core.administrator.grants.policy_changes import AdministratorGrantPolicyChanges, GroupGrantOperations
-from umbod.core.administrator.grants.group_grants import DatabaseAdministratorGrantReader, ResourceAdministratorGrantWriter
+from umbod.core.administrator.grants.policy_changes import GroupGrantOperations
+from umbod.core.administrator.grants.group_grants import DatabaseAdministratorGrantReader
 from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
 from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.factory import configured_personal_oauth_metadata_provider
 from umbod.core.connectors.downstream_mcp.adapters.settings import DownstreamMcpInfrastructureSettings
@@ -69,12 +68,13 @@ from umbod.core.filesystem.namespaces import (
     SaveSharedNamespaceDescription,
     SharedNamespaceView,
 )
+from umbod.core.group_grants.registry import GrantTargetRegistry
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.identity_directory import ObservedGroupSearchService
 from umbod.core.identity_directory.store import DatabaseIdentityDirectory
 from umbod.core.mcp_registry import RegistryPage, RegistrySearch, RegistryUnavailable
 from umbod.core.invocation import DatabaseApprovalNonceStore, DatabaseConnectorInvocationPolicyStore
-from umbod.core.permissions import GroupPermissionManagementService, NoopPermissionChangeNotifier
+from umbod.core.permissions import NoopPermissionChangeNotifier
 from umbod.core.permissions.composition import compose_connector_permission_catalog
 from umbod.core.permissions.factories import create_existing_group_permission_patcher, create_group_permission_store
 from umbod.core.persistence import Database
@@ -112,6 +112,7 @@ from .group_operations import AdministratorGroupOperations
 from .review_delivery import ReviewDelivery
 from umbod.core.administrator.action_reviews import create_action_reviews
 from umbod.core.tool_exposure import BuiltinProvider, ExposureDefaults, ExposureMode
+from umbod.core.system_settings.group_exposure import GroupExposureService
 from umbod.core.system_settings.provider_exposure import ExposureStore, InternalExposureSettings
 from umbod.core.system_settings.provider_group_mappings import create_provider_group_mappings_service
 from .internal_exposure import InternalExposureOperations
@@ -193,6 +194,7 @@ async def register_administrator_tools(
     database: Database,
     *,
     identity: AdministratorIdentityPolicy,
+    registry: GrantTargetRegistry,
     tool_exposure_default_mode: ExposureMode,
     list_github_app_connections: ListGitHubAppConnections,
     open_skill_reader: OpenSkillReader,
@@ -272,6 +274,7 @@ async def register_administrator_tools(
     personal_oauth = PersonalOAuthOperations(personal_connections, oauth_workflow)
     await _register_administrator_operations(
         registrar.for_provider(BuiltinProvider.ADMINISTRATOR), identity, database, downstream=downstream,
+        registry=registry,
         personal_connections=personal_connections, open_skill_reader=open_skill_reader, list_github_app_connections=list_github_app_connections,
         downstream_settings=downstream_settings, require_public_ip=require_public_ip,
         personal_oauth_redirect_uri=personal_oauth_redirect_uri,
@@ -299,6 +302,7 @@ async def _register_administrator_operations(
     identity: AdministratorIdentityPolicy,
     database: Database,
     *,
+    registry: GrantTargetRegistry,
     tool_exposure_default_mode: ExposureMode,
     list_github_app_connections: ListGitHubAppConnections,
     open_skill_reader: OpenSkillReader,
@@ -324,9 +328,6 @@ async def _register_administrator_operations(
         StoreBackedDownstreamCapabilityCatalog(downstream.definitions, downstream.catalogs),
         downstream.definitions, publishing, activations,
         sdk_catalog,
-    )
-    permissions = GroupPermissionManagementService(
-        group_permissions, permission_targets, NoopPermissionChangeNotifier(),
     )
     catalog = AdministratorConfigurationCatalog(downstream.definitions, downstream.catalogs)
     descriptions = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(database).create()
@@ -378,19 +379,18 @@ async def _register_administrator_operations(
     publisher = DownstreamConnectorPublisher(publishing, queries, downstream.unit_of_work, personal_oauth_redirect_uri)
     revisions = DatabaseRevisionReviewStore(database, revision_targets(http_store))
     administrator_confirmation = AdministratorConfirmation(access, confirmation, identity.membership_claim)
-    grant_reader = DatabaseAdministratorGrantReader(database)
+    grant_reader = DatabaseAdministratorGrantReader(database, registry=registry)
     grants = AdministratorGrantOperations(
         access,
         grant_reader,
+        GroupExposureService(database, access, tool_exposure_default_mode, registry=registry),
         GroupGrantOperations(
-            AdministratorGrantChanges(access, ResourceAdministratorGrantWriter(DatabaseSkillGrantService(database))),
-            AdministratorGrantPolicyChanges(
-                access,
-                create_existing_group_permission_patcher(
-                    database, permission_targets, NoopPermissionChangeNotifier(),
-                ),
-                create_namespace_group_access_patcher(database=database, issuer=identity.filesystem_issuer),
+            access=access,
+            skills=DatabaseSkillGrantService(database, registry=registry),
+            connectors=create_existing_group_permission_patcher(
+                database, permission_targets, NoopPermissionChangeNotifier(),
             ),
+            namespaces=create_namespace_group_access_patcher(database=database, issuer=identity.filesystem_issuer),
         ),
     )
     directory = DatabaseIdentityDirectory(database)
@@ -399,12 +399,12 @@ async def _register_administrator_operations(
             access, CatalogConnectorInventory(downstream.definitions, publishing, sdk_inventory),
             groups, permission_targets,
             directory, namespaces, registry=_PublicMcpRegistry(),
-            skills=DatabaseSkillGrantCatalogueReader(database),
+            skills=DatabaseSkillGrantCatalogueReader(database, registry=registry),
             issuer=identity.directory_issuer,
             permission_group_claim=identity.permission_group_claim,
         ),
-        AdministratorInspection(access, configuration, grant_reader),
-        AdministratorChanges(access, configuration, permissions, namespaces),
+        AdministratorInspection(access, configuration),
+        AdministratorChanges(access, configuration, namespaces),
         AdministratorGroupOperations(access, groups),
         identity.membership_claim,
         SdkOperations(
@@ -421,7 +421,7 @@ async def _register_administrator_operations(
         publication=PublicationOperations(publisher, publishing),
         deletion=DeletionServices(
             ConnectorDeletion(database), administrator_confirmation,
-            create_action_reviews(database, namespace_issuer=identity.filesystem_issuer),
+            create_action_reviews(database, namespace_issuer=identity.filesystem_issuer, registry=registry),
             interactions, delivery,
         ),
         setup=setup,
@@ -433,8 +433,9 @@ async def _register_administrator_operations(
         grants=grants,
         list_github_app_connections=list_github_app_connections,
         skill_sources=SkillSourceOperations(
-            access, DatabaseSkillSourceConfigurationStore(database), DatabaseSkillSnapshotStore(database),
-            open_skill_reader, SkillSourceSetup(database, utc_now), setup.workspace_origin,
+            access, DatabaseSkillSourceConfigurationStore(database, registry=registry),
+            DatabaseSkillSnapshotStore(database, registry=registry),
+            open_skill_reader, SkillSourceSetup(database, utc_now, registry=registry), setup.workspace_origin,
         ),
         downstream=DownstreamOperations(
             access, queries, downstream.personal_oauth_setup, personal_oauth_redirect_uri,

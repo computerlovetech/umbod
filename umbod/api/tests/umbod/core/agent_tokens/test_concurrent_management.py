@@ -20,9 +20,11 @@ from umbod.core.agent_tokens import (
     IssuedAgentCredential,
     RotateAgentCredential,
     SecureAgentCredentialGenerator,
+    UpdateAgent,
 )
 from umbod.core.agent_tokens.models import StoredAgentCredential
 from umbod.core.agent_tokens.store import DatabaseAgentCredentialStore
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.groups import (
     GroupInstance,
     GroupInstanceLookup,
@@ -38,7 +40,7 @@ pytestmark = pytest.mark.asyncio
 
 class PausedFirstReplacementStore(DatabaseAgentCredentialStore):
     def __init__(self, database: Database) -> None:
-        super().__init__(database)
+        super().__init__(database, registry=DEFAULT_TARGET_REGISTRY)
         self.waiting = asyncio.Event()
         self.resume = asyncio.Event()
 
@@ -51,6 +53,32 @@ class PausedFirstReplacementStore(DatabaseAgentCredentialStore):
             self.waiting.set()
             await self.resume.wait()
         return await super().compare_and_replace(previous, build_replacement)
+
+
+@pytest.mark.parametrize("winner", ["edit", "rotate"])
+async def test_inflight_metadata_edit_cannot_undo_a_concurrent_write(
+    database: Database, access: AdministratorAccess, administrator: AdministratorPrincipal,
+    groups: MutableGroups, clock: MutableClock, issued: IssuedAgentCredential,
+    winner: Literal["edit", "rotate"],
+) -> None:
+    store = PausedFirstReplacementStore(database)
+    service = AgentCredentialService(access, groups, store, clock, SecureAgentCredentialGenerator())
+    edit = UpdateAgent(
+        agent_id=issued.metadata.agent_id, display_name="Lost edit", memberships=(), expected_revision=1,
+    )
+    pending = asyncio.create_task(service.update(administrator, edit))
+    try:
+        await asyncio.wait_for(store.waiting.wait(), timeout=3)
+        if winner == "edit":
+            expected = await service.update(administrator, edit.model_copy(update={"display_name": "Winner"}))
+        else:
+            result = await service.rotate(administrator, RotateAgentCredential(agent_id=edit.agent_id, expires_at=None))
+            expected = result.metadata
+    finally:
+        store.resume.set()
+        with pytest.raises(AgentCredentialConflict):
+            await pending
+    assert await service.list_agents(administrator) == (expected,)
 
 
 class PausedGroupLookup:
@@ -141,7 +169,7 @@ async def test_stale_management_cannot_replace_the_winning_credential_state(
         assert winning_result is True
         assert await service.list_agents(administrator) == (
             issued.metadata.model_copy(
-                update={"status": AgentCredentialStatus.REVOKED}
+                update={"status": AgentCredentialStatus.REVOKED, "revision": 2}
             ),
         )
 
@@ -248,9 +276,9 @@ async def test_stale_group_lookup_cannot_commit_issuance_for_a_replaced_group(
     pending = asyncio.create_task(mutation)
     try:
         await asyncio.wait_for(paused_lookup.waiting.wait(), timeout=3)
-        await delete_group(database, create_request.group_id)
+        await delete_group(database, create_request.memberships[0].group_id)
         await group_management.register_group(
-            RegisterGroup(group_id=create_request.group_id)
+            RegisterGroup(group_id=create_request.memberships[0].group_id)
         )
     finally:
         paused_lookup.resume.set()

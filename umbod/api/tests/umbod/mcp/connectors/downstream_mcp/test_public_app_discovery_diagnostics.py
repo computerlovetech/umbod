@@ -10,6 +10,7 @@ import pytest_asyncio
 
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.application_failures import CapturingApplicationFailures
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.config import InMemoryConnectorStoreConfig
 from umbod.core.connectors.downstream_mcp.discovery_evidence import (
@@ -148,6 +149,7 @@ async def test_public_mcp_emits_one_safe_diagnostic_per_scheduled_failed_discove
         settings, configured_mcp_transport_authentication(settings), persistence, public_app.GroupPermissionRuntime.UNCONFIGURED,
         telemetry=telemetry, downstream_client_factory=Mock(),
         ciphers=ciphers,
+        registry=DEFAULT_TARGET_REGISTRY,
     )
 
     await mcp.downstream_mcp_discovery_coordinator.refresh_configured_connectors(force=True)

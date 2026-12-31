@@ -113,7 +113,7 @@ class RootApiAppFactory:
             allow_credentials=False,
             allow_methods=["*"],
             allow_headers=["*"],
-            expose_headers=["Allow", "ETag", "Group-Instance", "X-Umbod-Version", "X-Umbod-Revision", "X-Request-ID"],
+            expose_headers=["Allow", "ETag", "X-Umbod-Version", "X-Umbod-Revision", "X-Request-ID"],
         )
 
 

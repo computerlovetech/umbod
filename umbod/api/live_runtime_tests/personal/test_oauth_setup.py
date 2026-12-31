@@ -3,7 +3,7 @@ from uuid import uuid4
 import httpx2
 import pytest
 
-from tests.support.connector_grant_http import patch_connector_grants
+from live_runtime_tests.support.group_target import group_target
 from live_runtime_tests.support.deletion import delete_downstream
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 
@@ -99,6 +99,7 @@ def test_saves_check_oauth_without_accepting_metadata_or_publishing_or_signing_i
         admin = f"/api/admin/connectors/mcp/{connector_id}"
         policy_url = admin + "/personal-oauth"
         personal = f"/api/me/connectors/mcp/{connector_id}"
+        target = group_target(client, "admin")
         try:
             assert created.headers["cache-control"] == "no-store"
             assert overview["outcome"] == "ready"
@@ -126,7 +127,7 @@ def test_saves_check_oauth_without_accepting_metadata_or_publishing_or_signing_i
             assert stale.status_code == 409
             assert stale.json()["detail"]["code"] == "personal_oauth_setup_conflict"
             assert client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish").status_code == 200
-            patch_connector_grants(client, "admin", {"connectors": [{"connector_id": connector_id, "permission_status": "enabled"}]})
+            target.patch_connectors(client, {"connectors": [{"connector_id": connector_id, "permission_status": "enabled"}]})
             selected = client.get(personal)
             assert selected.status_code == 200
             assert selected.json()["enabled"] is False
@@ -155,6 +156,6 @@ def test_saves_check_oauth_without_accepting_metadata_or_publishing_or_signing_i
             assert client.get(personal).status_code == 404
             assert client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish").status_code == 409
         finally:
-            patch_connector_grants(client, "admin", {"connectors": [{"connector_id": connector_id, "permission_status": "disabled"}]})
+            target.patch_connectors(client, {"connectors": [{"connector_id": connector_id, "permission_status": "disabled"}]})
             assert client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/unpublish").status_code == 200
             delete_downstream(client, connector_id)

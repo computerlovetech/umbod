@@ -12,13 +12,14 @@ from tests.support.provider_group_mappings import set_mappings
 from umbod.core.callers import AuthenticationProvenance, CallerContext, CallerSnapshot, GroupMembership
 from umbod.core.filesystem import ByteStream, NodeMetadata, Principal, PrincipalType, UnspecifiedContentType
 from umbod.core.filesystem.browsing import NodeSummary
+from tests.support.filesystem.namespaces import namespace_access
 from umbod.core.filesystem.namespaces import (
     CreateSharedNamespace,
-    NamespaceGroupAccess,
     SaveSharedNamespace,
     SharedNamespaceView,
 )
 from umbod.core.filesystem.stores.namespaces import DatabaseNamespaceRegistry
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.groups.models import RegisterGroup
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.persistence import Database
@@ -76,7 +77,7 @@ async def publish_file(http: FilesystemHttp, parent_id: UUID, name: str, payload
     caller = alice_caller()
     runtime = http.runtime
     uploads = deps.get_filesystem_uploads(
-        runtime.persistence_runtime.database, deps.get_filesystem_identity_resolver(runtime),
+        runtime.persistence_runtime.database, deps.get_filesystem_identity_resolver(runtime, registry=DEFAULT_TARGET_REGISTRY),
         runtime.content, deps.get_filesystem_upload_limit(runtime), deps.get_filesystem_upload_clock(),
     )
     content_type = "application/octet-stream"
@@ -97,14 +98,14 @@ def create_named_directory(
     http: FilesystemHttp, parent_id: UUID, name: str, metadata: NodeMetadata,
 ) -> NodeSummary:
     creation = deps.get_filesystem_creation(
-        http.runtime.persistence_runtime.database, deps.get_filesystem_identity_resolver(http.runtime),
+        http.runtime.persistence_runtime.database, deps.get_filesystem_identity_resolver(http.runtime, registry=DEFAULT_TARGET_REGISTRY),
     )
     return http.client.portal.call(creation.create_directory, alice_caller(), parent_id, name, metadata)
 
 
 def caller_node_json(http: FilesystemHttp, node: NodeSummary) -> dict[str, object]:
     access = deps.get_filesystem_access(
-        http.runtime.persistence_runtime.database, deps.get_filesystem_identity_resolver(http.runtime),
+        http.runtime.persistence_runtime.database, deps.get_filesystem_identity_resolver(http.runtime, registry=DEFAULT_TARGET_REGISTRY),
     )
     summary = http.client.portal.call(access.enrich_nodes, alice_caller(), [node])[0]
     return summary.model_dump(mode="json")
@@ -121,7 +122,7 @@ def create_shared_namespace(
         management.create,
         CreateSharedNamespace(
             name="Team files",
-            groups=[NamespaceGroupAccess(group_id="team", access=access)],
+            access_changes=[http.client.portal.call(namespace_access, database, "team", access)],
         ),
     )
     assert isinstance(created, SharedNamespaceView)
@@ -142,9 +143,7 @@ def replace_shared_access(
         SaveSharedNamespace(
             expected_revision=namespace.revision,
             name=namespace.name,
-            groups=[]
-            if access is None
-            else [NamespaceGroupAccess(group_id="team", access=access)],
+            access_changes=[http.client.portal.call(namespace_access, http.runtime.persistence_runtime.database, "team", access or "none")],
         ),
     )
     assert isinstance(saved, SharedNamespaceView)

@@ -54,12 +54,9 @@ def test_durable_store_allows_filesystem_mcp_set_only(durable_client: TestClient
     assert durable_client.get(path).json() == changed.json()
 
 
-def test_static_providers_are_not_settings_namespaces(
+def test_provider_group_mappings_are_not_settings_namespaces(
     client: TestClient, admin_headers: dict[str, str],
 ) -> None:
-    providers = _BASE + "/internal-providers"
-    assert "providers" in client.get(providers, headers=admin_headers).json()
-    assert client.patch(providers, headers=admin_headers, content="{").status_code == 405
     mappings = _BASE + "/provider-group-mappings"
     snapshot = client.get(mappings, headers=admin_headers).json()
     assert "mappings" in snapshot

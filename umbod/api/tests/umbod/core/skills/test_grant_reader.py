@@ -5,27 +5,29 @@ import pytest
 from tests.support.skill_grant_persistence import publish_skills, register_skill_group
 from tests.support.skill_snapshot_persistence import configure_skill_source
 from tests.support.groups import delete_group
-from umbod.core.groups import GroupDeleted
-from umbod.core.group_grants import GroupGrant
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
+from umbod.core.groups import GroupDeleted, GroupInstance
+from umbod.core.group_grants import AgentGrantTarget, Grant, GroupGrantTarget
 
 from umbod.core.persistence import Database, TransactionMode, UpsertCommand
-from umbod.core.skills.grant_reader import resolve_skill_group_grant_reader
-from umbod.core.skills.grant_schema import SKILL_GROUP_GRANT_TABLE, SkillGroupGrantRow
+from umbod.core.skills.grant_reader import read_skill_grants
+from umbod.core.group_grants.schema import GRANT_TABLE, GrantRow
+from umbod.core.group_grants.store import canonical_resource_key
 from umbod.core.skills.grant_store import DatabaseSkillGrantService
-from umbod.core.skills.grants import SkillAction, SkillRef, SkillResource
+from umbod.core.skills.grants import SkillAction, SkillGrantFailure, SkillRef, SkillResource
 from umbod.core.skills.snapshot_store import DatabaseSkillSnapshotStore
 
 
 @pytest.mark.asyncio
-async def test_legacy_reader_lists_ordered_grants_for_only_the_requested_group_instance(
+async def test_reader_lists_ordered_grants_for_only_the_requested_group_instance(
     database: Database,
 ) -> None:
     source = await configure_skill_source(database)
-    snapshots = DatabaseSkillSnapshotStore(database)
+    snapshots = DatabaseSkillSnapshotStore(database, registry=DEFAULT_TARGET_REGISTRY)
     await publish_skills(snapshots, source, "live", "review", "triage", "diagnose")
     group = await register_skill_group(database, "team")
     other = await register_skill_group(database, "other")
-    service = DatabaseSkillGrantService(database)
+    service = DatabaseSkillGrantService(database, registry=DEFAULT_TARGET_REGISTRY)
     assert (
         await service.grant(group, SkillRef(source_id=source.id, name="review")) is True
     )
@@ -38,16 +40,18 @@ async def test_legacy_reader_lists_ordered_grants_for_only_the_requested_group_i
     )
 
     async with database.read_session() as session:
-        resolved = await resolve_skill_group_grant_reader(session, group.group_id)
-        assert resolved is not None
-        current_group, reader = resolved
-        assert current_group == group
-        grants = await reader.list_for_group(group.instance_id)
-        assert await reader.list_for_group(other.instance_id) == ()
-
+        assert await read_skill_grants(
+            session, AgentGrantTarget(kind="agent", agent_id=group.instance_id),
+            registry=DEFAULT_TARGET_REGISTRY,
+        ) == ()
+        grants = await read_skill_grants(
+            session, GroupGrantTarget(kind="group", instance_id=group.instance_id),
+            registry=DEFAULT_TARGET_REGISTRY,
+        )
+    assert await service.list_for_group(other) == (SkillRef(source_id=source.id, name="triage"),)
     assert grants == tuple(
-        GroupGrant[SkillResource, SkillAction](
-            group_instance_id=group.instance_id,
+        Grant[SkillResource, SkillAction](
+            target=GroupGrantTarget(kind="group", instance_id=group.instance_id),
             resource=SkillResource(kind="skill", source_id=source.id, name=name),
             action="use",
         )
@@ -60,7 +64,7 @@ async def test_legacy_reader_lists_ordered_grants_for_only_the_requested_group_i
 
 
 @pytest.mark.asyncio
-async def test_legacy_reader_ignores_orphan_grants_for_unregistered_instances(
+async def test_group_service_ignores_orphan_grants_for_unregistered_instances(
     database: Database,
 ) -> None:
     source = await configure_skill_source(database)
@@ -70,20 +74,20 @@ async def test_legacy_reader_ignores_orphan_grants_for_unregistered_instances(
     unregistered_ids = (group.instance_id, uuid4().hex)
     async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
         for instance_id in unregistered_ids:
-            orphan = SkillGroupGrantRow(
-                source_id=str(source.id),
-                skill_name="review",
-                group_instance_id=instance_id,
+            orphan = GrantRow(
+                target_kind="group",
+                target_id=instance_id,
+                resource_kind="skill",
+                resource_scope=str(source.id),
+                resource_key=canonical_resource_key(SkillResource(kind="skill", source_id=source.id, name="review")),
+                action="use",
             )
             await session.upsert(
-                SKILL_GROUP_GRANT_TABLE, UpsertCommand(key=orphan, row=orphan)
+                GRANT_TABLE, UpsertCommand(key=orphan.key(), row=orphan)
             )
 
-    async with database.read_session() as session:
-        resolved = await resolve_skill_group_grant_reader(session, group.group_id)
-        assert resolved is not None
-        current_group, resolved_reader = resolved
-        assert current_group == replacement
-        for instance_id in unregistered_ids:
-            assert await resolved_reader.list_for_group(instance_id) == ()
-        assert await resolved_reader.list_for_group(replacement.instance_id) == ()
+    service = DatabaseSkillGrantService(database, registry=DEFAULT_TARGET_REGISTRY)
+    for instance_id in unregistered_ids:
+        stale = GroupInstance(group_id=group.group_id, instance_id=instance_id)
+        assert await service.list_for_group(stale) is SkillGrantFailure.GROUP_NOT_FOUND
+    assert await service.list_for_group(replacement) == ()

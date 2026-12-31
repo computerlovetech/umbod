@@ -1,12 +1,10 @@
 from typing import Literal
 
-from pydantic import ConfigDict, Field, ValidationInfo, field_validator
+from pydantic import ConfigDict, Field, model_validator
 
 from umbod.core.administrator.connector_configuration import (
-    ConfigurationRejected, ConfigurationResult, ConnectorConfigurableState, ConnectorDesiredState,
-)
-from umbod.core.administrator.connector_configuration.models import (
-    ConnectorReference, ManagedDesiredState,
+    AdministratorPrincipal, ConfigurationRejected, ConfigurationResult, ConnectorConfigurableState,
+    ConnectorDesiredState, ConnectorReference,
 )
 from umbod.core.administrator.models import InventoryReference, SdkReference
 from umbod.core.capabilities.descriptions.domain import CAPABILITY_DESCRIPTION_MAX_LENGTH
@@ -16,7 +14,6 @@ from umbod.mcp.administrator.operation_results import InspectedConnector, SdkSta
 from umbod.mcp.administrator.publication import publication_blocked
 from umbod.mcp.administrator.registry import Interaction, change, inspect
 from umbod.mcp.responses.progress import operation_rejected_before_work, operation_started
-from umbod.core.administrator.connector_configuration import AdministratorPrincipal
 from umbod.mcp.administrator.services import AdministratorServices
 from umbod.mcp.connector_setup_inspection import ExistingDownstreamSetup, PersonalDownstreamSetup
 from umbod.core.connectors.setup import SetupFailure
@@ -45,18 +42,7 @@ class UpdateConnector(OperationInput):
     model_config = ConfigDict(json_schema_extra={
         "if": {"properties": {"connector": {"properties": {"connector_kind": {"const": "sdk"}}}}},
         "then": {"properties": {"desired_state": {"properties": {"operations": {
-            "uniqueItems": True,
-            "items": {
-                "if": {"properties": {"operation": {"const": "update_group_permissions"}}},
-                "then": {"required": ["instance_id", "capabilities"], "not": {"required": ["connector_status"]}},
-            },
-            "allOf": [
-                {"contains": {"properties": {"operation": {"enum": operations}}}, "minContains": 0, "maxContains": 1}
-                for operations in (["set_capability_description", "use_system_capability_description"], ["set_tool_exposure"])
-            ],
-        }}}}},
-        "else": {"properties": {"desired_state": {"properties": {"operations": {
-            "items": {"not": {"required": ["instance_id"]}},
+            "items": {"properties": {"patch": {"properties": {"connectors": {"maxItems": 0}}}}},
         }}}}},
     })
 
@@ -66,22 +52,18 @@ class UpdateConnector(OperationInput):
     connector: InventoryReference = Field(
         description="Exact connector kind and ID returned by list_connectors."
     )
-    desired_state: ConnectorDesiredState | ManagedDesiredState = Field(
-        description="SDK changes may combine capability activation and tool invocation policy, one connector description change, "
-        "one exposure policy and individual group permissions. SDK update_group_permissions needs group_id, "
-        "instance_id from read_group_grants and nonempty capabilities (capability_kind, capability_key, status); no connector_status. "
-        "Use capability keys and revisions from inspection. "
-        "Do not repeat a target within an operation type, combine description override and restore, "
-        "or submit more than one permission patch per group. Omit operations or pass an empty list "
-        "to read the current configuration without changing it."
+    desired_state: ConnectorDesiredState = Field(
+        description="Use at most one patch_group_grant per group with its exact group_id and instance_id from "
+        "read_group_grants. Every patch_connectors target must use the enclosing connector_id. No wildcards. "
+        "SDK connectors support individual capabilities and exposure changes only. Use one exposure revision "
+        "for all groups. Do not repeat targets or combine description override and restore."
     )
 
-    @field_validator("desired_state", mode="before")
-    @classmethod
-    def validate_desired_state(cls, value: object, info: ValidationInfo) -> ConnectorDesiredState | ManagedDesiredState:
-        if isinstance(info.data.get("connector"), SdkReference):
-            return ManagedDesiredState.model_validate(value)
-        return ConnectorDesiredState.model_validate(value)
+    @model_validator(mode="after")
+    def validate_desired_state(self) -> "UpdateConnector":
+        if not self.desired_state.matches(self.connector.connector_id, sdk=isinstance(self.connector, SdkReference)):
+            raise ValueError("Use the selected connector ID and grant SDK capabilities individually")
+        return self
 
 
 def _configuration(result: ConfigurationResult) -> ConnectorConfigurableState:
@@ -162,15 +144,11 @@ async def _publish(
 async def _update_connector(
     services: AdministratorServices, principal: AdministratorPrincipal, request: UpdateConnector,
 ) -> ConnectorConfigurableState | SdkState:
-    if isinstance(request.connector, SdkReference) and isinstance(request.desired_state, ManagedDesiredState):
-        state = await services.sdk.update(principal, request.connector, request.desired_state)
-    elif isinstance(request.connector, ConnectorReference) and isinstance(request.desired_state, ConnectorDesiredState):
-        state = _configuration(
-            await services.changes.update_connector_configuration(principal, request.connector, request.desired_state)
-        )
-    else:
-        raise ValueError("Desired state does not match connector kind")
-    return state
+    if isinstance(request.connector, SdkReference):
+        return await services.sdk.update(principal, request.connector, request.desired_state)
+    return _configuration(
+        await services.changes.update_connector_configuration(principal, request.connector, request.desired_state)
+    )
 
 
 OPERATIONS = (
@@ -183,9 +161,11 @@ OPERATIONS = (
            "Obtain explicit user intent for each of publication, activation and group access.",
            interaction=Interaction.REVERSIBLE,
            recovery="Check publication_state with admin_inspect read_connector_configuration before retrying. Do not retry automatically."),
-    change(_update_connector, "Use desired_state.operations. SDK changes can be combined atomically. "
-           "For SDK update_group_permissions use group_id and instance_id from read_group_grants and a nonempty "
-           "capabilities list with capability_kind, capability_key and status enabled or disabled. No connector-wide grants. "
+    change(_update_connector, "Use desired_state.operations to combine controls and grants atomically. "
+           "For each group use patch_group_grant with group_id and instance_id from read_group_grants and "
+           "patch.operation patch_connectors. Use the same connector_id in all changes, including sdk: for SDK. "
+           "Use permission_status enabled or disabled for connectors (downstream only) or individual capabilities "
+           "identified by capability_kind and capability_key. "
            "Stored group_permissions do not imply readiness, publication, activation or permission to invoke. "
            "For set_capability_activation use the inspected capability_kind and capability_key. Only tools support "
            "set_capability_invocation_policy (mode direct or ask, expected_revision from that tool's invocation_policy.revision). "
@@ -193,7 +173,8 @@ OPERATIONS = (
            f"set_capability_description requires plain text of at most {CAPABILITY_DESCRIPTION_MAX_LENGTH} characters as supplied. "
            "Surrounding whitespace is trimmed. The result must be nonblank and contain no Unicode control characters "
            "(Cc), including embedded tabs or newlines. "
-           "Use set_tool_exposure with expected_revision from exposure.revision and a full policy (mode, groups). "
+           "Use exposures with expected_revision from exposure.revision and mode, or inherit to clear one override. "
+           "Use the same revision for all groups. UploadedFile tools require direct mode. "
            "For overlapping tool grants, direct wins over deferred, then code_mode. Exposure does not change activation, grants or approval. "
            "Activation and policy changes may target the same tool.",
            interaction=Interaction.REVERSIBLE,

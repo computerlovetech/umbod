@@ -57,6 +57,12 @@ async def sdk_authoring_disabled_in_session(session: ReadSession) -> bool:
 
 
 async def save_settings_in_session(session: DatabaseSession, settings: SystemSettings) -> None:
+    if not settings.model_fields_set:
+        await session.delete(
+            SYSTEM_SETTINGS_TABLE,
+            DeleteQuery(Equals(SYSTEM_SETTINGS_KEY, _SINGLETON)),
+        )
+        return
     await session.upsert(
         SYSTEM_SETTINGS_TABLE,
         UpsertCommand(
@@ -97,13 +103,7 @@ class DatabaseSystemSettingsStore:
             ) as session:
                 current = await read_settings_in_session(session)
                 updated = _validate_settings_overrides(apply(current))
-                if updated.model_fields_set:
-                    await save_settings_in_session(session, updated)
-                else:
-                    await session.delete(
-                        SYSTEM_SETTINGS_TABLE,
-                        DeleteQuery(Equals(SYSTEM_SETTINGS_KEY, _SINGLETON)),
-                    )
+                await save_settings_in_session(session, updated)
         except (PersistenceBusyError, PersistenceDecodingError, PersistenceOperationError):
             failure = SettingsStorageUnavailable()
         else:

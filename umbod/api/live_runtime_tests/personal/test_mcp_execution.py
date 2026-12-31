@@ -1,6 +1,7 @@
 import asyncio
 import hashlib
 from contextlib import ExitStack, asynccontextmanager, contextmanager
+from functools import partial
 from collections.abc import AsyncIterator, Iterator
 import json
 import os
@@ -12,7 +13,7 @@ import httpx2
 import pytest
 from fastmcp import Client
 
-from tests.support.connector_grant_http import patch_connector_grants
+from live_runtime_tests.support.group_target import GroupTarget, group_target
 from live_runtime_tests.support.deletion import delete_downstream, delete_group
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.exposure import change_exposure, visible_search_matches
@@ -26,25 +27,26 @@ INITIAL_TOOLS = ("echo_owner", "exclusive_alice")
 @contextmanager
 def personal_clients(
     endpoints: RuntimeEndpoints, fixture: httpx2.Client, client_configuration: dict[str, Any] | None = None,
-) -> Iterator[tuple[httpx2.Client, httpx2.Client, str]]:
+) -> Iterator[tuple[httpx2.Client, httpx2.Client, str, GroupTarget]]:
     with httpx2.Client(
         base_url=endpoints.api_base_url, headers={"Authorization": f"Bearer {endpoints.bearer_token}"}, timeout=90,
     ) as alice, httpx2.Client(
         base_url=endpoints.api_base_url, headers={"Authorization": "Bearer " + os.environ["UMBOD_TEST_BEARER_TOKEN_B"]}, timeout=90,
     ) as bob:
+        target = group_target(alice, "admin")
         before = checked(fixture.get("/control"))
         created = checked(alice.post("/api/admin/connectors/mcp/personal-oauth", json={"metadata": {"display_name": "Controlled personal runtime", "capability_description": "Controlled TLS interoperability", "public_path": "/mcp/proxies/runtime-" + uuid4().hex[:20]}, "configuration": {"endpoint_url": ISSUER + "/mcp", "oauth_configuration": {"requested_scopes": ["read"], "client": client_configuration if client_configuration is not None else {"kind": "preconfigured_public", "issuer_url": ISSUER, "client_id": "kind-personal-client"}}}}), 201)
         connector_id = created["connector"]["connector_id"]
         try:
             assert_validated_setup(created)
             checked(alice.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish"))
-            grant_connector(alice, connector_id, "enabled")
+            grant_connector(alice, target, connector_id, "enabled")
             for client in (alice, bob):
                 checked(client.put(f"/api/me/connectors/mcp/{connector_id}/enablement", json={"enabled": True}))
             assert checked(fixture.get("/control")) == {**before, "metadata_requests": before["metadata_requests"] + 1}
-            yield alice, bob, connector_id
+            yield alice, bob, connector_id, target
         finally:
-            patch_connector_grants(alice, "admin", {
+            target.patch_connectors(alice, {
                 "connectors": [{"connector_id": connector_id, "permission_status": "disabled"}],
                 "capabilities": tool_grants(connector_id, "disabled", (*INITIAL_TOOLS, "post_invoice")),
             })
@@ -68,14 +70,14 @@ def tool_grants(connector_id: str, status: str, names: tuple[str, ...]) -> list[
     ]
 
 
-def grant_connector(client: httpx2.Client, connector_id: str, status: str) -> None:
-    patch_connector_grants(client, "admin", {
+def grant_connector(client: httpx2.Client, target: GroupTarget, connector_id: str, status: str) -> None:
+    target.patch_connectors(client, {
         "connectors": [{"connector_id": connector_id, "permission_status": status}],
     })
 
 
-def grant_tools(client: httpx2.Client, connector_id: str, status: str, *names: str) -> None:
-    patch_connector_grants(client, "admin", {"capabilities": tool_grants(connector_id, status, names)})
+def grant_tools(client: httpx2.Client, target: GroupTarget, connector_id: str, status: str, *names: str) -> None:
+    target.patch_connectors(client, {"capabilities": tool_grants(connector_id, status, names)})
 
 
 def authorize(
@@ -142,9 +144,9 @@ def activate(client: httpx2.Client, connector_id: str, status: str, *names: str)
     checked(client.put(url, json={"expected_revision": current["revision"], "operations": operations}))
 
 
-def enable_initial_tools(client: httpx2.Client, connector_id: str) -> None:
+def enable_initial_tools(client: httpx2.Client, target: GroupTarget, connector_id: str) -> None:
     activate(client, connector_id, "enabled", *INITIAL_TOOLS)
-    grant_tools(client, connector_id, "enabled", *INITIAL_TOOLS)
+    grant_tools(client, target, connector_id, "enabled", *INITIAL_TOOLS)
 
 
 def discovery_authorization_state(client: httpx2.Client, personal: str) -> str:
@@ -243,27 +245,27 @@ async def assert_private_inventory(client: Client[Any], owner: str, expected: tu
 
 
 async def assert_live_revocation(
-    alice: httpx2.Client, fixture: httpx2.Client, connector_id: str, a: Client[Any], b: Client[Any],
+    alice: httpx2.Client, target: GroupTarget, fixture: httpx2.Client, connector_id: str, a: Client[Any], b: Client[Any],
 ) -> None:
     name = await find_tool(a, "echo_owner")
-    for change in (activate, grant_tools):
-        change(alice, connector_id, "disabled", "echo_owner")
+    for change in (partial(activate, alice), partial(grant_tools, alice, target)):
+        change(connector_id, "disabled", "echo_owner")
         await denied(a, name, fixture)
         await denied(b, name, fixture)
         await wait_until_tool_hidden(a, name)
         await wait_until_tool_hidden(b, name)
-        change(alice, connector_id, "enabled", "echo_owner")
+        change(connector_id, "enabled", "echo_owner")
         assert await find_tool(a, "echo_owner") == name
         assert await find_tool(b, "echo_owner") == name
         await owner_result(a, name, "alice")
         await owner_result(b, name, "bob")
-    grant_connector(alice, connector_id, "disabled")
+    grant_connector(alice, target, connector_id, "disabled")
     await denied(a, name, fixture)
     await denied(b, name, fixture)
     await wait_until_tool_hidden(b, name)
     personal = f"/api/me/connectors/mcp/{connector_id}"
     assert alice.put(personal + "/enablement", json={"enabled": True}).status_code == 404
-    grant_connector(alice, connector_id, "enabled")
+    grant_connector(alice, target, connector_id, "enabled")
     assert await find_tool(a, "echo_owner") == name
     assert await find_tool(b, "echo_owner") == name
     await owner_result(a, name, "alice")
@@ -273,13 +275,13 @@ async def assert_live_revocation(
 @asynccontextmanager
 async def shared_tool(
     endpoints: RuntimeEndpoints, fixture: httpx2.Client,
-) -> AsyncIterator[tuple[httpx2.Client, httpx2.Client, str, Client[Any], Client[Any], str]]:
-    with personal_clients(endpoints, fixture) as (alice, bob, connector_id), ExitStack() as cleanup:
+) -> AsyncIterator[tuple[httpx2.Client, httpx2.Client, str, GroupTarget, Client[Any], Client[Any], str]]:
+    with personal_clients(endpoints, fixture) as (alice, bob, connector_id, target), ExitStack() as cleanup:
         for client, owner in ((alice, "alice"), (bob, "bob")):
             cleanup.callback(fixture.post, "/control", json={"owner": owner, "mode": "normal"})
             authorize(client, fixture, connector_id, owner)
             discover(client, connector_id)
-        enable_initial_tools(alice, connector_id)
+        enable_initial_tools(alice, target, connector_id)
         second = os.environ["UMBOD_TEST_MCP_B_URL"]
         alice_token = proxy_token(endpoints.mcp_url, endpoints.bearer_token, fixture)
         bob_token = proxy_token(second, os.environ["UMBOD_TEST_BEARER_TOKEN_B"], fixture)
@@ -288,7 +290,7 @@ async def shared_tool(
             assert await find_tool(b, "echo_owner") == name
             await owner_result(a, name, "alice")
             await owner_result(b, name, "bob")
-            yield alice, bob, connector_id, a, b, name
+            yield alice, bob, connector_id, target, a, b, name
 
 
 @pytest.mark.asyncio
@@ -297,7 +299,7 @@ async def test_switching_revision_rejects_cached_calls_only_for_the_superseded_i
     runtime_endpoints: RuntimeEndpoints, personal_provider: httpx2.Client,
 ) -> None:
     fixture = personal_provider
-    async with shared_tool(runtime_endpoints, fixture) as (alice, bob, connector_id, a, b, name):
+    async with shared_tool(runtime_endpoints, fixture) as (alice, bob, connector_id, _, a, b, name):
         checked(fixture.post("/control", json={"owner": "bob", "mode": "editorial"}))
         discover(bob, connector_id)
         await owner_result(b, name, "bob")
@@ -331,7 +333,7 @@ async def test_rediscovery_restores_unavailable_tool_without_new_approval_or_gra
     runtime_endpoints: RuntimeEndpoints, personal_provider: httpx2.Client,
 ) -> None:
     fixture = personal_provider
-    async with shared_tool(runtime_endpoints, fixture) as (alice, bob, connector_id, a, b, name):
+    async with shared_tool(runtime_endpoints, fixture) as (alice, bob, connector_id, target, a, b, name):
         checked(fixture.post("/control", json={"owner": "alice", "mode": "lose_echo"}))
         discover(alice, connector_id)
         await denied(a, name, fixture)
@@ -358,13 +360,13 @@ async def test_rediscovery_restores_unavailable_tool_without_new_approval_or_gra
         assert [candidate_name(item) for item in current if item["activation_status"] == "disabled"] == ["post_invoice"]
         activate(alice, connector_id, "enabled", "post_invoice")
         await denied(a, added, fixture)
-        grant_tools(alice, connector_id, "enabled", "post_invoice")
+        grant_tools(alice, target, connector_id, "enabled", "post_invoice")
         assert await find_tool(a, "post_invoice") == added
         await owner_result(a, added, "alice")
 
 
 @contextmanager
-def mapped_member(admin: httpx2.Client, connector_id: str) -> Iterator[tuple[httpx2.Client, str]]:
+def mapped_member(admin: httpx2.Client, connector_id: str) -> Iterator[tuple[httpx2.Client, GroupTarget]]:
     group = "sales-" + uuid4().hex[:12]
     groups = "/api/admin/groups"
     original = checked(admin.get(MAPPINGS))
@@ -376,7 +378,8 @@ def mapped_member(admin: httpx2.Client, connector_id: str) -> Iterator[tuple[htt
             "add": [{"external_value": "members", "group_id": group}],
         }))
         cleanup.callback(restore_mappings, admin, original, saved["revision"])
-        cleanup.callback(patch_connector_grants, admin, group, {
+        target = group_target(admin, group)
+        cleanup.callback(target.patch_connectors, admin, {
             "connectors": [{"connector_id": connector_id, "permission_status": "disabled"}],
             "capabilities": tool_grants(connector_id, "disabled", ("echo_owner",)),
         })
@@ -384,7 +387,7 @@ def mapped_member(admin: httpx2.Client, connector_id: str) -> Iterator[tuple[htt
             base_url=admin.base_url, timeout=30,
             headers={"Authorization": "Bearer " + os.environ["UMBOD_TEST_MEMBER_BEARER_TOKEN"]},
         ))
-        yield member, group
+        yield member, target
 
 
 async def search(client: Client[Any], operation: str) -> set[str]:
@@ -409,8 +412,8 @@ async def test_deferred_search_and_calls_require_independent_connector_and_tool_
 ) -> None:
     fixture = personal_provider
     with (
-        personal_clients(runtime_endpoints, fixture) as (admin, _, connector_id),
-        mapped_member(admin, connector_id) as (member, group),
+        personal_clients(runtime_endpoints, fixture) as (admin, _, connector_id, target),
+        mapped_member(admin, connector_id) as (member, sales_target),
         ExitStack() as cleanup,
     ):
         for owner in ("alice", "bob"):
@@ -419,11 +422,11 @@ async def test_deferred_search_and_calls_require_independent_connector_and_tool_
         authorize(admin, fixture, connector_id, "alice")
         discover(admin, connector_id)
         activate(admin, connector_id, "enabled", "echo_owner", "post_invoice")
-        grant_tools(admin, connector_id, "enabled", "echo_owner", "post_invoice")
-        patch_connector_grants(admin, group, {"capabilities": tool_grants(connector_id, "enabled", ("echo_owner",))})
+        grant_tools(admin, target, connector_id, "enabled", "echo_owner", "post_invoice")
+        sales_target.patch_connectors(admin, {"capabilities": tool_grants(connector_id, "enabled", ("echo_owner",))})
         personal = f"/api/me/connectors/mcp/{connector_id}"
         assert member.put(personal + "/enablement", json={"enabled": True}).status_code == 404
-        patch_connector_grants(admin, group, {"connectors": [{"connector_id": connector_id, "permission_status": "enabled"}]})
+        sales_target.patch_connectors(admin, {"connectors": [{"connector_id": connector_id, "permission_status": "enabled"}]})
         checked(member.put(personal + "/enablement", json={"enabled": True}))
         authorize(member, fixture, connector_id, "bob")
         discover(member, connector_id)
@@ -435,11 +438,8 @@ async def test_deferred_search_and_calls_require_independent_connector_and_tool_
             "expected_revision": current["revision"], "operations": [change],
         }).status_code == 403
         assert checked(admin.get(policy_url(connector_id))) == current
-        permissions = "/api/admin/permissions/group-grants"
-        params = {"group_id": group}
-        instance = admin.get(permissions, params=params).headers["Group-Instance"]
-        assert member.patch(permissions, params=params, headers={"Group-Instance": instance}, json={
-            "operation": "patch_connectors", "capabilities": tool_grants(connector_id, "enabled", ("post_invoice",)),
+        assert sales_target.request_connectors(member, {
+            "capabilities": tool_grants(connector_id, "enabled", ("post_invoice",)),
         }).status_code == 403
 
         url = runtime_endpoints.mcp_url
@@ -449,7 +449,7 @@ async def test_deferred_search_and_calls_require_independent_connector_and_tool_
             echo = await find_tool(sales, "echo_owner")
             posting = await find_tool(accounting, "post_invoice")
             await change_exposure(
-                admin, "downstream_mcp", connector_id, ("admin", group), "direct", "deferred", (sales, echo), (accounting, posting),
+                admin, "downstream_mcp", connector_id, (target, sales_target), "direct", "deferred", (sales, echo), (accounting, posting),
             )
             assert await wait_for_match(sales, "echo_owner") == echo
             assert await wait_for_match(accounting, "post_invoice") == posting
@@ -464,7 +464,7 @@ async def test_deferred_search_and_calls_require_independent_connector_and_tool_
             )
             assert denied_post.is_error
             assert checked(fixture.get("/control"))["forwarded"] == before
-            patch_connector_grants(admin, group, {"capabilities": tool_grants(connector_id, "disabled", ("echo_owner",))})
+            sales_target.patch_connectors(admin, {"capabilities": tool_grants(connector_id, "disabled", ("echo_owner",))})
             revoked = await sales.call_tool(
                 "execute_tool", {"tool_name": echo, "arguments": arguments}, raise_on_error=False,
             )
@@ -475,7 +475,7 @@ async def test_deferred_search_and_calls_require_independent_connector_and_tool_
                     await asyncio.sleep(0.25)
             assert echo not in {tool.name for tool in await sales.list_tools()}
             await change_exposure(
-                admin, "downstream_mcp", connector_id, ("admin", group), "deferred", "direct", (accounting, posting),
+                admin, "downstream_mcp", connector_id, (target, sales_target), "deferred", "direct", (accounting, posting),
             )
 
 
@@ -490,7 +490,7 @@ def test_issuer_bound_callback_accepts_absent_issuer_without_route_downgrade(
     runtime_endpoints: RuntimeEndpoints, personal_provider: httpx2.Client, metadata_mode: str,
 ) -> None:
     fixture = personal_provider
-    with personal_clients(runtime_endpoints, fixture) as (alice, _, connector_id), httpx2.Client(
+    with personal_clients(runtime_endpoints, fixture) as (alice, _, connector_id, _), httpx2.Client(
         base_url=runtime_endpoints.api_base_url, follow_redirects=False, timeout=30,
     ) as anonymous:
         before = checked(fixture.post("/control", json={"owner": "metadata", "mode": metadata_mode}))
@@ -535,7 +535,7 @@ async def wait_for_expiry(client: httpx2.Client, personal: str) -> None:
 async def expired_tool(
     endpoints: RuntimeEndpoints, fixture: httpx2.Client,
 ) -> AsyncIterator[tuple[httpx2.Client, str, Client[Any], str]]:
-    with personal_clients(endpoints, fixture) as (alice, _, connector_id):
+    with personal_clients(endpoints, fixture) as (alice, _, connector_id, target):
         token = proxy_token(endpoints.mcp_url, endpoints.bearer_token, fixture)
         async with mcp_client(endpoints.mcp_url, token) as client:
             checked(fixture.post("/control", json={"owner": "alice", "mode": "short_lived"}))
@@ -543,7 +543,7 @@ async def expired_tool(
                 authorize(alice, fixture, connector_id, "alice")
                 before = checked(fixture.get("/control"))
                 discover(alice, connector_id)
-                enable_initial_tools(alice, connector_id)
+                enable_initial_tools(alice, target, connector_id)
                 name = await find_tool(client, "echo_owner")
                 await wait_for_expiry(alice, f"/api/me/connectors/mcp/{connector_id}")
                 assert checked(fixture.get("/control"))["refreshes"] == before["refreshes"]
@@ -588,7 +588,7 @@ async def test_expired_first_explicit_load_renews_and_discovers_once(
     runtime_endpoints: RuntimeEndpoints, personal_provider: httpx2.Client,
 ) -> None:
     fixture = personal_provider
-    with personal_clients(runtime_endpoints, fixture) as (alice, _, connector_id):
+    with personal_clients(runtime_endpoints, fixture) as (alice, _, connector_id, _):
         checked(fixture.post("/control", json={"owner": "alice", "mode": "short_lived"}))
         try:
             authorize(alice, fixture, connector_id, "alice")
@@ -653,7 +653,7 @@ async def test_pre_dispatch_rejection_renews_and_continues_once(
     runtime_endpoints: RuntimeEndpoints, personal_provider: httpx2.Client,
 ) -> None:
     fixture = personal_provider
-    async with shared_tool(runtime_endpoints, fixture) as (_, _, _, client, _, name):
+    async with shared_tool(runtime_endpoints, fixture) as (_, _, _, _, client, _, name):
         before = checked(fixture.post("/control", json={"owner": "alice", "mode": "reject_once"}))
         await owner_result(client, name, "alice")
         after = assert_one_renewal(fixture, before, executions=1)
@@ -666,7 +666,7 @@ async def test_rejection_after_execution_reports_unknown_outcome_without_replay(
     runtime_endpoints: RuntimeEndpoints, personal_provider: httpx2.Client,
 ) -> None:
     fixture = personal_provider
-    async with shared_tool(runtime_endpoints, fixture) as (_, _, _, client, _, name):
+    async with shared_tool(runtime_endpoints, fixture) as (_, _, _, _, client, _, name):
         before = checked(fixture.post("/control", json={"owner": "alice", "mode": "reject_after_execution"}))
         result = await client.call_tool(name, {"message": "same-arguments"}, raise_on_error=False)
         assert result.is_error is True
@@ -690,12 +690,12 @@ def test_failed_refresh_requires_reconnect_without_provider_replay(
     runtime_endpoints: RuntimeEndpoints, personal_provider: httpx2.Client, mode: str, status: int,
 ) -> None:
     fixture = personal_provider
-    with personal_clients(runtime_endpoints, fixture) as (alice, _, connector_id):
+    with personal_clients(runtime_endpoints, fixture) as (alice, _, connector_id, target):
         try:
             checked(fixture.post("/control", json={"owner": "alice", "mode": "normal"}))
             authorize(alice, fixture, connector_id, "alice")
             discover(alice, connector_id)
-            enable_initial_tools(alice, connector_id)
+            enable_initial_tools(alice, target, connector_id)
             personal = f"/api/me/connectors/mcp/{connector_id}"
             health_url = personal + "/authorization"
             assert checked(alice.get(personal))["runtime_available"] is True
@@ -733,7 +733,7 @@ async def test_dynamic_confidential_registration_is_shared_across_users_and_work
     ) as alice_worker_b:
         initial = checked(fixture.post("/control", json={"owner": "metadata", "mode": metadata_mode}))
         try:
-            with personal_clients(runtime_endpoints, fixture, configuration) as (alice, bob, connector_id):
+            with personal_clients(runtime_endpoints, fixture, configuration) as (alice, bob, connector_id, target):
                 assert checked(fixture.get("/control")) == {**initial, "metadata_requests": initial["metadata_requests"] + 1}
                 personal = f"/api/me/connectors/mcp/{connector_id}"
                 policy = checked(alice.get(f"/api/admin/connectors/mcp/{connector_id}/personal-oauth"))
@@ -760,7 +760,7 @@ async def test_dynamic_confidential_registration_is_shared_across_users_and_work
                 assert after_refresh["registrations"] == after_alice["registrations"]
                 assert after_refresh["exchanges"] == before_refresh["exchanges"]
                 discover(alice, connector_id)
-                enable_initial_tools(alice, connector_id)
+                enable_initial_tools(alice, target, connector_id)
                 bob_selection = checked(bob.get(personal))
                 async with mcp_client(os.environ["UMBOD_TEST_MCP_B_URL"], alice_token) as a, mcp_client(runtime_endpoints.mcp_url, bob_token) as b:
                     name = await find_tool(a, "echo_owner")
@@ -803,7 +803,7 @@ async def test_personal_oauth_execution_is_owner_bound_and_rechecks_live_policy(
     )
     assert unauthorized_connectors.status_code == 401
     fixture = personal_provider
-    with personal_clients(runtime_endpoints, fixture) as (alice, bob, connector_id):
+    with personal_clients(runtime_endpoints, fixture) as (alice, bob, connector_id, target):
         initial_counters = checked(fixture.get("/control"))
         health_url = f"/api/me/connectors/mcp/{connector_id}/authorization"
         assert checked(alice.get(health_url)) == {"state": "not_authorized"}
@@ -823,7 +823,7 @@ async def test_personal_oauth_execution_is_owner_bound_and_rechecks_live_policy(
             await assert_private_inventory(a, "alice", ())
             activate(bob, connector_id, "enabled", *INITIAL_TOOLS)
             await assert_private_inventory(a, "alice", ())
-            grant_tools(bob, connector_id, "enabled", *INITIAL_TOOLS)
+            grant_tools(bob, target, connector_id, "enabled", *INITIAL_TOOLS)
             assert checked(alice.get(f"/api/me/connectors/mcp/{connector_id}"))["runtime_available"] is True
             assert checked(bob.get(f"/api/me/connectors/mcp/{connector_id}"))["runtime_available"] is False
             name = await find_tool(a, "echo_owner")
@@ -843,7 +843,7 @@ async def test_personal_oauth_execution_is_owner_bound_and_rechecks_live_policy(
             shared = candidates(alice, connector_id)
             assert sorted(map(candidate_name, shared)) == sorted(INITIAL_TOOLS)
             assert all(item["activation_status"] == "enabled" for item in shared)
-            await assert_live_revocation(alice, fixture, connector_id, a, b)
+            await assert_live_revocation(alice, target, fixture, connector_id, a, b)
             refresh_url = health_url + "/refresh"
             before_refresh = checked(fixture.get("/control"))
             assert checked(alice.get(health_url))["refresh_supported"] is True

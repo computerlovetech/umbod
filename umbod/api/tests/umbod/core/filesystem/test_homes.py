@@ -3,6 +3,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from tests.support.explicit_group_grants import register_group_instance
 from umbod.core.callers import AuthenticationProvenance, CallerSnapshot, UnavailableSubject
 from umbod.core.filesystem import (
     AccessGrant, NodeKind, NodeMetadata, NodeUpdate, Ownership, Permission, Principal, PrincipalType,
@@ -113,6 +114,7 @@ async def test_explicit_recursive_group_grant_never_discloses_home(
     database = filesystem_runtime.database
     home = await create_filesystem_homes(database=database, resolver=VerifiedIdentityResolver()).get_or_provision(snapshot("alice", "issuer", ()))
     policies = create_access_control_driver(database=database)
+    await register_group_instance(database, "administrators")
     await policies.add_grant(AccessGrant(
         node_id=ROOT_ID, principal=Principal(type=PrincipalType.GROUP, issuer="issuer", id="administrators"),
         permissions=set(Permission), recursive=True,

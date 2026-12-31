@@ -3,7 +3,7 @@ from uuid import UUID
 
 from pydantic import JsonValue
 
-from umbod.core.group_grants import GrantResource, GroupGrant
+from umbod.core.group_grants import GrantResource, Grant
 
 from .models import NodeId
 
@@ -39,7 +39,7 @@ class FilesystemNamespaceResource(GrantResource):
 
 
 FilesystemGrantAction = Literal["discover", "read", "write", "delete", "share"]
-FilesystemNodeGroupGrant = GroupGrant[FilesystemNodeResource, FilesystemGrantAction]
-FilesystemNamespaceGroupGrant = GroupGrant[
+FilesystemNodeGroupGrant = Grant[FilesystemNodeResource, FilesystemGrantAction]
+FilesystemNamespaceGroupGrant = Grant[
     FilesystemNamespaceResource, FilesystemGrantAction
 ]

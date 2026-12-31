@@ -13,6 +13,8 @@ from tests.umbod.infrastructure.persistence.review_upgrade import V6_REVIEWS, as
 from umbod.infrastructure.persistence.schema_preparation import APPLICATION_PERSISTENCE_TABLES
 from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.infrastructure.persistence.migrations import apply_migrations
+from umbod.infrastructure.persistence.migrations.grant_scopes import SCOPED_TABLES
+from umbod.infrastructure.persistence.sqlite.grant_targets import current_grant_ddl
 from umbod.infrastructure.persistence.sqlite.migrations import SQLiteMigrationHistory
 from umbod.infrastructure.persistence.sqlite.baseline import V1_INDEXES, V1_TABLES
 from umbod.infrastructure.persistence.sqlite.compiler import SQLiteCompiler
@@ -50,9 +52,15 @@ def test_migrations_match_compiled_application_tables_except_sqlite_specific_def
         "connector_deletion_reviews", "administrator_action_reviews"
     ).replace("connector_id", "target_key")
     statements = {*V1_TABLES, V3_SUBSCRIPTION_GRANTS, V4_SKILL_SOURCE_SETUPS, V5_PERSONAL_TOOL_CATALOGUE, V5_DATA_MIGRATIONS, reviews, *V8_INSTALLED_CONNECTORS, V11_WEBHOOKS, V12_BOUNDARIES}
-    grants = next(statement for statement in statements if '"mcp_group_capability_permissions"' in statement)
-    statements.remove(grants)
-    statements.add(grants.replace('PRIMARY KEY', '"grant_id" TEXT NOT NULL, PRIMARY KEY'))
+    credentials = next(statement for statement in statements if '"agent_credentials"' in statement)
+    statements.remove(credentials)
+    statements.add(credentials.replace('"group_instance_id" TEXT NOT NULL, ', ""))
+    for name in ("explicit_group_grants", "mcp_group_capability_permissions", "skill_group_grants"):
+        statements.remove(next(statement for statement in statements if f'"{name}"' in statement))
+    statements.update(
+        current_grant_ddl(table).replace("CREATE TABLE", "CREATE TABLE IF NOT EXISTS")
+        for table in SCOPED_TABLES
+    )
     for name in HISTORICAL_ROWS:
         statement, = (ddl for ddl in statements if ddl.startswith(f'CREATE TABLE IF NOT EXISTS "{name}" '))
         statements.remove(statement)
@@ -87,7 +95,8 @@ async def test_migrate_commits_all_application_tables_and_indexes_once(tmp_path:
         "downstream_mcp_connector_definitions_public_path_uq",
         "messaging_events_type_sequence_idx",
         "mcp_permission_groups_instance_id_uq",
-        "explicit_group_grants_resource_idx",
+        "explicit_grants_resource_idx",
+        "explicit_grants_scope_idx",
         "skill_source_setups_key_uq",
         "administrator_action_reviews_target_idx",
         "messaging_webhooks_expiry_idx",
@@ -220,7 +229,6 @@ async def test_readiness_does_not_recreate_missing_objects_after_v1(tmp_path: Pa
     preparation = SQLiteCurrentSchemaPreparation(database)
     await preparation.migrate()
     with closing(sqlite3.connect(path)) as connection, connection:
-        connection.execute("DROP TABLE skill_group_grants")
         connection.execute("DROP TABLE messaging_checkpoints")
         connection.execute("DROP INDEX personal_usage_events_day_idx")
 

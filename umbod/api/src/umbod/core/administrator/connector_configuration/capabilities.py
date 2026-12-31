@@ -42,16 +42,14 @@ from .capability_mutation import (
     CapabilityMutation,
     MutationFailure,
     exposure_key,
-    validate_direct_tools,
 )
 from .models import (
     CapabilityDescriptionState,
     CapabilityPatch,
     SetCapabilityActivation,
     SetCapabilityInvocationPolicy,
-    SetToolExposure,
 )
-from .results import ConfigurationError, ConfigurationRejected
+from .results import rejected
 
 type Section = Literal["tools", "prompts", "resources", "description", "exposure"]
 
@@ -144,17 +142,14 @@ class CapabilityManagement:
         targets = {(op.capability_kind, op.capability_key) for op in changes}
         sections = {"tool": "tools", "prompt": "prompts", "resource": "resources", "resource_template": "resources"}
         required = {sections[kind] for kind, _ in targets}
-        exposures = tuple(op for op in patch.operations if isinstance(op, SetToolExposure))
-        if exposures:
-            required.add("exposure")
-        if len(changes) + len(exposures) != len(patch.operations):
+        if len(changes) != len(patch.operations):
             required.add("description")
         include = selection.include | required
         reviewed: ManagedCapabilityChange | Literal["not_required"] = "not_required"
-        if selection.kind == "sdk" and (changes or exposures):
+        if selection.kind == "sdk" and changes:
             candidate = await self.validate_sdk(UUID(selection.connector_id), changes)
             if isinstance(candidate, SdkCapabilitiesNotFound):
-                return _reject("capability_not_found", "Connector capability not found")
+                return rejected("capability_not_found", "Connector capability not found")
             reviewed = candidate
             declarations = CapabilityDeclarations()
             if "description" in include:
@@ -163,10 +158,7 @@ class CapabilityManagement:
         else:
             declarations = await self.catalog.declarations(selection.kind, selection.connector_id, include)
             if targets - declarations.identities:
-                return _reject("capability_not_found", "Connector capability not found")
-        invalid = validate_direct_tools(declarations.requires_direct_tools, exposures)
-        if invalid is not None:
-            return invalid
+                return rejected("capability_not_found", "Connector capability not found")
         publish = await self._publish_tool_events(selection, changes)
 
         async def result(session: DatabaseSession) -> Capabilities:
@@ -217,7 +209,3 @@ class CapabilityManagement:
             enables_capabilities=any(isinstance(op, SetCapabilityActivation) and op.activation_status == "enabled" for op in changes),
             changes_policy=any(isinstance(op, SetCapabilityInvocationPolicy) for op in changes),
         )
-
-
-def _reject(code: str, message: str) -> ConfigurationRejected:
-    return ConfigurationRejected(error=ConfigurationError(code=code, message=message))

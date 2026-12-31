@@ -3,6 +3,7 @@ from uuid import uuid4
 
 import pytest
 
+from tests.support.filesystem.namespaces import namespace_access
 from umbod.core.callers import CallerSnapshot
 from umbod.core.filesystem import AccessGrant, MissingNode, Node, NodeId, NodeKind, Ownership, Permission, Principal, PrincipalType, RootParent
 from umbod.core.filesystem.authorization import PermissionDenied, VerifiedIdentityResolver
@@ -10,7 +11,7 @@ from umbod.core.filesystem.authorization.discovery import EffectivePermissionEva
 from umbod.core.filesystem.authorization.service import resolved_permissions
 from umbod.core.filesystem.models import DirectoryInheritance
 from umbod.core.filesystem.namespace import ROOT_ID
-from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceGroupAccess
+from umbod.core.filesystem.namespaces import CreateSharedNamespace
 from umbod.core.groups.models import RegisterGroup
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.filesystem.ports import NodeReader
@@ -46,6 +47,7 @@ async def test_nearest_boundary_resets_namespace_and_recursive_grants_in_both_or
     nested = await context.creation.create_directory_with_inheritance(caller(), folder.id, "nested", metadata(), DirectoryInheritance.INDEPENDENT)
     owned = await context.creation.create_file(caller(), nested.id, "owned", metadata())
     await context.policies.set_owner(Ownership(node_id=owned.id, owner=principal("bob")))
+    await create_group_management(context.database).register_group(RegisterGroup(group_id="editors"))
     group = Principal(type=PrincipalType.GROUP, issuer="issuer", id="editors")
     for recipient in (principal("bob"), group):
         await context.policies.add_grant(AccessGrant(node_id=outer.id, principal=recipient, permissions=set(Permission), recursive=True))
@@ -154,7 +156,7 @@ async def test_three_owners_and_overlapping_writer_groups_have_only_local_tree_r
     groups = ("team", "editors")
     await create_group_management(context.database).register_group(RegisterGroup(group_id="editors"))
     namespace = await create_filesystem_namespace_management(database=context.database, issuer="issuer").create(
-        CreateSharedNamespace(name="Team folders", groups=[NamespaceGroupAccess(group_id=g, access="read_write") for g in groups]),
+        CreateSharedNamespace(name="Team folders", access_changes=[await namespace_access(context.database, g, "read_write") for g in groups]),
     )
     parent = await context.creation.create_directory(caller(), namespace.root_node_id, "ordinary", metadata())
     members = {"alice": ("team",), "bob": ("editors",), "carol": groups}

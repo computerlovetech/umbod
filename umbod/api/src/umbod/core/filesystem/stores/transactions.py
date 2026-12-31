@@ -4,10 +4,9 @@ from contextlib import asynccontextmanager
 from umbod.core.persistence import Database, TransactionMode
 
 from ..transactions import FilesystemReadSession, FilesystemSession
-from ..errors import StorageFailure
 from .access_control import SessionAccessControl, SessionAccessReader
 from .namespace import SessionNamespace, SessionNodeReader
-from .session import storage_session
+from .session import storage_errors, storage_session
 
 
 class DatabaseFilesystemTransactions:
@@ -16,13 +15,9 @@ class DatabaseFilesystemTransactions:
 
     @asynccontextmanager
     async def read(self) -> AsyncIterator[FilesystemReadSession]:
-        try:
+        with storage_errors("Filesystem access read failed"):
             async with self._database.read_session() as session:
                 yield FilesystemReadSession(SessionNodeReader(session), SessionAccessReader(session))
-        except StorageFailure:
-            raise
-        except Exception as error:
-            raise StorageFailure("Filesystem access read failed") from error
 
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[FilesystemSession]:

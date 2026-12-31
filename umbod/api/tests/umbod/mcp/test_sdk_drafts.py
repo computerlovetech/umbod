@@ -61,8 +61,7 @@ from umbod.core.connectors.sdk.managed.schema import (
 )
 from umbod.core.connectors.sdk.setup import create_sdk_setup, http_approvals, SdkSetupService, PrepareSetup, Ready, SetupFailure, SetupResult, utc_now
 from umbod.core.diagnostics import ApplicationFailureKind
-from umbod.core.groups.models import RegisterGroup
-from umbod.core.groups.stores.composition import create_group_management
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from tests.support.sdk_revision_application import mark_configuration_ready
 from umbod.core.connectors.sdk.managed.revision_application import PreparedRevisionSwitch, RevisionApplyError, RevisionApplyErrorCode
 from umbod.core.connectors.sdk.managed.revision_application_store import DatabaseRevisionApplicationStore
@@ -576,11 +575,16 @@ async def _assert_authoring_denied(client: Client, calls: dict[str, dict[str, st
 async def test_shared_mcp_hides_draft_authoring_from_authenticated_agent_credentials(monkeypatch: pytest.MonkeyPatch) -> None:
     async with draft_harness(monkeypatch, surface="public") as harness:
         await harness.set_enabled(True)
-        await create_group_management(harness.database).register_group(RegisterGroup(group_id="umbod-admins"))
-        credentials = create_agent_credential_service(harness.database, AdministratorAccess("umbod-admins"))
+        membership = await register_group_instance(harness.database, "umbod-admins")
+        credentials = create_agent_credential_service(harness.database, AdministratorAccess("umbod-admins"), registry=DEFAULT_TARGET_REGISTRY)
+        principal = AdministratorPrincipal(memberships=("umbod-admins",))
         issued = await credentials.create(
-            AdministratorPrincipal(memberships=("umbod-admins",)),
-            CreateAgent(display_name="Automation", group_id="umbod-admins", expires_at=datetime.now(UTC) + timedelta(hours=1)),
+            principal,
+            CreateAgent(
+                display_name="Automation",
+                memberships=(membership,),
+                expires_at=datetime.now(UTC) + timedelta(hours=1),
+            ),
         )
         async with harness.connect(issued.token.get_secret_value()) as client:
             assert not _NAMES.intersection(tool.name for tool in await client.list_tools())
@@ -1048,10 +1052,21 @@ _ASK = {
 }
 _OVERRIDE = {"operation": "set_capability_description", "description": "Review probes", "expected_revision": 0}
 _RESTORE = {"operation": "use_system_capability_description", "expected_revision": 1}
-_EXPOSE = {
-    "operation": "set_tool_exposure", "expected_revision": 0,
-    "policy": {"mode": "direct", "groups": {"team": {"mode": "deferred"}}},
-}
+_EXPOSED = {"mode": "direct", "groups": {"team": {"mode": "deferred"}}}
+
+
+def _group_patch(group: dict[str, Any], **changes: object) -> dict[str, Any]:
+    return {
+        "operation": "patch_group_grant", "group_id": group["group_id"], "instance_id": group["instance_id"],
+        "patch": {"operation": "patch_connectors", **changes},
+    }
+
+
+def _exposure(state: dict[str, Any], revision: int, mode: str) -> dict[str, Any]:
+    group, = state["group_permissions"]
+    return _group_patch(group, exposures=[{
+        "connector_id": state["connector"]["connector_id"], "expected_revision": revision, "mode": mode,
+    }])
 
 
 async def test_admin_mcp_enables_only_the_exact_prompt_and_template(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1150,12 +1165,12 @@ async def test_sdk_mixed_patch_reports_changes_and_stale_edit_recovery(
     async with _sdk_configuration(monkeypatch) as config:
         before = await config.inspect()
         prior_events = await config.events.list_after(0, 100)
-        changed = await config.patch(_ENABLE, _ASK, _OVERRIDE, _EXPOSE)
+        changed = await config.patch(_ENABLE, _ASK, _OVERRIDE, _exposure(before, 0, "deferred"))
         assert changed["capabilities"] == [{
             **before["capabilities"][0], "activation_status": "enabled", "invocation_policy": {"mode": "ask", "revision": 1},
         }]
         assert changed["capability_description"] == {"state": "overridden", "description": "Review probes", "revision": 1}
-        assert changed["exposure"] == {"revision": 1, "policy": _EXPOSE["policy"]}
+        assert changed["exposure"] == {"revision": 1, "policy": _EXPOSED}
         current = await config.inspect()
         assert current == {**before, **changed}
         assert current["publication_state"] == "published"
@@ -1168,12 +1183,12 @@ async def test_sdk_mixed_patch_reports_changes_and_stale_edit_recovery(
         ]
         reverse = [
             {**_ENABLE, "activation_status": "disabled"}, {**_ASK, "mode": "direct", "expected_revision": 1},
-            _RESTORE, {**_EXPOSE, "policy": before["exposure"]["policy"], "expected_revision": 1},
+            _RESTORE, _exposure(before, 1, "inherit"),
         ]
         for index, code in ((1, "revision_conflict"), (3, "tool_exposure_revision_conflict")):
             with subtests.test(stale=reverse[index]["operation"]):
                 operations = reverse.copy()
-                operations[index] = {**operations[index], "expected_revision": 0}
+                operations[index] = _ASK | {"mode": "direct"} if index == 1 else _exposure(before, 0, "inherit")
                 guidance = _failure(await config.apply({"operations": operations}))
                 assert guidance["error"]["code"] == code
                 assert guidance["recovery"]["retry"] == "inspect_before_retry"
@@ -1195,20 +1210,37 @@ async def test_sdk_group_changes_share_one_commit_and_report_exact_assignments(
             assert capability == {"capability_kind": "tool", "capability_key": "probe", "status": "disabled"}
             grants.append({**group, "capabilities": [{**capability, "status": "enabled"}]})
         assert [grant["group_id"] for grant in grants] == ["team", "writers"]
-        patches = [{"operation": "update_group_permissions", **grant} for grant in grants]
-        operations = [_ENABLE, _ASK, _OVERRIDE, _EXPOSE, *patches]
+        connector_id = config.connector["connector_id"]
+        capability_change = {
+            "connector_id": connector_id, "capability_kind": "tool", "capability_key": "probe", "permission_status": "enabled",
+        }
+        modes = {"team": "deferred", "writers": "code_mode"}
+
+        def patches(revision: int) -> list[dict[str, Any]]:
+            return [
+                _group_patch(grant, capabilities=[capability_change], exposures=[{
+                    "connector_id": connector_id, "expected_revision": revision, "mode": modes[grant["group_id"]],
+                }])
+                for grant in grants
+            ]
+
+        first, second = patches(0)
+        operations = [_ENABLE, _ASK, _OVERRIDE, first, second]
         tool = next(tool for tool in await config.client.list_tools() if tool.name == APPLY)
         request = {"operation": "update_connector_configuration", "connector": config.connector}
         validator = Draft202012Validator(tool.input_schema)
         assert validator.is_valid({"request": {**request, "desired_state": {"operations": operations}}})
         for invalid in (
-            {**patches[0], "connector_status": "enabled"}, {**patches[0], "capabilities": []},
-            {key: value for key, value in patches[0].items() if key != "instance_id"},
+            {**first, "connector_status": "enabled"}, _group_patch(first, capabilities=[]),
+            {key: value for key, value in first.items() if key != "instance_id"},
+            {"operation": "update_group_permissions", **grants[0]},
+            {"operation": "set_tool_exposure", "expected_revision": 0, "policy": _EXPOSED},
         ):
             assert not validator.is_valid({"request": {**request, "desired_state": {"operations": [invalid]}}})
         previous = await config.events.list_after(0, 100)
         changed = await config.patch(*operations)
         assert changed["group_permissions"] == grants
+        assert changed["exposure"]["policy"] == {"mode": "direct", "groups": {key: {"mode": mode} for key, mode in modes.items()}}
         assert changed["capabilities"][0]["activation_status"] == "enabled"
         assert changed["capabilities"][0]["invocation_policy"] == {"mode": "ask", "revision": 1}
         assert changed["exposure"]["revision"] == changed["capability_description"]["revision"] == 1
@@ -1219,7 +1251,7 @@ async def test_sdk_group_changes_share_one_commit_and_report_exact_assignments(
             "connector.invocation_policy.changed", "mcp.group_permission.changed", "mcp.group_permission.changed",
             "mcp.provider_exposure.changed",
         ]
-        assert await config.patch(*patches) == changed
+        assert await config.patch(*patches(1)) == changed
         assert await config.events.list_after(0, 100) == events
 
 
@@ -1230,14 +1262,17 @@ async def test_sdk_batches_distinguish_invalid_arguments_from_missing_targets(
         before = await config.inspect()
         events = await config.events.list_after(0, 100)
         group, = before["group_permissions"]
-        grant = {"capability_kind": "tool", "capability_key": "probe", "status": "enabled"}
-        patch = {**group, "operation": "update_group_permissions", "capabilities": [grant]}
+        connector_id = config.connector["connector_id"]
+        grant = {"connector_id": connector_id, "capability_kind": "tool", "capability_key": "probe", "permission_status": "enabled"}
+        patch = _group_patch(group, capabilities=[grant])
         for operations, code in (
             ([_ASK, _ENABLE, patch, {**patch, "group_id": "missing"}], "group_instance_changed"),
             ([_ENABLE, {**_ENABLE, "capability_key": "unknown"}], "capability_not_found"),
             ([_OVERRIDE, _ENABLE, _ENABLE], "invalid_arguments"),
             ([_ASK, {**_OVERRIDE, "description": "   "}], "invalid_arguments"),
             ([_ASK, {**patch, "connector_status": "enabled"}], "invalid_arguments"),
+            ([_ASK, _group_patch(group, connectors=[{"connector_id": connector_id, "permission_status": "enabled"}])], "invalid_arguments"),
+            ([_ASK, _group_patch(group, capabilities=[{**grant, "connector_id": connector_id.removeprefix("sdk:")}])], "invalid_arguments"),
         ):
             with subtests.test(operations=operations):
                 guidance = _failure(await config.apply({"operations": operations}))
@@ -1257,8 +1292,8 @@ async def test_unsupported_sdk_runtime_allows_idempotent_disable_without_losing_
             guidance = _failure(await config.apply({"operations": [operation]}))
             assert guidance["error"]["code"] == "sdk_runtime_conflict"
             assert "unsupported_deployment" in guidance["error"]["message"]
-        exposure_only = await config.patch(_EXPOSE)
-        assert exposure_only["exposure"] == {"revision": 1, "policy": _EXPOSE["policy"]}
+        exposure_only = await config.patch(_exposure(await config.inspect(), 0, "deferred"))
+        assert exposure_only["exposure"] == {"revision": 1, "policy": _EXPOSED}
         assert exposure_only["capabilities"][0]["activation_status"] == "enabled"
         for _ in range(2):
             result = await config.patch({**_ENABLE, "activation_status": "disabled"})
@@ -1292,15 +1327,15 @@ async def test_missing_authored_description_allows_inspection_exposure_and_atomi
         assert before["capability_description"] == enabled["capability_description"]
         assert before["capabilities"][0]["activation_status"] == "enabled"
 
-        exposed = await config.patch(_EXPOSE)
-        assert exposed["exposure"] == {"revision": 1, "policy": _EXPOSE["policy"]}
+        exposed = await config.patch(_exposure(before, 0, "deferred"))
+        assert exposed["exposure"] == {"revision": 1, "policy": _EXPOSED}
         assert exposed["capability_description"] == before["capability_description"]
         current = await config.inspect()
         assert current == {**before, **exposed}
 
         disable = {**_ENABLE, "activation_status": "disabled"}
         events = await config.events.list_after(0, 100)
-        stale = {**_EXPOSE, "policy": before["exposure"]["policy"]}
+        stale = _exposure(before, 0, "inherit")
         failure = _failure(await config.apply({"operations": [disable, stale]}))
         assert failure["error"]["code"] == "tool_exposure_revision_conflict"
         assert await config.inspect() == current
@@ -2179,7 +2214,7 @@ async def test_packaged_setup_links_to_workspace_and_ready_does_not_expose_bindi
         identifier = handoff["result"]["interaction_id"]
         assert handoff["result"]["review_url"] == f"http://127.0.0.1:3197/api/admin/action-reviews/{identifier}/review"
         assert tool_payload(await client.call_tool(APPLY, removal))["result"] == handoff
-        await create_action_reviews(harness.database).decide_gui(
+        await create_action_reviews(harness.database, registry=DEFAULT_TARGET_REGISTRY).decide_gui(
             UUID(identifier), ReviewActor(subject="reviewer", issuer="example"), ReviewDecision.APPROVE,
             operation="delete_sdk_target_binding",
         )
@@ -2222,8 +2257,8 @@ async def _assert_admin_without_setup(client: Client) -> None:
     assert _NAMES.isdisjoint(tools)
     inspections = _request_operations(tools[_INSPECT].input_schema)
     changes = _request_operations(tools[APPLY].input_schema)
-    assert "read_group_permissions" in inspections
-    assert "update_group_permissions" in changes
+    assert "read_group_grants" in inspections and "read_group_permissions" not in inspections
+    assert "patch_group_grant" in changes and "update_group_permissions" not in changes
     assert _SETUP_INSPECTIONS.isdisjoint(inspections)
     assert {"prepare_connector_setup", "check_connector_setup"}.isdisjoint(changes)
     assert "proposal" not in repr(changes["update_connector_configuration"])

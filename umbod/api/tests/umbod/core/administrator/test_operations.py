@@ -1,5 +1,4 @@
 from datetime import UTC, datetime
-from typing import cast
 from unittest.mock import AsyncMock
 from uuid import UUID
 
@@ -11,7 +10,7 @@ from umbod.core.administrator.connector_configuration import (
     ConnectorDesiredState,
     ConnectorReference,
 )
-from umbod.core.administrator.models import PatchGroupPermissions, SearchObservedUsers
+from umbod.core.administrator.models import SearchObservedUsers
 from umbod.core.administrator.access import AdministratorAccess, AdministratorAccessDenied
 from umbod.core.administrator.operations import (
     AdministratorChanges,
@@ -26,14 +25,7 @@ from umbod.core.filesystem.namespaces import (
 )
 from umbod.core.identity_directory.models import DirectoryScope, ObservedUser, UserPage
 from umbod.core.mcp_registry import RegistrySearch
-from umbod.core.permissions.domain import (
-    ConnectorCapabilityRef,
-    ConnectorPermissionUpdate,
-    GroupPermissionSet,
-    PermissionChangeResult,
-    PermissionStatus,
-    UpdateGroupPermissionsRequest,
-)
+from umbod.core.administrator.grants.patches import ConnectorGrantBatch
 
 
 ADMIN = AdministratorPrincipal(memberships=("ops",))
@@ -79,7 +71,6 @@ async def test_search_users_projects_profiles_without_raw_identity_fields() -> N
             claim="groups",
             query="Taylor",
             limit=20,
-            user_search_fields="profile",
         )
     )
     assert result.model_dump() == {
@@ -110,13 +101,8 @@ async def test_non_admin_cannot_trigger_discovery_or_mutation() -> None:
         issuer="https://issuer.example",
         permission_group_claim="groups",
     )
-    changes = AdministratorChanges(access, backend, backend, backend)
-    patch = PatchGroupPermissions(
-        group_id="Team",
-        connectors=(ConnectorPermissionUpdate("connector", "disabled"),),
-    )
-
-    inspection = AdministratorInspection(access, backend, backend)
+    changes = AdministratorChanges(access, backend, backend)
+    inspection = AdministratorInspection(access, backend)
     connector = ConnectorReference(connector_kind="downstream_mcp", connector_id="connector")
     operations = (
         discovery.list_connectors(denied),
@@ -127,19 +113,16 @@ async def test_non_admin_cannot_trigger_discovery_or_mutation() -> None:
         discovery.search_mcp_registry(denied, RegistrySearch(term="svelte")),
         discovery.list_namespaces(denied),
         inspection.read_connector_configuration(denied, connector),
-        inspection.read_group_permissions(denied, "Team"),
-        inspection.read_group_grants(denied, "Team", "all"),
         changes.update_connector_configuration(
             denied, connector, ConnectorDesiredState()
         ),
-        changes.update_group_permissions(denied, patch),
         changes.create_namespace(
-            denied, CreateSharedNamespace(name="Shared", groups=[])
+            denied, CreateSharedNamespace(name="Shared")
         ),
         changes.update_namespace(
             denied,
             UUID(int=1),
-            SaveSharedNamespace(name="Shared", groups=[], expected_revision=1),
+            SaveSharedNamespace(name="Shared", expected_revision=1),
         ),
     )
     for operation in operations:
@@ -149,77 +132,27 @@ async def test_non_admin_cannot_trigger_discovery_or_mutation() -> None:
     assert backend.mock_calls == []
 
 
-async def test_group_inspection_preserves_stale_direct_grants() -> None:
-    permissions = AsyncMock()
-    grants = GroupPermissionSet(
-        "Team ", (), (ConnectorCapabilityRef("removed", "tool", "oldTool"),)
-    )
-    permissions.list_group_permissions.return_value = grants
-    inspection = AdministratorInspection(
-        AdministratorAccess("ops"), AsyncMock(), permissions
-    )
-
-    assert await inspection.read_group_permissions(ADMIN, "Team ") == grants
-    permissions.list_group_permissions.assert_awaited_once_with("Team ")
-
-
-async def test_group_patch_preserves_exact_target_and_delegates_stale_revocation() -> (
-    None
-):
-    permissions = AsyncMock()
-    permissions.update_group_permissions.return_value = PermissionChangeResult(
-        "applied", "Team "
-    )
-    changes = AdministratorChanges(
-        AdministratorAccess("ops"), AsyncMock(), permissions, AsyncMock()
-    )
-    revocation = ConnectorPermissionUpdate("removed", "disabled")
-
-    result = await changes.update_group_permissions(
-        ADMIN, PatchGroupPermissions(group_id="Team ", connectors=(revocation,))
-    )
-
-    assert result.status == "applied"
-    permissions.update_group_permissions.assert_awaited_once_with(
-        UpdateGroupPermissionsRequest("Team ", (revocation,), ())
-    )
-
-
-@pytest.mark.parametrize(
-    "targets",
-    [
-        (),
-        (
-            ConnectorPermissionUpdate("same", "enabled"),
-            ConnectorPermissionUpdate("same", "disabled"),
-        ),
-    ],
-)
-async def test_group_patch_rejects_empty_or_duplicate_targets(
-    targets: tuple[ConnectorPermissionUpdate, ...],
+@pytest.mark.parametrize("targets, error", [
+    ([], "At least one"),
+    ([{"connector_id": "same", "permission_status": status} for status in ("enabled", "disabled")], "Duplicate"),
+    ([{"connector_id": "connector", "permission_status": "invalid"}], "permission_status"),
+])
+async def test_group_batch_rejects_empty_duplicate_or_invalid_targets(
+    targets: list[dict[str, str]], error: str,
 ) -> None:
-    with pytest.raises(ValidationError):
-        PatchGroupPermissions(group_id="Team", connectors=targets)
+    with pytest.raises(ValidationError, match=error):
+        ConnectorGrantBatch.model_validate({"operation": "patch_connectors", "connectors": targets})
 
 
-async def test_group_patch_rejects_invalid_status_on_existing_dataclass() -> None:
-    target = ConnectorPermissionUpdate("connector", cast(PermissionStatus, "invalid"))
-
-    with pytest.raises(ValidationError, match="Permission status"):
-        PatchGroupPermissions(group_id="Team", connectors=(target,))
-
-
-async def test_namespace_replacement_preserves_both_revisions_and_empty_assignments() -> (
-    None
-):
+async def test_namespace_edit_preserves_both_revisions_and_empty_changes() -> None:
     namespace_id = UUID(int=1)
     namespaces = AsyncMock()
     changes = AdministratorChanges(
-        AdministratorAccess("ops"), AsyncMock(), AsyncMock(), namespaces
+        AdministratorAccess("ops"), AsyncMock(), namespaces
     )
     command = SaveSharedNamespaceDescription(
         name="Shared",
-        groups=[],
+        access_changes=[],
         description="",
         expected_revision=2,
         expected_root_revision=5,

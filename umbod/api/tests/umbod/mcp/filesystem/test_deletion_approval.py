@@ -14,12 +14,20 @@ from fastmcp.client.transports import FastMCPTransport
 from mcp.shared.exceptions import MCPError, NoBackChannelError
 from mcp.types import CallToolResult, ElicitResult as WireElicitResult, InputRequiredResult
 
+from umbod.core.administrator.access import AdministratorAccess
+from umbod.core.administrator.connector_configuration.models import AdministratorPrincipal
+from umbod.core.agent_tokens import CreateAgent, RotateAgentCredential, create_agent_credential_service
 from umbod.core.callers import AuthenticationProvenance
+from umbod.core.credential_expiry import NeverExpires
+from umbod.core.filesystem.authorization.managed import ManagedFilesystemCaller
+from umbod.core.filesystem.browsing import NodeSummary
+from umbod.core.filesystem.target_grants import FilesystemGrantManagementService, NamespaceAssignment
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY, ManagedCredential
 from umbod.core.filesystem import (
-    ContentRef, MissingNode, OwnershipNotFound,
+    ContentRef, MissingNode, NodeMetadata, OwnershipNotFound,
 )
 from umbod.core.filesystem.deletion.service import DeletionService
-from umbod.core.system_settings import UpdateSystemSettings, create_system_settings_service
+from umbod.core.system_settings import UpdateMcpFilesystemSettings, UpdateSystemSettings, create_system_settings_service
 from umbod.infrastructure import create_access_control_driver, create_namespace_driver
 from tests.umbod.mcp.test_http_transport import HEADERS, initialize_session, rpc_result
 from umbod.mcp.http_transport import MAX_MCP_REQUEST_BODY_BYTES, create_mcp_http_app
@@ -271,6 +279,118 @@ async def test_nonboolean_wire_approval_cannot_delete(
     assert await namespace.get_node(UUID(node_id)) == before
     assert await policies.get_owner(UUID(node_id)) == owner
     assert await policies.list_grants(UUID(node_id)) == []
+    assert deletion_successes(filesystem) == []
+
+
+_ADMIN = AdministratorPrincipal(memberships=("admins",))
+_ACCESS = AdministratorAccess("admins")
+
+
+async def _managed_target(filesystem: FilesystemMcp, monkeypatch: pytest.MonkeyPatch) -> tuple[NodeSummary, Mock, Mock]:
+    policy = await shared_namespace(filesystem)
+    select_caller(filesystem, "alice", (policy.groups[0].group_id,))
+    node = await filesystem.services.creation().create_file(
+        filesystem.callers.capture(), policy.root_node_id, "target", NodeMetadata(content_type="text/plain", attributes={}),
+    )
+    credentials = create_agent_credential_service(filesystem.database, _ACCESS, registry=DEFAULT_TARGET_REGISTRY)
+    issued = await credentials.create(
+        _ADMIN, CreateAgent(display_name="Bot", memberships=(), expires_at=NeverExpires.NEVER),
+    )
+    verified = await credentials.verify_for_public_mcp(issued.token)
+    registry = DEFAULT_TARGET_REGISTRY
+    target = registry.target("agent", verified.agent_id)
+    grants = FilesystemGrantManagementService(filesystem.database, _ACCESS, "https://issuer", registry=registry)
+    current = await grants.read(_ADMIN, target)
+    await grants.replace(
+        _ADMIN, target, expected_etag=current.etag, enabled=True, node_shares_enabled=False,
+        direct=(NamespaceAssignment(namespace_id=policy.id, access="read_write"),),
+    )
+    capture = Mock(return_value=ManagedFilesystemCaller(
+        ManagedCredential(target, verified.credential_id, verified.audience), registry, "https://issuer",
+    ))
+    token = Mock(client_id="client")
+    monkeypatch.setattr(filesystem.callers, "capture", capture)
+    monkeypatch.setattr("umbod.mcp.filesystem.deletion.approval.get_access_token", lambda: token)
+    return node, capture, token
+
+
+async def _change_authority(filesystem: FilesystemMcp, change: str, capture: Mock, token: Mock) -> None:
+    if change == "client":
+        token.client_id = "another"
+    if change == "disabled":
+        await create_system_settings_service(filesystem.database).set_mcp_filesystem_enabled(
+            "administrator", UpdateMcpFilesystemSettings(mcp_filesystem_enabled=False),
+        )
+    if change in {"issuance", "revoked"}:
+        credentials = create_agent_credential_service(filesystem.database, _ACCESS, registry=DEFAULT_TARGET_REGISTRY)
+        caller = capture.return_value
+        target = caller.credential.target
+        rotated = await credentials.rotate(
+            _ADMIN, RotateAgentCredential(agent_id=target.target_id, expires_at=NeverExpires.NEVER),
+        )
+        if change == "issuance":
+            replacement = await credentials.verify_for_public_mcp(rotated.token)
+            capture.return_value = ManagedFilesystemCaller(
+                ManagedCredential(target, replacement.credential_id, replacement.audience), caller.registry, caller.issuer,
+            )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["legacy", "auto"])
+@pytest.mark.parametrize("change", ["none", "issuance", "revoked", "client", "disabled"])
+async def test_managed_confirmation_requires_the_same_active_issuance_and_client(
+    delete_validation_mcp: FilesystemMcp, monkeypatch: pytest.MonkeyPatch, mode: str, change: str,
+) -> None:
+    filesystem = delete_validation_mcp
+    node, capture, token = await _managed_target(filesystem, monkeypatch)
+    namespace = create_namespace_driver(database=filesystem.database)
+    before = await namespace.get_node(node.id)
+    prompts: list[str] = []
+
+    async def accept(*args: object) -> dict[str, bool]:
+        prompts.append(mode)
+        assert await namespace.get_node(node.id) == before
+        await _change_authority(filesystem, change, capture, token)
+        return {"value": True}
+
+    async with Client(filesystem.server, mode=mode, elicitation_handler=accept) as client:
+        result = await client.call_tool(
+            TOOL, {"node_id": str(node.id), "expected_revision": node.revision}, raise_on_error=False,
+        )
+    assert prompts == [mode]
+    if change == "none":
+        assert result.structured_content == {"node_id": str(node.id), "deleted": True}
+        with pytest.raises(MissingNode):
+            await namespace.get_node(node.id)
+    else:
+        denied = change == "revoked" or (change == "disabled" and mode == "auto")
+        expected = "filesystem_permission_denied" if denied else "filesystem_delete_approval_denied"
+        assert result.is_error and result.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == expected
+        assert await namespace.get_node(node.id) == before
+
+
+@pytest.mark.asyncio
+async def test_managed_decline_consumes_the_sealed_prompt_before_replay(
+    delete_validation_mcp: FilesystemMcp, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    filesystem = delete_validation_mcp
+    node, capture, _ = await _managed_target(filesystem, monkeypatch)
+    arguments = {"node_id": str(node.id), "expected_revision": node.revision}
+    async with Client(filesystem.server) as client:
+        pending = await client.session.call_tool(TOOL, arguments, allow_input_required=True)
+        assert isinstance(pending, InputRequiredResult)
+        assert pending.request_state.startswith("v1.")
+        assert capture.return_value.credential.credential_id not in pending.request_state
+        for answer in (WireElicitResult(action="decline"), WireElicitResult(action="accept", content={"value": True})):
+            result = await client.session.call_tool(
+                TOOL, arguments, request_state=pending.request_state,
+                input_responses={"filesystem_delete_approval": answer},
+            )
+            assert isinstance(result, CallToolResult) and result.is_error
+            guidance = result.meta["computerlove.tech/umbod"]["guidance"]
+            assert guidance["operation_state"] == "not_started"
+            assert guidance["error"]["code"] == "filesystem_delete_approval_denied"
+    assert (await create_namespace_driver(database=filesystem.database).get_node(node.id)).revision == node.revision
     assert deletion_successes(filesystem) == []
 
 

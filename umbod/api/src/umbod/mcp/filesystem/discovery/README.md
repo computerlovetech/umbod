@@ -7,4 +7,4 @@ description: "Instance-wide filesystem MCP availability with verified caller eli
 # Files
 
 - [__init__.py](./__init__.py) — Public filesystem visibility exports.
-- [authorization.py](./authorization.py) — Caller-specific tool and resource visibility and shared filesystem endpoint and settings checks for polling and webhook delivery.
+- [authorization.py](./authorization.py) — One inventory for direct and gateway routes, registered component provenance, bounded discovery checks and human-only event visibility.

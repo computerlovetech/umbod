@@ -1,12 +1,14 @@
+from typing import TYPE_CHECKING
 from uuid import UUID
 
-from umbod.core.callers import CallerSnapshot
-
 from ..errors import PolicyUnavailable
-from ..authorization import FilesystemIdentityResolver, PermissionDenied, UnresolvedIdentity
-from ..models import Permission
-from .models import CreateSharedNamespace, NamespaceDetails, NamespaceGroupAccess, NamespaceSummary, NamespaceWriteResult, SaveSharedNamespace, SaveSharedNamespaceDescription, SharedNamespaceView
+from .models import CreateNamespaceMetadata, NamespaceDetails, NamespaceGroupAccess, NamespaceSummary, NamespaceWriteResult, SaveNamespaceMetadata, SharedNamespaceView
 from .ports import NamespaceRegistry
+
+
+if TYPE_CHECKING:
+    from ..authorization.managed import FilesystemCaller
+    from ..authorization.ports import FilesystemIdentityResolver
 
 
 def shared_view(details: NamespaceDetails) -> SharedNamespaceView:
@@ -14,7 +16,7 @@ def shared_view(details: NamespaceDetails) -> SharedNamespaceView:
     return SharedNamespaceView(
         description=details.description, root_revision=details.root_revision,
         id=policy.id, root_node_id=policy.root_node_id, name=policy.name, revision=policy.revision,
-        groups=[NamespaceGroupAccess(group_id=grant.principal.id, access="read_write" if Permission.WRITE in grant.permissions else "read") for grant in policy.grants],
+        groups=[NamespaceGroupAccess(group_id=grant.principal.id, access=grant.access) for grant in policy.grants],
     )
 
 
@@ -23,15 +25,8 @@ class NamespaceService:
         self._registry = registry
         self._resolver = resolver
 
-    async def list(self, caller: CallerSnapshot) -> list[NamespaceSummary]:
-        identity = await self._resolver.resolve(caller)
-        if isinstance(identity, UnresolvedIdentity):
-            raise PermissionDenied()
-        personal = await self._registry.provision_personal(identity.user)
-        details = await self._registry.list()
-        selected = [entry for entry in details if entry.policy.id == personal.id or entry.policy.kind == "shared"]
-        selected.sort(key=lambda entry: (entry.policy.kind != "personal", entry.policy.name, str(entry.policy.id)))
-        return [NamespaceSummary(id=entry.policy.id, root_node_id=entry.policy.root_node_id, name=entry.policy.name, kind=entry.policy.kind, description=entry.description, permissions=entry.policy.permissions(identity.principals)) for entry in selected if Permission.DISCOVER in entry.policy.permissions(identity.principals)]
+    async def list(self, caller: FilesystemCaller) -> list[NamespaceSummary]:
+        return await self._registry.list_visible(caller, self._resolver)
 
 
 class NamespaceManagementService:
@@ -47,8 +42,8 @@ class NamespaceManagementService:
             raise PolicyUnavailable()
         return [shared_view(entry) for entry in sorted(details, key=lambda entry: (entry.policy.name, str(entry.policy.id)))]
 
-    async def create(self, command: CreateSharedNamespace) -> NamespaceWriteResult:
+    async def create(self, command: CreateNamespaceMetadata) -> NamespaceWriteResult:
         return await self._registry.create(command, self._issuer)
 
-    async def save(self, namespace_id: UUID, command: SaveSharedNamespace | SaveSharedNamespaceDescription) -> NamespaceWriteResult:
+    async def save(self, namespace_id: UUID, command: SaveNamespaceMetadata) -> NamespaceWriteResult:
         return await self._registry.save(namespace_id, command, self._issuer)

@@ -1,6 +1,18 @@
+from enum import Enum
+
 from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER
+from umbod.core.group_grants.registry import IdentityRegistrations, configured_identities
 
 from .app import AppConfig, RuntimeConfig
+
+
+class IdentitySource(Enum):
+    CONFIGURED = "configured"
+
+
+def application_identities(settings: AppConfig) -> IdentityRegistrations:
+    upstream = settings.admin_authentication.mode == "jwt" or settings.mcp.auth_mode == "oidc"
+    return configured_identities(settings.oidc.issuer_url if upstream else "")
 
 
 def local_development_runtime(runtime: RuntimeConfig) -> bool:

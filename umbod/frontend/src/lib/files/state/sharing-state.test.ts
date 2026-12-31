@@ -15,7 +15,7 @@ const recipients: SharingRecipient[] = [
   { type: 'user', user_id: 'person-a', label: 'Hidden person' },
   { type: 'user', user_id: 'person-b', label: 'New person' }
 ];
-const access: NodeAccess = { inheritance: null, can_edit_inheritance: false, node_id: fileId, revision: 'hash-1', grants: [{ recipient: { type: 'group', group_id: ' Team A ', label: 'Friendly team' }, recursive: false, permissions: ['write', 'share'] }, { recipient: { type: 'user', user_id: 'person-a', label: 'Hidden person' }, recursive: false, permissions: ['read'] }], blocked_recipients: [{ type: 'group', group_id: 'blocked' }, { type: 'user', user_id: 'protected-person' }] };
+const access: NodeAccess = { managed_kinds: [], inheritance: null, can_edit_inheritance: false, node_id: fileId, revision: 'hash-1', grants: [{ recipient: { type: 'group', group_id: ' Team A ', label: 'Friendly team' }, recursive: false, permissions: ['write', 'share'] }, { recipient: { type: 'user', user_id: 'person-a', label: 'Hidden person' }, recursive: false, permissions: ['read'] }], blocked_recipients: [{ type: 'group', group_id: 'blocked' }, { type: 'user', user_id: 'protected-person' }] };
 
 function fixture(): { api: InMemoryFilesApi; state: SharingDialogState; revoke: ReturnType<typeof vi.fn>; recheck: ReturnType<typeof vi.fn> } {
   const api = new InMemoryFilesApi(rootId, filesystemFixture);
@@ -133,6 +133,68 @@ describe('sharing eligibility', (): void => {
 });
 
 describe('sharing dialog state', (): void => {
+  test('managed search and replacement distinguish same-ID kinds and keep a stale draft until reload', async (): Promise<void> => {
+    const { api, state } = fixture();
+    const target_id = 'b'.repeat(32);
+    const agent = { type: 'managed' as const, label: 'Worker', target: { kind: 'agent', target_id } };
+    const service = { ...agent, target: { kind: 'service_test', target_id } };
+    const blocked = { ...agent, target: { kind: 'directory', target_id } };
+    const policy: NodeAccess = {
+      ...access, managed_kinds: ['agent', 'directory', 'service_test'],
+      grants: [...access.grants, { recipient: agent, permissions: ['read'], recursive: false }],
+      blocked_recipients: [...access.blocked_recipients, { type: 'managed', target: blocked.target }]
+    };
+    api.sharing.configure(policy, [...recipients, agent, service, blocked]);
+    await state.show(filesystemFixture[2]);
+    await state.selectRecipientType('managed');
+    vi.spyOn(api.sharing, 'searchRecipients').mockResolvedValueOnce({ recipients: [agent, service, blocked], has_more: false });
+    state.changeFilter('Worker');
+    await state.search.refresh();
+    expect(state.recipientOptions).toEqual([{ value: 'service_test:' + target_id, label: 'Worker (service_test:' + target_id + ')' }]);
+    state.add(state.recipientOptions[0].value);
+    state.changePermission(state.recipients[1].id, 'write', true);
+    state.changePermission(state.recipients[1].id, 'delete', true);
+    state.changePermission(state.recipients[1].id, 'share', true);
+    await state.selectRecipientType('user');
+    expect(state.confirmingSwitch).toBe(true);
+    state.keepEditing();
+    api.sharing.configure({ ...policy, revision: 'newer' }, [agent, service, blocked]);
+    const replace = vi.spyOn(api.sharing, 'replaceAccess');
+    await state.save();
+    expect(replace).toHaveBeenCalledWith(fileId, access.revision, { grants: [
+      { recipient: { type: 'managed', target: agent.target }, permissions: ['read'], recursive: false },
+      { recipient: { type: 'managed', target: service.target }, permissions: ['discover', 'read', 'write', 'delete', 'share'], recursive: false }
+    ] }, 'managed');
+    expect(state.recipients).toHaveLength(2);
+    expect(state.recipients[1].permissions).toEqual(['discover', 'read', 'write', 'delete', 'share']);
+    expect(state.needsReload).toBe(true);
+    expect(state.canSave).toBe(false);
+    await state.reloadLatest();
+    expect(state.recipients.map(({ recipient }) => recipient)).toEqual([agent]);
+    state.remove(state.recipients[0].id);
+    await state.save();
+    expect((await api.sharing.inspectAccess(fileId)).grants).toEqual(access.grants);
+  });
+
+  test('ignores a late managed search and returns to groups when the last directory disappears', async (): Promise<void> => {
+    const { api, state } = fixture();
+    api.sharing.configure({ ...access, managed_kinds: ['agent'] }, recipients);
+    await state.show(filesystemFixture[2]);
+    await state.selectRecipientType('managed');
+    const pending = deferred<SharingRecipientSearchResult>();
+    vi.spyOn(api.sharing, 'searchRecipients').mockReturnValueOnce(pending.promise);
+    state.changeFilter('Worker');
+    const search = state.search.refresh();
+    api.sharing.configure(access, recipients);
+    await state.reloadLatest();
+    pending.resolve({ recipients: [{ type: 'managed', target: { kind: 'agent', target_id: 'a'.repeat(32) }, label: 'Worker' }], has_more: false });
+    await search;
+    expect(state.showManaged).toBe(false);
+    expect(state.recipientType).toBe('group');
+    expect(state.search.recipients).toEqual([]);
+    expect(state.recipients[0].recipient).toEqual(recipients[0]);
+  });
+
   test('projects matching custom options and clears search after adding an exact group ID', async (): Promise<void> => {
     const { api, state } = fixture();
     api.sharing.configure(access, [...recipients, { type: 'group', group_id: 'blocked', label: 'Hidden' }]);

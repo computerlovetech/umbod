@@ -2,7 +2,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, Mock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import anyio
 import pytest
@@ -11,10 +11,13 @@ from fastmcp.resources.base import ResourceResult
 
 from umbod.core.callers import AuthenticationProvenance
 from umbod.core.diagnostics import ApplicationFailure, ApplicationFailureKind
+from umbod.core.filesystem.authorization.managed import ManagedFilesystemCaller
 from umbod.core.filesystem.browsing import NodeSummary
 from umbod.core.filesystem.content import FilesystemContent
 from umbod.core.filesystem.content.models import ContentDownload
-from umbod.core.filesystem.errors import StorageFailure
+from umbod.core.filesystem.errors import RevisionConflict, StorageFailure
+from umbod.core.group_grants.models import GrantTarget
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY, ManagedCredential
 from umbod.core.filesystem.models import NodeKind, NodeMetadata
 from umbod.core.signals import SignalPublisher
 from umbod.mcp.filesystem.ports import FilesystemCallerCapture, FilesystemServiceFactory
@@ -126,6 +129,25 @@ class ReadHarness:
 @pytest.fixture
 def harness() -> ReadHarness:
     return ReadHarness()
+
+
+@pytest.mark.asyncio
+async def test_managed_resource_discards_buffer_if_revision_changed_after_stream_close(harness: ReadHarness) -> None:
+    caller = ManagedFilesystemCaller(
+        ManagedCredential(GrantTarget(kind="agent", target_id=uuid4().hex), uuid4().hex, "umbod:mcp"),
+        DEFAULT_TARGET_REGISTRY, "https://issuer",
+    )
+    harness.callers.capture.return_value = caller
+    stream = FakeStream([b"stale"])
+
+    async def changed(snapshot: ManagedFilesystemCaller, node_id: UUID, *, expected_revision: int) -> None:
+        assert stream.close_count == 1 and stream.exhausted
+        assert snapshot is caller and node_id == harness.node_id and expected_revision == harness.node.revision
+        raise RevisionConflict()
+
+    harness.content.require_current_read = changed
+    with pytest.raises(ResourceError, match="filesystem_revision_conflict"):
+        await harness.read(stream, 5)
 
 
 @pytest.mark.asyncio

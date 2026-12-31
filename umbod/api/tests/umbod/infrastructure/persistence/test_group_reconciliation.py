@@ -7,8 +7,12 @@ import pytest_asyncio
 
 from tests.persistence_runtime import prepared_inmemory_runtime, prepared_sqlite_runtime
 from umbod.core.administrator.grants.group_grants import DatabaseAdministratorGrantReader
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.persistence import Database, InsertCommand, TransactionMode
 from umbod.core.groups import UpdateGroupMetadata
+from umbod.core.groups import GroupInstance
+from umbod.core.groups.stores.reads import read_group_instance
+from tests.support.connector_permissions import patch_group_permissions
 from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.filesystem.models import (
     AccessGrant,
@@ -27,13 +31,13 @@ from umbod.core.permissions.domain import (
     CapabilityPermissionUpdate,
     ConnectorCapabilityRef,
     ConnectorPermissionUpdate,
-    UpdateGroupPermissionsRequest,
+    ConnectorPermissionPatch,
 )
 from umbod.core.permissions.factories import create_group_permission_store
 from umbod.core.permissions.stores.schema import (
     CAPABILITY_PERMISSION_TABLE,
     CONNECTOR_PERMISSION_TABLE,
-    GroupCapabilityPermissionRecord,
+    CapabilityPermissionRecord,
     GroupConnectorPermissionRecord,
 )
 from umbod.infrastructure.persistence.group_reconciliation import (
@@ -81,11 +85,20 @@ async def test_reconciliation_preserves_legacy_identities_and_all_policy_rows(
         await session.insert(
             CAPABILITY_PERMISSION_TABLE,
             InsertCommand(
-                row=GroupCapabilityPermissionRecord(
-                    grant_id=uuid4().hex, group_id=" Mixed ",
+                row=CapabilityPermissionRecord(
+                    grant_id=uuid4().hex, target_kind="group", target_id=" Mixed ",
                     connector_id="legacy",
                     capability_kind="tool",
                     capability_key="key",
+                )
+            ),
+        )
+        await session.insert(
+            CAPABILITY_PERMISSION_TABLE,
+            InsertCommand(
+                row=CapabilityPermissionRecord(
+                    grant_id=uuid4().hex, target_kind="agent", target_id="a" * 32,
+                    connector_id="legacy", capability_kind="tool", capability_key="key",
                 )
             ),
         )
@@ -110,6 +123,8 @@ async def test_reconciliation_preserves_legacy_identities_and_all_policy_rows(
     assert await create_group_management(database).list_groups() == ()
     await reconcile_group_catalogue(database)
     await reconcile_group_catalogue(database)
+    async with database.read_session() as session:
+        assert await read_group_instance(session, "a" * 32) is None
     assert tuple(
         group.group_id
         for group in await create_group_management(database).list_groups()
@@ -120,13 +135,14 @@ async def test_reconciliation_preserves_legacy_identities_and_all_policy_rows(
     store = await create_group_permission_store(database)
     assert (await store.list_group_permissions("")).connector_ids == ("legacy",)
     assert len((await store.list_group_permissions(" Mixed ")).capabilities) == 1
-    reader = DatabaseAdministratorGrantReader(database)
-    connector_assignments = await reader.list_group_grants("", "all")
+    reader = DatabaseAdministratorGrantReader(database, registry=DEFAULT_TARGET_REGISTRY)
+    connector_assignments = (await reader.read_group_grant_snapshot("", "all")).assignments
     assert connector_assignments.model_dump(mode="json")["grants"] == [
         {"resource": {"kind": "connector", "connector_id": "legacy"}, "action": "access"}
     ]
-    capability_assignments = await reader.list_group_grants(" Mixed ", "all")
-    assert capability_assignments.model_dump(mode="json")["grants"] == [
+    snapshot = await reader.read_group_grant_snapshot(" Mixed ", "all")
+    assert isinstance(snapshot.group, GroupInstance)
+    assert snapshot.assignments.model_dump(mode="json")["grants"] == [
         {
             "resource": {
                 "kind": "connector_capability",
@@ -141,9 +157,8 @@ async def test_reconciliation_preserves_legacy_identities_and_all_policy_rows(
     updated = await management.update_group_metadata(" Mixed ", UpdateGroupMetadata(label="Edited", description="Preserved", expected_revision=1))
     await reconcile_group_catalogue(database)
     assert updated in await management.list_groups()
-    await store.update_group_permissions(
-        UpdateGroupPermissionsRequest(
-            group_id=" Mixed ",
+    await patch_group_permissions(
+        database, snapshot.group, ConnectorPermissionPatch(
             connectors=(ConnectorPermissionUpdate("legacy", "enabled"),),
             capabilities=(CapabilityPermissionUpdate(ConnectorCapabilityRef("legacy", "tool", "key"), "disabled"),),
         )

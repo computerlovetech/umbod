@@ -1,3 +1,4 @@
+import re
 from datetime import datetime
 from uuid import uuid4
 from typing import Annotated, Literal
@@ -15,6 +16,13 @@ from typing_extensions import Self
 
 Nonblank = Annotated[str, StringConstraints(strict=True, pattern=r"\S")]
 EmailVerification = Literal["unknown", "verified", "unverified"]
+
+
+_USER_ID = re.compile(r"[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}")
+
+
+def valid_user_target_id(user_id: str) -> bool:
+    return _USER_ID.fullmatch(user_id) is not None
 
 
 class DirectoryModel(Model):
@@ -65,7 +73,6 @@ class DirectoryScope(DirectoryModel):
     claim: str
     query: str
     limit: int = Field(ge=1, le=100)
-    user_search_fields: Literal["profile", "profile_and_subject"] = "profile_and_subject"
 
 
 class DirectoryQuery(DirectoryModel):
@@ -91,6 +98,11 @@ class GroupPage(DirectoryModel):
     claim: str
     groups: tuple[ObservedGroup, ...]
     has_more: bool
+
+
+def valid_user_ids(users: tuple[ObservedUser, ...]) -> bool:
+    identifiers = {user.user_id for user in users}
+    return len(identifiers) == len(users) and all(map(valid_user_target_id, identifiers))
 
 
 class UserPage(DirectoryModel):

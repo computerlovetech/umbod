@@ -27,7 +27,14 @@ def admin_client(admin_settings: AppConfig) -> Iterator[TestClient]:
 
 def test_admin_openapi_exposes_filesystem_namespaces(admin_client: TestClient) -> None:
     schema = admin_client.get("/api/admin/openapi.json").json()
-    assert "/filesystem/namespaces" in schema["paths"]
+    paths = schema["paths"]
+    models = schema["components"]["schemas"]
+    create = paths["/filesystem/namespaces"]["post"]["requestBody"]["content"]["application/json"]["schema"]
+    save = paths["/filesystem/namespaces/{namespace_id}"]["put"]["requestBody"]["content"]["application/json"]["schema"]
+    for request in [create, *save["anyOf"]]:
+        model = models[request["$ref"].split("/")[-1]]
+        assert model["additionalProperties"] is False
+        assert "groups" not in model["properties"]
 
 
 def test_nested_admin_filesystem_records_the_canonical_route_template(

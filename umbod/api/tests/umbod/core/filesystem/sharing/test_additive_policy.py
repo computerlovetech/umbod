@@ -12,7 +12,7 @@ from umbod.core.filesystem.authorization import PermissionDenied
 from umbod.core.filesystem.sharing import (
     GroupPolicy, GroupSharingTarget, InvalidSharingPolicy, ReplaceNodePolicy, ShareNodePolicy,
 )
-from umbod.core.filesystem.stores.access_control import SessionAccessControl
+from tests.support.filesystem.sharing_policy import seed_legacy_grant
 from umbod.core.groups import RegisterGroup
 from umbod.core.persistence import TransactionMode
 from tests.umbod.core.filesystem.test_authorized_content import alice, caller, metadata
@@ -52,6 +52,7 @@ async def test_additive_sharing_preserves_exact_recipient_ids_and_unions_permiss
 @pytest.mark.asyncio
 @pytest.mark.parametrize("permissions", [set(), {Permission.DISCOVER}, {Permission.SHARE}, {Permission.READ, Permission.WRITE}])
 async def test_share_denies_missing_or_incomplete_direct_authority(context: SharingContext, permissions: set[Permission]) -> None:
+    await context.groups.register_group(RegisterGroup(group_id="admins"))
     await context.policies.add_grant(AccessGrant(node_id=context.node.id, principal=principal("admins"), permissions=permissions, recursive=False))
     actor = snapshot("admin", "issuer", ("admins",))
     for node_id in (context.node.id, uuid4()):
@@ -63,6 +64,8 @@ async def test_share_denies_missing_or_incomplete_direct_authority(context: Shar
 @pytest.mark.parametrize("group_authority", [False, True])
 async def test_direct_delegate_can_share_without_ancestor_access(context: SharingContext, group_authority: bool) -> None:
     await context.groups.register_group(RegisterGroup(group_id="recipient"))
+    if group_authority:
+        await context.groups.register_group(RegisterGroup(group_id="delegates"))
     target = principal("delegates") if group_authority else Principal(type=PrincipalType.USER, issuer="issuer", id="bob")
     await context.policies.add_grant(AccessGrant(node_id=context.node.id, principal=target, permissions={Permission.DISCOVER, Permission.SHARE}, recursive=False))
     actor = snapshot("bob", "issuer", ("delegates",) if group_authority else ())
@@ -76,6 +79,7 @@ async def test_direct_delegate_can_share_without_ancestor_access(context: Sharin
 async def test_direct_only_ancestor_authority_does_not_allow_sharing_child(context: SharingContext) -> None:
     child = await context.namespace.create_node(context.node.id, "child", NodeKind.FILE, metadata())
     await context.policies.set_owner(Ownership(node_id=child.id, owner=alice()))
+    await context.groups.register_group(RegisterGroup(group_id="delegates"))
     await context.policies.add_grant(AccessGrant(node_id=context.node.id, principal=principal("delegates"), permissions={Permission.DISCOVER, Permission.SHARE}, recursive=False))
     with pytest.raises(PermissionDenied):
         await context.service.share(snapshot("bob", "issuer", ("delegates",)), child.id, command("unknown", Permission.READ))
@@ -108,6 +112,7 @@ async def test_unknown_or_deleted_recipient_is_not_registered_or_granted(context
 @pytest.mark.asyncio
 @pytest.mark.parametrize("recursive,permissions", [(True, set()), (False, set())])
 async def test_protected_recipient_collision_is_not_overwritten(context: SharingContext, recursive: bool, permissions: set[Permission]) -> None:
+    await context.groups.register_group(RegisterGroup(group_id="team"))
     await context.policies.add_grant(AccessGrant(node_id=context.node.id, principal=principal("team"), permissions=permissions, recursive=recursive))
     before = await context.service.inspect(caller(), context.node.id, GROUP_SCOPE)
     groups = await context.groups.list_groups()
@@ -124,7 +129,7 @@ async def test_additive_share_preserves_unrelated_protected_policy_owner_and_con
 ) -> None:
     node = await context.namespace.create_node(context.node.id, "target", kind, metadata())
     await context.policies.set_owner(Ownership(node_id=node.id, owner=alice()))
-    for identifier in ("recipient", "unrelated"):
+    for identifier in ("recipient", "unrelated", "recursive", "empty"):
         await context.groups.register_group(RegisterGroup(group_id=identifier))
     protected = [
         AccessGrant(node_id=node.id, principal=target, permissions=permissions, recursive=recursive)
@@ -142,7 +147,7 @@ async def test_additive_share_preserves_unrelated_protected_policy_owner_and_con
         await context.policies.add_grant(grant)
     orphan = AccessGrant(node_id=node.id, principal=principal("orphan"), permissions={Permission.READ}, recursive=False)
     async with context.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-        await SessionAccessControl(session).upsert_registered_grant(orphan)
+        await seed_legacy_grant(session, orphan)
     protected.append(orphan)
     before_groups = await context.groups.list_groups()
     ownership = await context.policies.get_owner(node.id)

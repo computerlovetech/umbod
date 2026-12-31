@@ -41,11 +41,9 @@ from umbod.core.configuration.persistence import TextCipher
 from umbod.core.publishing import ConnectorPublishingStore
 from umbod.core.publishing.stores.schema import PUBLICATION_STATE_TABLE
 from umbod.core.publishing.stores.service import ConnectorPublishingStoreService
-from umbod.core.connectors.downstream_mcp.management import (
+from umbod.core.connectors.downstream_mcp.management.unit_of_work import (
     DownstreamConnectorUnitOfWork,
-    DownstreamConnectorUnitOfWorkService,
     no_downstream_connector_mutation_fault,
-    utc_clock,
 )
 from umbod.core.connectors.downstream_mcp.stores.catalogs import ToolCatalogStoreService
 from umbod.core.connectors.downstream_mcp.stores.credentials import (
@@ -99,6 +97,8 @@ async def create_downstream_mcp_stores(
     *,
     oauth_application_encryption_available: bool,
 ) -> DownstreamMcpStores:
+    from ..management.aggregate_unit_of_work import DownstreamConnectorUnitOfWorkService, utc_clock
+
     personal_binding_policy = SavedOAuthPersonalBindingPolicy(cipher)
     personal_tool_access = EncryptedPersonalToolAccessStore(database, cipher, personal_binding_policy)
     policies = PersonalToolPolicyStoreService(database, utc_clock, no_downstream_connector_mutation_fault)

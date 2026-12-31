@@ -21,7 +21,7 @@ afterEach(async (): Promise<void> => {
 
 async function setup(configure: (api: InMemoryFilesApi) => void = (): void => {}): Promise<{ api: InMemoryFilesApi; state: FilesState }> {
   const api = new InMemoryFilesApi(rootId, filesystemFixture);
-  for (const node of filesystemFixture) api.sharing.configure({ inheritance: null, can_edit_inheritance: false, node_id: node.id, revision: 'opaque', grants: [], blocked_recipients: [] }, []);
+  for (const node of filesystemFixture) api.sharing.configure({ managed_kinds: [], inheritance: null, can_edit_inheritance: false, node_id: node.id, revision: 'opaque', grants: [], blocked_recipients: [] }, []);
   configure(api);
   const state = new FilesState(api);
   files = state;

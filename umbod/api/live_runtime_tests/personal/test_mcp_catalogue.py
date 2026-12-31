@@ -3,7 +3,7 @@ from uuid import uuid4
 
 import httpx2
 
-from tests.support.connector_grant_http import patch_connector_grants, request_connector_grant_patch
+from live_runtime_tests.support.group_target import group_target
 from live_runtime_tests.support.deletion import delete_downstream
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 
@@ -15,6 +15,7 @@ def test_unvalidated_personal_mcp_is_not_exposed_to_end_users(
 ) -> None:
     headers = {"Authorization": f"Bearer {runtime_endpoints.bearer_token}"}
     with httpx2.Client(base_url=runtime_endpoints.api_base_url, headers=headers, timeout=90) as client:
+        target = group_target(client, "admin")
         created = client.post("/api/admin/connectors/mcp/personal-oauth", json={
             "metadata": {
                 "display_name": "Personal runtime", "capability_description": "Runtime personal catalogue verification",
@@ -33,7 +34,7 @@ def test_unvalidated_personal_mcp_is_not_exposed_to_end_users(
             publication = client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish")
             assert publication.status_code == 409
             assert publication.json()["detail"]["code"] == "personal_oauth_setup_required"
-            rejected = request_connector_grant_patch(client, "admin", {"connectors": [{
+            rejected = target.request_connectors(client, {"connectors": [{
                 "connector_id": connector_id, "permission_status": "enabled",
             }]})
             assert rejected.status_code == 404
@@ -42,7 +43,7 @@ def test_unvalidated_personal_mcp_is_not_exposed_to_end_users(
             assert client.put(personal_url + "/enablement", json={"enabled": True}).status_code == 404
             assert client.get(f"/api/admin/connectors/inventory/downstream_mcp/{connector_id}").json()["publication_status"] == "unpublished"
         finally:
-            patch_connector_grants(client, "admin", {"connectors": [{
+            target.patch_connectors(client, {"connectors": [{
                 "connector_id": connector_id, "permission_status": "disabled",
             }]})
             assert client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/unpublish").status_code == 200

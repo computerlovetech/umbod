@@ -4,34 +4,14 @@
       "count": 1
     }
   },
-  "src/lib/admin/agent-tokens/http-route.test.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 1
-    }
-  },
   "src/lib/admin/clipboard.ts": {
     "@typescript-eslint/require-await": {
       "count": 1
     }
   },
-  "src/lib/admin/filesystem/namespaces-route.test.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 1
-    }
-  },
-  "src/lib/admin/group-permissions-api.spec.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 9
-    }
-  },
-  "src/lib/admin/groups/catalogue.test.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 7
-    }
-  },
   "src/lib/admin/groups/in-memory.ts": {
     "@typescript-eslint/require-await": {
-      "count": 4
+      "count": 3
     }
   },
   "src/lib/admin/infrastructure/public-configuration.ts": {
@@ -140,19 +120,6 @@
       "count": 1
     }
   },
-  "src/lib/components/admin/agent-tokens/AgentTokensWorkspace.svelte": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 6
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 8
-    }
-  },
-  "src/lib/components/admin/agent-tokens/agent-tokens.dom.test.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 5
-    }
-  },
   "src/lib/components/admin/capability-catalogs/PromptCatalog.svelte": {
     "@typescript-eslint/no-unsafe-argument": {
       "count": 1
@@ -222,37 +189,9 @@
       "count": 1
     }
   },
-  "src/lib/components/admin/filesystem/NamespacePermissions.svelte": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 1
-    }
-  },
   "src/lib/components/admin/filesystem/namespace-management-state.test.ts": {
     "@typescript-eslint/require-await": {
-      "count": 3
-    },
-    "@typescript-eslint/unbound-method": {
-      "count": 1
-    }
-  },
-  "src/lib/components/admin/group-permissions/group-permissions-catalogue.dom.test.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 1
-    }
-  },
-  "src/lib/components/admin/group-permissions/group-permissions-loader.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 3
-    }
-  },
-  "src/lib/components/admin/group-permissions/group-permissions-save.test.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 3
-    }
-  },
-  "src/lib/components/admin/group-permissions/group-permissions-state.test.ts": {
-    "@typescript-eslint/require-await": {
-      "count": 3
+      "count": 2
     },
     "@typescript-eslint/unbound-method": {
       "count": 1

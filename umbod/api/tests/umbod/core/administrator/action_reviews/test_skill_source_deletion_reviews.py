@@ -8,13 +8,19 @@ from pydantic import ValidationError
 
 from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.skill_snapshot_persistence import configure_skill_source, preview_skill_snapshot
+from tests.umbod.core.permissions.connector_grants.service_target import ServiceAdapter, service_registry
 from umbod.core.administrator.action_reviews import (
     ACTION_REVIEWS, ActionReviews, ReviewActor, ReviewDecision, SkillSourceReceipt, SkillSourceReview,
     create_action_reviews,
 )
 from umbod.core.administrator.action_reviews.schema import INTERACTION_ID, ReviewRow
 from umbod.core.administrator.human_interaction import Mechanism
-from umbod.core.persistence import AllFields, Equals, Query, Unordered
+from umbod.core.group_grants import GrantAddition
+from umbod.core.group_grants.store import DatabaseGrantStore
+from umbod.core.persistence import AllFields, Equals, Query, TransactionMode, Unordered
+from umbod.core.skills import SkillRef
+from umbod.core.skills.grant_cleanup import source_grants
+from umbod.core.skills.grant_reader import SkillGrant
 from umbod.core.skills.configuration import ConfiguredSkillSource
 from umbod.core.skills.deletion import SourceDeletionFailure, SourceDeletionTarget
 from umbod.core.skills.snapshot_store import DatabaseSkillSnapshotStore
@@ -28,8 +34,16 @@ type Case = tuple[ActionReviews, ConfiguredSkillSource, SkillSourceReview]
 async def case() -> AsyncIterator[Case]:
     runtime = await prepared_inmemory_runtime()
     try:
-        reviews = create_action_reviews(runtime.database)
+        adapter = ServiceAdapter()
+        registry = service_registry(adapter)
+        reviews = create_action_reviews(runtime.database, registry=registry)
         source = await configure_skill_source(runtime.database)
+        target = await adapter.create(runtime.database, uuid4().hex, ())
+        resource = SkillRef(source_id=source.id, name="triage").as_resource()
+        async with runtime.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            store = DatabaseGrantStore(session, "skill", SkillGrant, registry=registry)
+            grant = SkillGrant(target=target, resource=resource, action="use")
+            assert await store.add(grant) is GrantAddition.STORED
         pending = await reviews.prepare_workspace_skill_source(source.id, source.configuration_version, _ACTOR)
         assert isinstance(pending, SkillSourceReview)
         yield reviews, source, pending
@@ -40,7 +54,8 @@ async def case() -> AsyncIterator[Case]:
 @pytest.mark.asyncio
 async def test_workers_recover_one_bound_skill_source_receipt(case: Case) -> None:
     reviews, source, pending = case
-    worker = create_action_reviews(reviews.database)
+    worker = create_action_reviews(reviews.database, registry=reviews.registry)
+    assert pending.target.grant_count == 1
     interaction = pending.interaction_id
     assert await worker.decide_gui(interaction, _ACTOR, ReviewDecision.APPROVE, operation="delete_namespace") is None
     first, second = await asyncio.gather(*(
@@ -50,6 +65,8 @@ async def test_workers_recover_one_bound_skill_source_receipt(case: Case) -> Non
     assert first == second == await reviews.inspect(interaction)
     assert isinstance(first, SkillSourceReview) and first.status == "completed"
     assert first.receipt == SkillSourceReceipt(source_id=source.id, deleted=True)
+    async with reviews.database.read_session() as session:
+        assert await source_grants(session, source.id, registry=reviews.registry) == ()
     assert await worker.prepare_skill_source(source.id, source.configuration_version) is SourceDeletionFailure.MISSING
 
 
@@ -83,7 +100,7 @@ async def test_preview_drift_blocks_reservation_and_marks_pending_approval_stale
     assert isinstance(target, SourceDeletionTarget)
     assert pending.target.model_dump() == target.model_dump(exclude={"grant_revision"})
     assert "rejection" not in pending.model_dump()
-    await preview_skill_snapshot(DatabaseSkillSnapshotStore(reviews.database), source, "next")
+    await preview_skill_snapshot(DatabaseSkillSnapshotStore(reviews.database, registry=reviews.registry), source, "next")
     refused = await reviews.reserve(target, _ACTOR, "client", Mechanism.BROWSER_REVIEW, "")
     assert refused is SourceDeletionFailure.CHANGED
     stale = await reviews.decide_gui(pending.interaction_id, _ACTOR, ReviewDecision.APPROVE, operation="delete_skill_source")

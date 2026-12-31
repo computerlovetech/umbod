@@ -1,5 +1,5 @@
 from tests.support.capability_operations import activate, invocation_policy
-from tests.support.connector_permissions import permission_grants
+from tests.support.connector_permissions import register_group_with_grants
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.logging import create_application_failure_signal
 from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory
@@ -31,8 +31,6 @@ from umbod.core.capabilities.descriptions.overrides import ConnectorCapabilityDe
 from umbod.core.connectors.downstream_mcp.management import DownstreamConnectorCreator, DownstreamConnectorPreparation
 from umbod.core.connectors.downstream_mcp.models import StaticBearerCreateConnectorDefinition
 from umbod.core.connectors.downstream_mcp.stores import create_downstream_mcp_stores
-from umbod.core.groups import RegisterGroup
-from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.identity import AggregateConnectorIdentityCatalog
 from umbod.core.invocation import (
     ConnectorInvocationPolicyKey,
@@ -40,7 +38,6 @@ from umbod.core.invocation import (
     DatabaseConnectorInvocationPolicyStore,
 )
 from umbod.core.permissions.domain import ConnectorCapabilityRef
-from umbod.core.permissions.factories import create_group_permission_store
 from umbod.config import AppConfig, McpConfig
 from umbod.mcp import public_app
 from umbod.mcp.logging import McpAuditRecorder
@@ -110,6 +107,28 @@ class AdminConnectorConfigurationJourney:
         return Client(self.transport())
 
 
+@dataclass(frozen=True)
+class GroupEdits:
+    group_id: str
+    instance_id: str
+    connector_id: str
+
+    def patch(self, **changes: object) -> dict[str, Any]:
+        return {
+            "operation": "patch_group_grant", "group_id": self.group_id, "instance_id": self.instance_id,
+            "patch": {"operation": "patch_connectors", **changes},
+        }
+
+    def connector(self, status: str) -> dict[str, str]:
+        return {"connector_id": self.connector_id, "permission_status": status}
+
+    def tool(self, status: str, key: str = "listItems") -> dict[str, str]:
+        return {**self.connector(status), "capability_kind": "tool", "capability_key": key}
+
+    def exposure(self, revision: int, mode: str) -> dict[str, object]:
+        return {"connector_id": self.connector_id, "expected_revision": revision, "mode": mode}
+
+
 class AdminConnectorConfigurationDsl:
     def __init__(
         self,
@@ -133,6 +152,14 @@ class AdminConnectorConfigurationDsl:
             },
             raise_on_error=False,
         )
+
+    async def group(self, group_id: str) -> GroupEdits:
+        result = await self._journey.client.call_tool(READ_TOOL, {"request": {
+            "operation": "read_group_grants", "group_id": group_id,
+        }})
+        group = result.structured_content["result"]["result"]
+        assert group["group_id"] == group_id
+        return GroupEdits(group_id, group["instance_id"], self._connector.connector_id)
 
     async def upsert_raw(self, desired_state: object) -> ToolResult:
         return await self._journey.client.call_tool(
@@ -258,12 +285,10 @@ async def prepare_connector(config: PublicAppConfig) -> ConnectorReference:
         key=ConnectorCapabilityDescriptionKey(kind="downstream_mcp", connector_id=connector.connector_id),
         description="Custom inventory", expected_revision=0,
     ))
-    await create_group_management(database).register_group(RegisterGroup(group_id="engineering"))
-    permissions = await create_group_permission_store(database)
-    await permissions.update_group_permissions(permission_grants(
-        "engineering", (connector.connector_id,),
+    await register_group_with_grants(
+        database, "engineering", (connector.connector_id,),
         (ConnectorCapabilityRef(connector.connector_id, "tool", "listItems"),),
-    ))
+    )
     return connector
 
 
@@ -694,52 +719,16 @@ async def test_partial_group_permission_upsert_supports_connector_and_capability
         await create_journey(administrator())
     )
     before = await configuration.read()
-    disabled = await configuration.upsert_raw(
-        {
-            "operations": [
-                {
-                    "operation": "update_group_permissions",
-                    "group_id": "engineering",
-                    "connector_status": "disabled",
-                    "capabilities": [
-                        {
-                            "capability_kind": "tool",
-                            "capability_key": "listItems",
-                            "status": "disabled",
-                        }
-                    ],
-                }
-            ]
-        }
-    )
-    capability_granted = await configuration.upsert_raw(
-        {
-            "operations": [
-                {
-                    "operation": "update_group_permissions",
-                    "group_id": "engineering",
-                    "capabilities": [
-                        {
-                            "capability_kind": "tool",
-                            "capability_key": "listItems",
-                            "status": "enabled",
-                        }
-                    ],
-                }
-            ]
-        }
-    )
-    connector_granted = await configuration.upsert_raw(
-        {
-            "operations": [
-                {
-                    "operation": "update_group_permissions",
-                    "group_id": "engineering",
-                    "connector_status": "enabled",
-                }
-            ]
-        }
-    )
+    group = await configuration.group("engineering")
+    disabled = await configuration.upsert_raw({"operations": [
+        group.patch(connectors=[group.connector("disabled")], capabilities=[group.tool("disabled")]),
+    ]})
+    capability_granted = await configuration.upsert_raw({"operations": [
+        group.patch(capabilities=[group.tool("enabled")]),
+    ]})
+    connector_granted = await configuration.upsert_raw({"operations": [
+        group.patch(connectors=[group.connector("enabled")]),
+    ]})
     after = await configuration.read()
 
     assert before.is_error is False
@@ -784,24 +773,10 @@ async def test_unknown_permission_target_is_rejected_before_any_write(
         await create_journey(administrator())
     )
     before = await configuration.read()
-    result = await configuration.upsert_raw(
-        {
-            "operations": [
-                {
-                    "operation": "update_group_permissions",
-                    "group_id": "engineering",
-                    "connector_status": "disabled",
-                    "capabilities": [
-                        {
-                            "capability_kind": "tool",
-                            "capability_key": "missingTool",
-                            "status": "enabled",
-                        }
-                    ],
-                }
-            ]
-        }
-    )
+    group = await configuration.group("engineering")
+    result = await configuration.upsert_raw({"operations": [
+        group.patch(connectors=[group.connector("disabled")], capabilities=[group.tool("enabled", "missingTool")]),
+    ]})
     after = await configuration.read()
 
     assert result.is_error is True
@@ -892,32 +867,21 @@ async def test_combined_desired_state_applies_every_dimension_and_repeated_upser
 ) -> None:
     journey = await create_journey(administrator())
     configuration = AdminConnectorConfigurationDsl(journey)
-    desired_state = {
-        "operations": [
-            {"operation": "set_tool_exposure", "expected_revision": 0, "policy": {
-                "mode": "direct", "groups": {"engineering": {"mode": "code_mode"}},
-            }},
+    group = await configuration.group("engineering")
+
+    def desired_state(revision: int) -> dict[str, object]:
+        return {"operations": [
             activate("tool", "listItems", "disabled"),
-            invocation_policy("listItems", "direct", 1),
-            {"operation": "set_capability_description", "description": "Combined inventory description", "expected_revision": 1},
-            {
-                "operation": "update_group_permissions",
-                "group_id": "engineering",
-                "connector_status": "disabled",
-                "capabilities": [{"capability_kind": "tool", "capability_key": "listItems", "status": "disabled"}],
-            },
-        ],
-    }
-    changed = await configuration.upsert_raw(desired_state)
-    repeated_state = {
-        "operations": [
-            operation | {"expected_revision": operation["expected_revision"] + 1}
-            if "expected_revision" in operation
-            else operation
-            for operation in desired_state["operations"]
-        ],
-    }
-    unchanged = await configuration.upsert_raw(repeated_state)
+            invocation_policy("listItems", "direct", revision + 1),
+            {"operation": "set_capability_description", "description": "Combined inventory description", "expected_revision": revision + 1},
+            group.patch(
+                connectors=[group.connector("disabled")], capabilities=[group.tool("disabled")],
+                exposures=[group.exposure(revision, "code_mode")],
+            ),
+        ]}
+
+    changed = await configuration.upsert_raw(desired_state(0))
+    unchanged = await configuration.upsert_raw(desired_state(1))
     await journey.reconnect()
     read_back = await configuration.read()
 
@@ -970,20 +934,30 @@ async def test_rejected_exposure_preserves_activation_and_grants(
 ) -> None:
     configuration = AdminConnectorConfigurationDsl(await create_journey(administrator()))
     before = _connector_state(await configuration.read())
+    group = await configuration.group("engineering")
+    revoke = group.patch(connectors=[group.connector("disabled")])
+    exposure = group.exposure(0, "deferred")
     for operations, code in (
-        ([{"expected_revision": 0, "policy": {"mode": "deferred", "groups": {}}}], "deployment_default_required"),
-        ([{"expected_revision": 1, "policy": {"mode": "direct", "groups": {}}}], "tool_exposure_revision_conflict"),
-        ([{"expected_revision": 0, "policy": {"mode": "direct", "groups": {"missing": {"mode": "deferred"}}}}], "unknown_group"),
-        ([{"expected_revision": 0, "policy": {"mode": "direct", "groups": {}}}] * 2, "duplicate_target"),
+        ([revoke, {"operation": "set_tool_exposure", "expected_revision": 0, "policy": {"mode": "deferred", "groups": {}}}], "invalid_arguments"),
+        ([group.patch(connectors=[group.connector("disabled")], exposures=[group.exposure(1, "deferred")])], "tool_exposure_revision_conflict"),
+        ([revoke, replace(group, group_id="missing").patch(exposures=[exposure])], "group_instance_changed"),
+        ([revoke, group.patch(exposures=[exposure])], "invalid_arguments"),
+        ([group.patch(exposures=[exposure, exposure])], "invalid_arguments"),
+        ([group.patch(exposures=[{**exposure, "connector_id": "other"}])], "invalid_arguments"),
+        ([group.patch(connectors=[{**group.connector("enabled"), "connector_id": "other"}])], "invalid_arguments"),
+        ([group.patch(capabilities=[{**group.tool("enabled"), "connector_id": "other"}])], "invalid_arguments"),
+        ([revoke, {"operation": "update_group_permissions", "group_id": "other", "connector_status": "enabled"}], "invalid_arguments"),
     ):
-        with subtests.test(code=code):
+        with subtests.test(operations=operations):
             rejected = await configuration.upsert_raw({"operations": [
-                activate("tool", "listItems", "disabled"),
-                {"operation": "update_group_permissions", "group_id": "engineering", "connector_status": "disabled"},
-                *({"operation": "set_tool_exposure", **op} for op in operations),
+                activate("tool", "listItems", "disabled"), *operations,
             ]})
             assert rejected.is_error
-            assert rejected.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == code
+            guidance = rejected.meta["computerlove.tech/umbod"]["guidance"]
+            assert guidance["error"]["code"] == code
+            if code == "group_instance_changed":
+                assert guidance["operation_state"] == "not_started"
+                assert guidance["recovery"]["retry"] == "after_correction"
             assert _connector_state(await configuration.read()) == before
 
 
@@ -993,15 +967,16 @@ async def test_invalid_exposure_arguments_leave_configuration_unchanged(
 ) -> None:
     configuration = AdminConnectorConfigurationDsl(await create_journey(administrator()))
     before = _connector_state(await configuration.read())
-    for operation in (
-        {"expected_revision": True, "policy": {"mode": "direct", "groups": {}}},
-        {"expected_revision": -1, "policy": {"mode": "direct", "groups": {}}},
-        {"expected_revision": 0, "policy": {"mode": "direct", "code_mode": True, "groups": {}}},
-        {"expected_revision": 0, "policy": {"mode": "direct", "groups": {"engineering": {"mode": "invalid"}}}},
+    group = await configuration.group("engineering")
+    for change in (
+        {"expected_revision": True}, {"expected_revision": "0"}, {"expected_revision": -1},
+        {"code_mode": True}, {"mode": "invalid"}, {"policy": {"mode": "direct", "groups": {}}},
     ):
-        with subtests.test(operation=operation):
-            rejected = await configuration.upsert_raw({"operations": [{"operation": "set_tool_exposure", **operation}]})
+        with subtests.test(change=change):
+            operation = group.patch(exposures=[{**group.exposure(0, "deferred"), **change}])
+            rejected = await configuration.upsert_raw({"operations": [operation]})
             assert rejected.is_error
+            assert rejected.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "invalid_arguments"
             assert _connector_state(await configuration.read()) == before
 
 
@@ -1012,18 +987,17 @@ async def test_combined_stale_request_rolls_back_every_configuration_dimension(
     journey = await create_journey(administrator())
     configuration = AdminConnectorConfigurationDsl(journey)
     before = await configuration.read()
+    group = await configuration.group("engineering")
     rejected = await configuration.upsert_raw(
         {
             "operations": [
                 activate("tool", "listItems", "disabled"),
                 invocation_policy("listItems", "direct", 0),
                 {"operation": "set_capability_description", "description": "Must not persist", "expected_revision": 1},
-                {
-                    "operation": "update_group_permissions",
-                    "group_id": "engineering",
-                    "connector_status": "disabled",
-                    "capabilities": [{"capability_kind": "tool", "capability_key": "listItems", "status": "disabled"}],
-                },
+                group.patch(
+                    connectors=[group.connector("disabled")], capabilities=[group.tool("disabled")],
+                    exposures=[group.exposure(0, "deferred")],
+                ),
             ],
         }
     )

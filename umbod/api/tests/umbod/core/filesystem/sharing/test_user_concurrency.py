@@ -2,6 +2,7 @@ import asyncio
 
 import pytest
 
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.filesystem import Permission
 from umbod.core.filesystem.authorization import VerifiedIdentityResolver
 from umbod.core.identity_directory.store import DatabaseIdentityDirectory
@@ -14,7 +15,7 @@ from .test_user_policy import observe, user_command
 @pytest.mark.asyncio
 async def test_independent_services_union_concurrent_user_permissions(context: SharingContext) -> None:
     user_id = await observe(DatabaseIdentityDirectory(context.database), "issuer", "recipient")
-    other = create_filesystem_sharing(database=context.database, resolver=VerifiedIdentityResolver(), issuer="issuer")
+    other = create_filesystem_sharing(database=context.database, resolver=VerifiedIdentityResolver(), issuer="issuer", registry=DEFAULT_TARGET_REGISTRY)
     requests = tuple(Permission)
     results = await asyncio.wait_for(asyncio.gather(*(
         (context.service if index % 2 else other).share(

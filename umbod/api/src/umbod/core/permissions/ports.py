@@ -10,17 +10,11 @@ from umbod.core.permissions.domain import (
     ConnectorPermissionPatchResult,
     GrantTargetSnapshot,
     GroupPermissionSet,
-    GroupPermissionSummary,
-    UpdateGroupPermissionsRequest,
 )
 
 
 class GroupPermissionLookup(Protocol):
     async def list_group_permissions(self, group_id: str) -> GroupPermissionSet: ...
-
-
-class GroupInstancePermissionReader(Protocol):
-    async def read_for_group_instance(self, group: GroupInstance) -> GroupPermissionSet: ...
 
 
 class ExistingGroupPermissionPatcher(Protocol):
@@ -32,32 +26,22 @@ class ExistingGroupPermissionPatcher(Protocol):
 type ConnectorPermissionPatchWriteResult = Literal["changed", "unchanged"] | ConnectorPermissionPatchFailure
 
 
-class GrantTargetReader(Protocol):
+class ExistingGroupPermissionPatchStore(Protocol):
     async def grant_targets(self, patch: ConnectorPermissionPatch) -> GrantTargetSnapshot: ...
 
-
-class ExistingGroupPermissionPatchStore(GrantTargetReader, Protocol):
     async def write_existing_group_permissions(
         self, group: GroupInstance, patch: ConnectorPermissionPatch, targets: GrantTargetSnapshot,
     ) -> ConnectorPermissionPatchWriteResult: ...
 
 
-class GroupPermissionReader(GroupPermissionLookup, Protocol):
-    async def list_group_identifiers(self) -> tuple[GroupPermissionSummary, ...]: ...
-
+class GroupPermissionReader(Protocol):
     async def list_all_group_permissions(self) -> tuple[GroupPermissionSet, ...]: ...
 
 
-class GroupPermissionStore(GroupPermissionReader, GrantTargetReader, Protocol):
+class GroupPermissionStore(GroupPermissionLookup, GroupPermissionReader, ExistingGroupPermissionPatchStore, Protocol):
     async def write_existing_group_in_session(
         self, session: DatabaseSession, group: GroupInstance, patch: ConnectorPermissionPatch, targets: GrantTargetSnapshot,
     ) -> ConnectorPermissionPatchWriteResult: ...
-
-    async def write_validated_group_permissions(
-        self, request: UpdateGroupPermissionsRequest, targets: GrantTargetSnapshot,
-    ) -> bool: ...
-
-    async def update_group_permissions(self, request: UpdateGroupPermissionsRequest) -> None: ...
 
 
 class ConnectorCapabilityPermissionCatalog(Protocol):

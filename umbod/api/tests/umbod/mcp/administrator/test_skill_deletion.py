@@ -8,6 +8,7 @@ from fastmcp.client.transports import StreamableHttpTransport
 from mcp.types import CallToolResult, ElicitRequest, InputRequiredResult
 
 from tests.support.skill_snapshot_persistence import configure_skill_source, preview_skill_snapshot, skill_source_definition
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.persistence import Database
 from umbod.core.skills.configuration import ConfiguredSkillSource
 from umbod.core.skills.snapshot_store import DatabaseSkillSnapshotStore
@@ -33,9 +34,9 @@ async def _source_application(
 
     async def provision(database: Database) -> None:
         initial = await configure_skill_source(database)
-        source = await DatabaseSkillSourceConfigurationStore(database).replace(initial.id, 1, skill_source_definition("release"))
+        source = await DatabaseSkillSourceConfigurationStore(database, registry=DEFAULT_TARGET_REGISTRY).replace(initial.id, 1, skill_source_definition("release"))
         assert isinstance(source, ConfiguredSkillSource)
-        sources.append((source, DatabaseSkillSnapshotStore(database)))
+        sources.append((source, DatabaseSkillSnapshotStore(database, registry=DEFAULT_TARGET_REGISTRY)))
 
     async with application(settings, telemetry, provision=provision) as app:
         source, store = sources[0]

@@ -1,34 +1,24 @@
 from typing import Annotated, Literal
 
-from pydantic import ConfigDict, Field, WithJsonSchema, field_validator
-from pydantic.json_schema import SkipJsonSchema
+from pydantic import ConfigDict, Field, WithJsonSchema
 
-from umbod.core.administrator import PatchGroupPermissions
-from umbod.core.administrator.grants.assignments import GrantSelection, GroupGrantAssignments
+from umbod.core.administrator.grants.assignments import GrantSelection
 from umbod.core.groups.models import (
     Group, GroupDescription, GroupInstance, GroupInstanceId, GroupLabel, GroupRevision, RegisterGroupMetadata, UpdateGroupMetadata,
 )
-from umbod.core.permissions.domain import CapabilityPermissionUpdate, ConnectorPermissionUpdate, GroupPermissionSet
-from umbod.core.responses import RetryAdvice
-from umbod.core.administrator.grants.patches import GroupGrantPatchRequest
-from umbod.mcp.administrator.grants import RegisteredGroupGrants
+from umbod.mcp.administrator.grants import AdministratorGrantPatch, RegisteredGroupGrants
 from umbod.mcp.administrator.operation_inputs import OperationInput
 from umbod.mcp.administrator.registry import Interaction, change, inspect
-from umbod.mcp.tools.errors import operation_rejected
 from umbod.proxies import Model
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
 from umbod.mcp.administrator.services import AdministratorServices
-
-
-def _legacy_grant_selection() -> Literal["legacy"]:
-    return "legacy"
 
 
 class ReadGroupGrants(OperationInput):
     operation: Literal["read_group_grants"] = Field(
         description="Read stored assignments and the registration identity needed for patch_group_grant."
     )
-    group_id: str = Field(strict=True, description="Exact group ID from list_groups, without trimming.")
+    group_id: str = Field(strict=True, pattern=r"\S", description="Exact group ID from list_groups, without trimming.")
     resource_kind: GrantSelection = Field(default="all", description="Filter stored grants by kind, or read all kinds.")
 
 
@@ -36,54 +26,9 @@ class PatchGroupGrant(OperationInput):
     operation: Literal["patch_group_grant"] = Field(description="Apply one reversible patch to an existing registration.")
     group_id: str = Field(strict=True, pattern=r"\S", description="Exact group ID from read_group_grants, without trimming.")
     instance_id: GroupInstanceId = Field(description="Registration identity from read_group_grants, not the metadata revision.")
-    patch: GroupGrantPatchRequest = Field(description="Grant or revoke one exact assignment, patch connectors, or set namespace access.")
-
-
-class ReadGroupPermissions(OperationInput):
-    operation: Literal["read_group_permissions"] = Field(
-        description="Read stored assignments for one group, not effective access."
-    )
-    group_id: str = Field(
-        strict=True,
-        description="Exact group ID, without trimming; an empty string can identify a legacy group.",
-    )
-    resource_kind: GrantSelection | SkipJsonSchema[Literal["legacy"]] = Field(
-        default_factory=_legacy_grant_selection,
-        description="Return typed assignments for this kind, or all supported kinds with 'all'. "
-        "Omit to keep the connector and capability response.",
-    )
-
-    @field_validator("resource_kind", mode="before")
-    @classmethod
-    def reject_explicit_legacy(cls, value: object) -> object:
-        if value == "legacy":
-            raise ValueError("Omit resource_kind to read legacy connector permissions")
-        return value
-
-
-class UpdateGroupPermissions(PatchGroupPermissions):
-    model_config = ConfigDict(
-        json_schema_extra={
-            "not": {
-                "properties": {
-                    "connectors": {"maxItems": 0},
-                    "capabilities": {"maxItems": 0},
-                },
-            }
-        }
-    )
-
-    operation: Literal["update_group_permissions"] = Field(
-        description="Patch permissions for the exact, nonblank group ID. Supply at least one "
-        "connector or capability change and do not repeat targets. Unlisted targets are unchanged. "
-        "Enabled adds a direct grant; disabled removes it, not a deny. An accepted patch can register a missing group."
-    )
-    connectors: tuple[ConnectorPermissionUpdate, ...] = Field(
-        default=(), description="Connector IDs and their requested permission statuses."
-    )
-    capabilities: tuple[CapabilityPermissionUpdate, ...] = Field(
-        default=(),
-        description="Capability references and their requested permission statuses.",
+    patch: AdministratorGrantPatch = Field(
+        description="Grant or revoke skill use, patch connectors, set namespace access or set internal exposure.",
+        discriminator="operation",
     )
 
 
@@ -138,27 +83,6 @@ async def patch_grant(
     return AppliedGroupPermissions(group_id=group.group_id)
 
 
-async def permissions(
-    services: AdministratorServices, principal: AdministratorPrincipal, request: ReadGroupPermissions,
-) -> GroupPermissionSet | GroupGrantAssignments:
-    if request.resource_kind == "legacy":
-        return await services.inspection.read_group_permissions(principal, request.group_id)
-    return await services.inspection.read_group_grants(principal, request.group_id, request.resource_kind)
-
-
-async def update_permissions(
-    services: AdministratorServices, principal: AdministratorPrincipal, request: UpdateGroupPermissions,
-) -> AppliedGroupPermissions:
-    change_result = await services.changes.update_group_permissions(principal, request)
-    if change_result.status == "rejected":
-        raise operation_rejected(
-            "group_permission_update_rejected",
-            "The group permission patch was rejected. Check assignable targets and the exact grant keys.",
-            RetryAdvice.AFTER_CORRECTION,
-        )
-    return AppliedGroupPermissions(group_id=change_result.group_id)
-
-
 async def create(services: AdministratorServices, principal: AdministratorPrincipal, request: CreateGroup) -> Group:
     return await services.groups.create(
         principal, RegisterGroupMetadata(group_id=request.group_id, label=request.label, description=request.description),
@@ -176,17 +100,14 @@ _GROUP_RECOVERY = "Call admin_discover with request.operation list_groups and in
 OPERATIONS = (
     inspect(read_grants, "Read stored grants, not effective access. Use the returned instance_id for patch_group_grant, "
             "even when no grants match. A missing group returns group_not_found."),
-    change(patch_grant, "Use group_id and instance_id from read_group_grants. Grant or revoke skill use, connector access "
-           "or capability use. For sdk:<UUID>, grant only individual capabilities. patch_connectors applies grants and exposure overrides together. set_namespace_access "
-           "replaces only this group's access using the policy revision from list_namespaces.",
+    change(patch_grant, "Use group_id and instance_id from read_group_grants. Register new groups explicitly with create_group. "
+           "Use grant or revoke only for skills. Use patch_connectors even for one connector or capability; "
+           "disabled removes a direct grant, not inherited access. Grant only individual capabilities on sdk:<UUID>. "
+           "set_namespace_access uses the policy revision from list_namespaces. For set_internal_exposure use "
+           "provider_key internal:<provider> and expected_revision from read_internal_tool_exposure.",
            interaction=Interaction.REVERSIBLE,
-           recovery="The patch may have applied. Check read_group_grants and any affected policies before retrying."),
-    inspect(permissions, "Use an exact group ID. Omit resource_kind for connector and capability grants, or pass 'all' "
-            "or a resource kind for typed assignments. These are stored grants, not effective access."),
-    change(update_permissions, "Patch at least one connector or capability. Enabled adds a grant; disabled removes it (not a deny). "
-           "Use sdk:<UUID> IDs for SDK grants. Grant only individual capabilities on SDK connectors.",
-           interaction=Interaction.REVERSIBLE,
-           recovery="The grants may already have changed. Call admin_inspect with request.operation read_group_permissions and the same group ID before retrying."),
+           recovery="The patch may have applied. Check read_group_grants and any affected policies, including "
+                    "read_internal_tool_exposure for internal overrides, before retrying."),
     change(create, "Creating a group grants no permissions and changes no provider mappings.",
            interaction=Interaction.REVERSIBLE, recovery=_GROUP_RECOVERY),
     change(update, "Use the exact ID and current revision from list_groups for metadata updates.",

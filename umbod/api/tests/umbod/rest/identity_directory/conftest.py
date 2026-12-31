@@ -9,7 +9,9 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 
-from umbod.rest.main import create_app
+from tests.persistence_runtime import create_inmemory_runtime
+from umbod.rest.factories import ConnectorApiDependencyFactories
+from umbod.rest.main import create_app_with_dependency_factories
 from umbod.rest.settings import APISettings
 
 ISSUER = "https://identity.example.com/"
@@ -35,8 +37,13 @@ def observation_settings() -> APISettings:
 
 
 @pytest.fixture
+def observation_factories(observation_settings: APISettings) -> ConnectorApiDependencyFactories:
+    return ConnectorApiDependencyFactories.from_settings(observation_settings, create_inmemory_runtime())
+
+
+@pytest.fixture
 def client(
-    observation_settings: APISettings,
+    observation_factories: ConnectorApiDependencyFactories,
     signing_key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[TestClient]:
     public_key = json.loads(
@@ -55,7 +62,7 @@ def client(
         return JwksOpener()
 
     monkeypatch.setattr(urllib.request, "build_opener", build_opener)
-    with TestClient(create_app(observation_settings)) as transport:
+    with TestClient(create_app_with_dependency_factories(observation_factories)) as transport:
         yield transport
 
 

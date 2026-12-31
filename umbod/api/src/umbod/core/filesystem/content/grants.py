@@ -13,6 +13,8 @@ from pydantic import AwareDatetime, ConfigDict, Field
 from umbod.core.callers import CallerSnapshot
 from umbod.proxies import Model
 
+from ..authorization.binding import ManagedBinding, TransferAuthority
+from ..authorization.managed import FilesystemCaller, ManagedFilesystemCaller
 from ..models import NodeId
 
 _LIFETIME = timedelta(seconds=300)
@@ -32,14 +34,19 @@ class IssuedDownload:
 
 @dataclass(frozen=True)
 class VerifiedDownload:
-    snapshot: CallerSnapshot = field(repr=False)
+    snapshot: CallerSnapshot | ManagedBinding = field(repr=False)
     revision: int
+
+    def resolve(self, authority: TransferAuthority) -> FilesystemCaller:
+        if isinstance(self.snapshot, ManagedBinding):
+            return self.snapshot.resolve(authority.registry, authority.issuer)
+        return self.snapshot
 
 
 class _Claims(Model):
     model_config = ConfigDict(extra="forbid", strict=True, hide_input_in_errors=True)
 
-    snapshot: CallerSnapshot = Field(repr=False)
+    snapshot: CallerSnapshot | ManagedBinding = Field(repr=False)
     revision: int = Field(ge=1)
     issued_at: AwareDatetime
     expires_at: AwareDatetime
@@ -65,9 +72,12 @@ class DownloadGrants:
     def production(cls, secret: str) -> "DownloadGrants":
         return cls(secret, _utc_now)
 
-    def issue(self, snapshot: CallerSnapshot, node_id: NodeId, revision: int) -> IssuedDownload:
+    def issue(self, snapshot: FilesystemCaller, node_id: NodeId, revision: int) -> IssuedDownload:
         now = self._clock()
-        claims = _Claims(snapshot=snapshot, revision=revision, issued_at=now, expires_at=now + _LIFETIME)
+        if not isinstance(snapshot, (ManagedFilesystemCaller, CallerSnapshot)):
+            raise InvalidDownloadGrant()
+        binding = ManagedBinding.capture(snapshot) if isinstance(snapshot, ManagedFilesystemCaller) else snapshot
+        claims = _Claims(snapshot=binding, revision=revision, issued_at=now, expires_at=now + _LIFETIME)
         nonce = token_bytes(_NONCE_SIZE)
         encrypted = self._cipher.encrypt(nonce, claims.model_dump_json().encode(), _PURPOSE + node_id.bytes)
         return IssuedDownload(token=_encode(nonce + encrypted), expires_at=claims.expires_at)

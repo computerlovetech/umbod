@@ -9,6 +9,7 @@ from fastmcp.tools import InputRequiredToolResult, ToolResult
 from mcp.types import InputRequiredResult
 
 from tests.support.signals import InMemorySignalFailureHandler
+from umbod.core.capabilities.tools.refs import ConnectorToolRef
 from umbod.core.tool_exposure import BuiltinProvider, Exposure, ProviderExposure
 from umbod.mcp.connector_scope import reset_request_connector_scope, set_request_connector_scope
 from umbod.mcp.signals import McpInvocationPublisher, McpSignals, McpToolInvocationCompleted
@@ -16,7 +17,7 @@ from umbod.mcp.tools import McpObservedToolRegistrar
 from umbod.mcp.tools.exposure import DirectToolExposure, ProviderRouting
 from umbod.mcp.tools.gateway.composition import install_tool_exposure
 from umbod.mcp.public_tools import diagnostics_provider, filesystem_provider
-from umbod.mcp.tools.gateway.authorization import UnrestrictedConnectorTools
+from umbod.mcp.tools.gateway.authorization import ManagedConnectorTools, UnrestrictedConnectorTools
 
 
 @pytest.fixture
@@ -121,6 +122,41 @@ async def test_independent_providers_only_claim_and_execute_their_own_tools(publ
     assert not await runtime.gateway_candidates(scope, route="execute_tool")
     assert await runtime.gateway_candidates(scope, route="execute_code") == [code]
     assert await diagnostics.owns_tool("diagnose")
+
+
+@pytest.mark.asyncio
+async def test_managed_gateway_trusts_only_the_mounted_filesystem_not_matching_owner_or_grants(
+    publisher: McpInvocationPublisher,
+) -> None:
+    server = FastMCP()
+    policy = ProviderExposure(mode="deferred")
+    runtime = install_tool_exposure(
+        server, publisher, {"internal:filesystem": policy, "internal:agent-behaviour": policy},
+        timeout_seconds=5, connector_mode="direct",
+    )
+    trusted, lookalike = LocalProvider(), LocalProvider()
+    for source, name in ((trusted, "filesystem_browse"), (lookalike, "filesystem_share")):
+        McpObservedToolRegistrar(source, publisher).for_provider(BuiltinProvider.FILESYSTEM).register(
+            _browse, name=name, description="Browse folders", auth=_allowed,
+        )
+    McpObservedToolRegistrar(server, publisher).for_provider(BuiltinProvider.AGENT_BEHAVIOUR).register(
+        _browse, name="diagnose", description="Inspect behaviour", auth=_allowed,
+    )
+    runtime.mount_filesystem(filesystem_provider(server, trusted, runtime.routing.searchable))
+    runtime.add_gateway_provider(filesystem_provider(server, lookalike, runtime.routing.searchable))
+    runtime.add_gateway_provider(diagnostics_provider(server, runtime.routing.searchable))
+
+    scope = ManagedConnectorTools(frozenset({
+        ConnectorToolRef("internal:filesystem", "filesystem_share"),
+        ConnectorToolRef("internal:agent-behaviour", "diagnose"),
+    }))
+    candidates = await runtime.gateway_candidates(scope, route="search")
+    assert [candidate.tool_name for candidate in candidates] == ["filesystem_browse"]
+    result = await runtime.execute_tool("filesystem_browse", {"path": "allowed"}, ManagedConnectorTools(frozenset()))
+    assert result.content[0].text == "allowed"
+    for name in ("filesystem_share", "diagnose"):
+        with pytest.raises(ToolError, match="Unknown tool or tool not available"):
+            await runtime.execute_tool(name, {"path": "private"}, scope)
 
 
 @pytest.mark.asyncio

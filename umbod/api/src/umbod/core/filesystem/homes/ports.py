@@ -1,15 +1,14 @@
-from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from typing import Optional, Protocol
+from typing import Protocol
 
-from ..models import Principal
+from ..authorization import FilesystemIdentityResolver
+from ..authorization.managed import FilesystemCaller
+from ..models import Node
 from ..transactions import FilesystemSession
 from .models import HomeBinding
 
 
 class HomeStore(Protocol):
-    async def adopt_namespace(self, binding: HomeBinding) -> None: ...
-    async def get(self, user: Principal) -> Optional[HomeBinding]: ...
     async def save(self, binding: HomeBinding) -> None: ...
 
 
@@ -19,4 +18,4 @@ class HomeTransaction(FilesystemSession):
 
 
 class HomeTransactions(Protocol):
-    def transaction(self) -> AbstractAsyncContextManager[HomeTransaction]: ...
+    async def get_or_provision(self, caller: FilesystemCaller, resolver: FilesystemIdentityResolver) -> Node: ...

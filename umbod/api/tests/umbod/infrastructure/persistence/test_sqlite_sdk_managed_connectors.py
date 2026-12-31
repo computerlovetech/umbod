@@ -8,7 +8,7 @@ import pytest
 from pydantic import SecretStr
 
 from tests.persistence_runtime import prepared_sqlite_runtime
-from tests.support.connector_permissions import permission_grants
+from tests.support.explicit_group_grants import register_group_instance
 from tests.support.sdk_configuration import put_binding
 from tests.support.sdk_inventory import http_inventory, tool_capabilities
 from umbod.core.connectors.sdk.managed.http_inventory import HTTP_INVENTORY, HttpCatalogEvidence
@@ -49,7 +49,9 @@ from umbod.core.administrator.connector_configuration.capability_mutation import
 from umbod.core.tool_exposure import ExposureDefaults
 from umbod.core.administrator.connector_configuration.models import SetCapabilityActivation
 from umbod.core.messaging import DatabaseEventStream
-from umbod.core.permissions.domain import ConnectorCapabilityRef
+from umbod.core.permissions.domain import (
+    CapabilityPermissionUpdate, ConnectorCapabilityRef, ConnectorPermissionPatch, ConnectorPermissionPatchFailure, ConnectorPermissionUpdate,
+)
 from umbod.core.permissions.factories import create_group_permission_store
 from umbod.core.persistence import AllFields, Database, Equals, InsertCommand, NoFilter, Query, TransactionMode, Unordered, UpsertCommand
 
@@ -304,6 +306,10 @@ async def test_writes_admitted_before_deletion_cannot_recreate_connector_state(t
         assert isinstance(managed, ManagedConnectorReceipt)
         connector_id = sdk_permission_id(managed.connector_id)
         grants = await create_group_permission_store(database)
+        group = await register_group_instance(database, "group")
+        capability = ConnectorCapabilityRef(connector_id, "tool", "probe")
+        patch = ConnectorPermissionPatch((), (CapabilityPermissionUpdate(capability, "enabled"),))
+        targets = await grants.grant_targets(patch)
         overrides = await ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory(database).create()
         settings = CapabilityMutation(database, overrides, ExposureDefaults())
         catalog = DatabaseManagedConnectorCatalogStore(database)
@@ -314,12 +320,15 @@ async def test_writes_admitted_before_deletion_cannot_recreate_connector_state(t
         async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             await DatabaseManagedConnectorDeletion.delete_in_session(session, managed.connector_id)
 
+        whole = ConnectorPermissionPatch((ConnectorPermissionUpdate(connector_id, "enabled"),), ())
+        assert await grants.write_existing_group_permissions(
+            group, whole, await grants.grant_targets(whole),
+        ) == ConnectorPermissionPatchFailure.UNSUPPORTED_RESOURCE_KIND
+        assert await grants.write_existing_group_permissions(
+            group, patch, targets,
+        ) == ConnectorPermissionPatchFailure.CONNECTOR_NOT_FOUND
         with pytest.raises(ManagedConnectorNotFound):
-            await grants.update_group_permissions(permission_grants("group", (connector_id,), ()))
-        with pytest.raises(ManagedConnectorNotFound):
-            await grants.update_group_permissions(permission_grants(
-                "group", (), (ConnectorCapabilityRef(connector_id, "tool", "probe"),),
-            ))
+            await grants.write_existing_group_permissions(group, patch, await grants.grant_targets(patch))
         result = await settings.apply_and_read(
             ConnectorCapabilityDescriptionKey(kind="sdk", connector_id=connector_id),
             (SetCapabilityActivation(

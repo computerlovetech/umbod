@@ -28,15 +28,19 @@ from umbod.rest.instance_configuration.dependencies import get_app_config
 type AdministratorRole = Literal["administrator"]
 
 
+def settings_access_enabled(request: Request, config: AppConfig) -> bool:
+    return (
+        config.admin_authentication.mode != "disabled"
+        and getattr(request.state, ADMIN_AUTHORIZED_STATE_KEY, False) is True
+    )
+
+
 def require_settings_administrator(
     request: Request,
     config: Annotated[AppConfig, Depends(get_app_config)],
     _claims: Annotated[JwtClaims, Depends(get_verified_access_claims)],
 ) -> AdministratorRole:
-    if (
-        config.admin_authentication.mode == "disabled"
-        or getattr(request.state, ADMIN_AUTHORIZED_STATE_KEY, False) is not True
-    ):
+    if not settings_access_enabled(request, config):
         raise HTTPException(status_code=401, detail="Unauthorized")
     return "administrator"
 

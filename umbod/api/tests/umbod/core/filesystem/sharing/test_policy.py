@@ -5,6 +5,7 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.filesystem import (
     AccessGrant, ContentRef, NodeKind, Ownership, Permission, Principal, PrincipalType,
     RevisionConflict, SYSTEM_ROOT_OWNER,
@@ -15,7 +16,7 @@ from umbod.core.filesystem.namespace import ROOT_ID
 from umbod.core.filesystem.sharing import (
     GroupPolicy, InvalidSharingPolicy, ReplaceNodePolicy, SharingPolicyUnavailable,
 )
-from umbod.core.filesystem.stores.access_control import SessionAccessControl
+from tests.support.filesystem.sharing_policy import seed_legacy_grant
 from umbod.core.groups import RegisterGroup, UpdateGroupMetadata
 from umbod.core.persistence import TransactionMode
 from umbod.infrastructure import create_filesystem_sharing
@@ -58,6 +59,7 @@ async def test_owner_replaces_exact_registered_groups_without_changing_node_or_o
 @pytest.mark.asyncio
 @pytest.mark.parametrize("permissions", [set(), {Permission.DISCOVER}, {Permission.SHARE}, {Permission.READ, Permission.WRITE}])
 async def test_both_permissions_required_before_revision_or_recipient_validation(context: SharingContext, permissions: set[Permission]) -> None:
+    await context.groups.register_group(RegisterGroup(group_id="admins"))
     await context.policies.add_grant(AccessGrant(node_id=context.node.id, principal=principal("admins"), permissions=permissions, recursive=False))
     for node_id in (context.node.id, uuid4()):
         actor = snapshot("admin", "issuer", ("admins",))
@@ -70,6 +72,8 @@ async def test_both_permissions_required_before_revision_or_recipient_validation
 @pytest.mark.asyncio
 @pytest.mark.parametrize("group_authority", [False, True])
 async def test_direct_user_or_group_authority_allows_sharing_without_parent_access(context: SharingContext, group_authority: bool) -> None:
+    if group_authority:
+        await context.groups.register_group(RegisterGroup(group_id="sharers"))
     target = principal("sharers") if group_authority else Principal(type=PrincipalType.USER, issuer="issuer", id="bob")
     actor = snapshot("bob", "issuer", ("sharers",) if group_authority else ())
     await context.policies.add_grant(AccessGrant(node_id=context.node.id, principal=target, permissions={Permission.SHARE, Permission.DISCOVER}, recursive=False))
@@ -111,7 +115,7 @@ async def test_any_policy_snapshot_change_invalidates_revision(context: SharingC
     elif change == "node":
         await context.namespace.update_node(context.node.id, content=ContentRef(key="content", size=1), expected_revision=context.node.revision)
     else:
-        service = create_filesystem_sharing(database=context.database, resolver=VerifiedIdentityResolver(), issuer="other")
+        service = create_filesystem_sharing(database=context.database, resolver=VerifiedIdentityResolver(), issuer="other", registry=DEFAULT_TARGET_REGISTRY)
     with pytest.raises(RevisionConflict):
         await service.replace(caller(), context.node.id, ReplaceNodePolicy(recipient_type="group", expected_revision=before.revision, grants=group_commands(())))
 
@@ -119,16 +123,19 @@ async def test_any_policy_snapshot_change_invalidates_revision(context: SharingC
 @pytest.mark.asyncio
 async def test_protected_grants_are_preserved_and_same_principal_collisions_rejected(context: SharingContext) -> None:
     orphan = AccessGrant(node_id=context.node.id, principal=principal("orphan"), permissions={Permission.READ}, recursive=False)
+    blank = AccessGrant(node_id=context.node.id, principal=principal("  "), permissions=set(), recursive=False)
     async with context.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-        await SessionAccessControl(session).upsert_registered_grant(orphan)
-    protected = [orphan]
+        await seed_legacy_grant(session, orphan)
+        await seed_legacy_grant(session, blank)
+    for identifier in ("foreign", "recursive", "empty"):
+        await context.groups.register_group(RegisterGroup(group_id=identifier))
+    protected = [orphan, blank]
     for target, permissions, recursive in (
         (alice(), {Permission.READ}, False),
         (SYSTEM_ROOT_OWNER, {Permission.SHARE}, False),
         (Principal(type=PrincipalType.GROUP, issuer="foreign", id="foreign"), {Permission.READ}, False),
         (principal("recursive"), set(), True),
         (principal("empty"), set(), False),
-        (principal("  "), set(), False),
     ):
         grant = AccessGrant(node_id=context.node.id, principal=target, permissions=permissions, recursive=recursive)
         await context.policies.add_grant(grant)
@@ -149,7 +156,7 @@ async def test_protected_grants_are_preserved_and_same_principal_collisions_reje
 @pytest.mark.asyncio
 async def test_registering_orphan_changes_revision_but_unrelated_group_metadata_does_not(context: SharingContext) -> None:
     async with context.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-        await SessionAccessControl(session).upsert_registered_grant(AccessGrant(node_id=context.node.id, principal=principal("orphan"), permissions={Permission.READ}, recursive=False))
+        await seed_legacy_grant(session, AccessGrant(node_id=context.node.id, principal=principal("orphan"), permissions={Permission.READ}, recursive=False))
     before = await context.service.inspect(caller(), context.node.id, GROUP_SCOPE)
     await context.groups.register_group(RegisterGroup(group_id="unrelated"))
     assert await context.service.inspect(caller(), context.node.id, GROUP_SCOPE) == before
@@ -170,6 +177,7 @@ async def test_registering_orphan_changes_revision_but_unrelated_group_metadata_
 async def test_direct_only_directory_grants_do_not_inherit_and_file_access_needs_no_ancestor_access(context: SharingContext) -> None:
     child = await context.namespace.create_node(context.node.id, "child", NodeKind.FILE, metadata())
     await context.policies.set_owner(Ownership(node_id=child.id, owner=alice()))
+    await context.groups.register_group(RegisterGroup(group_id="team"))
     await context.policies.add_grant(AccessGrant(node_id=context.node.id, principal=principal("team"), permissions={Permission.DISCOVER, Permission.SHARE}, recursive=False))
     actor = snapshot("bob", "issuer", ("team",))
     with pytest.raises(PermissionDenied):
@@ -185,7 +193,7 @@ async def test_direct_only_directory_grants_do_not_inherit_and_file_access_needs
 @pytest.mark.parametrize("issuer", ["", " \t"])
 def test_blank_configured_issuer_fails_closed(context: SharingContext, issuer: str) -> None:
     with pytest.raises(SharingPolicyUnavailable):
-        create_filesystem_sharing(database=context.database, resolver=VerifiedIdentityResolver(), issuer=issuer)
+        create_filesystem_sharing(database=context.database, resolver=VerifiedIdentityResolver(), issuer=issuer, registry=DEFAULT_TARGET_REGISTRY)
 
 
 def test_strict_policy_models_reuse_frozen_group_validation() -> None:

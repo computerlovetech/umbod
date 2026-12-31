@@ -12,7 +12,8 @@ from umbod.core.administrator.connector_configuration import (
     ConfigurationRejected,
 )
 from umbod.core.filesystem.errors import PolicyRevisionConflict
-from umbod.core.permissions.domain import GroupPermissionSet, PermissionChangeResult
+from umbod.core.groups.models import GroupInstance
+from umbod.mcp.administrator.grants import RegisteredGroupGrants
 from umbod.mcp.administrator import operation_facade as facade_module
 from umbod.mcp.administrator.operation_facade import AdministratorOperationFacade
 from umbod.mcp.administrator.services import AdministratorServices
@@ -53,11 +54,12 @@ def principal(monkeypatch: pytest.MonkeyPatch) -> AdministratorPrincipal:
 async def test_facade_schema_and_result_round_trip(
     principal: AdministratorPrincipal,
 ) -> None:
-    inspection = AsyncMock()
-    inspection.read_group_permissions.return_value = GroupPermissionSet(
-        " Team ", ("removed",), ()
-    )
-    facade = AdministratorOperationFacade(replace(_services(), inspection=inspection))
+    grants = AsyncMock()
+    grants.read.return_value = RegisteredGroupGrants.model_validate({
+        "group_id": " Team ", "instance_id": "a" * 32, "resource_kind": "all",
+        "grants": [{"resource": {"kind": "connector", "connector_id": "removed"}, "action": "access"}],
+    })
+    facade = AdministratorOperationFacade(replace(_services(), grants=grants))
     mcp = FastMCP("facade test")
     mcp.add_tool(facade.admin_inspect)
 
@@ -71,7 +73,6 @@ async def test_facade_schema_and_result_round_trip(
             "read_connector_authentication_status",
             "read_sdk_revision_status",
             "inspect_sdk_revision",
-            "read_group_permissions",
             "read_group_grants",
             "read_provider_group_mappings",
             "read_personal_tools",
@@ -85,20 +86,16 @@ async def test_facade_schema_and_result_round_trip(
             "admin_inspect",
             {
                 "request": {
-                    "operation": "read_group_permissions",
+                    "operation": "read_group_grants",
                     "group_id": " Team ",
                 },
             },
         )
 
-    inspection.read_group_permissions.assert_awaited_once_with(principal, " Team ")
+    grants.read.assert_awaited_once_with(principal, " Team ", "all")
     assert result.structured_content["result"] == {
-        "operation": "read_group_permissions",
-        "result": {
-            "group_id": " Team ",
-            "connector_ids": ["removed"],
-            "capabilities": [],
-        },
+        "operation": "read_group_grants",
+        "result": grants.read.return_value.model_dump(mode="json"),
     }
 
 
@@ -162,7 +159,7 @@ def test_namespace_description_requires_root_revision() -> None:
                 "namespace_id": "00000000-0000-0000-0000-000000000001",
                 "namespace": {
                     "name": "Shared",
-                    "groups": [],
+                    "access_changes": [],
                     "expected_revision": 2,
                     "description": "",
                 },
@@ -171,30 +168,20 @@ def test_namespace_description_requires_root_revision() -> None:
 
 
 @pytest.mark.asyncio
-async def test_apply_group_patch_uses_safe_rejection(
-    principal: AdministratorPrincipal,
-) -> None:
-    changes = AsyncMock()
-    changes.update_group_permissions.return_value = PermissionChangeResult(
-        "rejected", "ops", "internal detail"
-    )
-    facade = AdministratorOperationFacade(replace(_services(), changes=changes))
-    patch = TypeAdapter(ApplyOperation).validate_python(
-        {
-            "operation": "update_group_permissions",
-            "group_id": "ops",
-            "connectors": [
-                {"connector_id": "removed", "permission_status": "disabled"}
-            ],
-        }
-    )
+async def test_apply_group_patch_passes_exact_identity_and_batch(principal: AdministratorPrincipal) -> None:
+    grants = AsyncMock()
+    facade = AdministratorOperationFacade(replace(_services(), grants=grants))
+    group = GroupInstance(group_id=" ops ", instance_id="a" * 32)
+    request = TypeAdapter(ApplyOperation).validate_python({
+        "operation": "patch_group_grant", **group.model_dump(),
+        "patch": {"operation": "patch_connectors", "connectors": [
+            {"connector_id": "removed", "permission_status": "disabled"},
+        ]},
+    })
 
-    with pytest.raises(BuiltinToolRejected) as error:
-        await facade.admin_apply(patch)
+    await facade.admin_apply(request)
 
-    changes.update_group_permissions.assert_awaited_once_with(principal, patch)
-    assert error.value.details.code == "group_permission_update_rejected"
-    assert "internal detail" not in str(error.value)
+    grants.patch.assert_awaited_once_with(principal, group, request.patch)
 
 
 @pytest.mark.asyncio
@@ -210,7 +197,7 @@ async def test_namespace_conflict_provides_safe_recovery(
         {
             "operation": "update_namespace",
             "namespace_id": "00000000-0000-0000-0000-000000000001",
-            "namespace": {"name": "Shared", "groups": [], "expected_revision": 2},
+            "namespace": {"name": "Shared", "access_changes": [], "expected_revision": 2},
         }
     )
 
@@ -232,12 +219,12 @@ async def test_namespace_conflict_provides_safe_recovery(
 async def test_core_denial_does_not_escape_as_an_internal_error(
     principal: AdministratorPrincipal,
 ) -> None:
-    inspection = AsyncMock()
-    inspection.read_group_permissions.side_effect = AdministratorAccessDenied()
-    facade = AdministratorOperationFacade(replace(_services(), inspection=inspection))
+    grants = AsyncMock()
+    grants.read.side_effect = AdministratorAccessDenied()
+    facade = AdministratorOperationFacade(replace(_services(), grants=grants))
     request = TypeAdapter(InspectOperation).validate_python(
         {
-            "operation": "read_group_permissions",
+            "operation": "read_group_grants",
             "group_id": "ops",
         }
     )
@@ -250,7 +237,7 @@ async def test_core_denial_does_not_escape_as_an_internal_error(
 
     assert progress.state.value == "not_started"
 
-    inspection.read_group_permissions.assert_awaited_once_with(principal, "ops")
+    grants.read.assert_awaited_once_with(principal, "ops", "all")
     assert error.value.details.code == "administrator_access_denied"
     assert error.value.retry.value == "after_permission_change"
 

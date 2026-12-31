@@ -13,6 +13,12 @@ from umbod.core.agent_tokens import (
     AgentNotFound,
     InvalidAgentCredentialExpiry,
 )
+from umbod.core.persistence import (
+    PersistenceBusyError,
+    PersistenceDecodingError,
+    PersistenceOperationError,
+)
+from umbod.core.persistence.runtime import PersistenceStartupError
 from umbod.rest.authentication.deps import ADMIN_AUTHORIZED_STATE_KEY
 
 
@@ -49,11 +55,23 @@ class AgentTokenRoute(APIRoute):
                 return _error_response(422, "Invalid agent token request")
             except InvalidAgentCredentialExpiry:
                 return _error_response(422, "Expiry must be in the future")
+            except (
+                OSError,
+                PersistenceStartupError,
+                PersistenceBusyError,
+                PersistenceDecodingError,
+                PersistenceOperationError,
+            ):
+                return _error_response(503, "Agent token storage unavailable")
             except AgentGroupNotFound:
                 return _error_response(404, "Agent group not found")
             except AgentNotFound:
                 return _error_response(404, "Agent not found")
             except AgentCredentialConflict:
+                if request.method in {"GET", "PUT"}:
+                    return _error_response(
+                        409, "Reload the agent and repair any stale memberships before retrying"
+                    )
                 return _error_response(409, "Agent credential conflict")
             except AdministratorAccessDenied:
                 return _error_response(403, "Forbidden")

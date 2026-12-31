@@ -6,6 +6,7 @@ import pytest
 from pydantic import ValidationError
 
 from umbod.config import AppConfig
+from umbod.core.group_grants.registry import DEFAULT_IDENTITIES
 from umbod.core.callers import (
     AuthenticationProvenance,
     CallerContext,
@@ -93,7 +94,7 @@ def _user_client(verifier: JwtVerifier) -> TestClient:
     app = FastAPI()
     app.add_middleware(
         RestAuthenticationMiddleware,
-        settings=AppConfig(),
+        settings=AppConfig(), identities=DEFAULT_IDENTITIES,
         admin_verifier_factory=SuppliedJwtVerifierFactory(verifier),
         user_verifier_factory=SuppliedJwtVerifierFactory(verifier),
     )
@@ -157,6 +158,7 @@ async def test_failed_user_authentication_does_not_store_context(missing_token: 
     verifier.verify.side_effect = JwtVerificationError()
     middleware = RestAuthenticationMiddleware(
         FastAPI(), AppConfig(), SuppliedJwtVerifierFactory(verifier), SuppliedJwtVerifierFactory(verifier),
+        identities=DEFAULT_IDENTITIES,
     )
     request = Request({
         "type": "http",
@@ -219,7 +221,7 @@ def test_current_user_reuses_context_subject_without_reverification(subject: str
     )
     app = FastAPI()
     app.add_middleware(
-        RestAuthenticationMiddleware, settings=AppConfig(),
+        RestAuthenticationMiddleware, settings=AppConfig(), identities=DEFAULT_IDENTITIES,
         admin_verifier_factory=SuppliedJwtVerifierFactory(verifier),
         user_verifier_factory=SuppliedJwtVerifierFactory(verifier),
     )

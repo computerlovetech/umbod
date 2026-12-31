@@ -4,9 +4,9 @@ from typing import Literal
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.support.connector_grant_http import register_group
-from tests.umbod.rest.connectors.downstream_mcp.connector_http import connector_payload, install_probe
-from umbod.core.connectors.downstream_mcp.probe import DiscoveredCapabilities, ProbeCapabilities, ScriptedDownstreamMcpProbe
+from tests.support.connector_grant_http import patch_connector_grants, register_group
+from tests.umbod.rest.connectors.downstream_mcp.connector_http import connector_payload, echo_catalog, install_probe
+from umbod.core.connectors.downstream_mcp.probe import ProbeCapabilities, ScriptedDownstreamMcpProbe
 from umbod.rest.main import create_app
 from umbod.rest.settings import APISettings
 
@@ -22,7 +22,7 @@ def downstream(request: pytest.FixtureRequest) -> Iterator[tuple[TestClient, str
     )
     app = create_app(settings)
     install_probe(app, ScriptedDownstreamMcpProbe((
-        ProbeCapabilities(capabilities=DiscoveredCapabilities(tools=()), endpoint_url="https://example.test/mcp"),
+        ProbeCapabilities(capabilities=echo_catalog(), endpoint_url="https://example.test/mcp"),
     )))
     with TestClient(app) as client:
         created = client.post("/api/admin/connectors/mcp", json=connector_payload()).raise_for_status().json()
@@ -47,24 +47,37 @@ def test_new_proxied_connector_has_empty_read_only_capability_catalogs(
 _DIRECT = {"mode": "direct", "groups": {}}
 
 
-def _exposure(revision: int, policy: dict[str, object]) -> dict[str, object]:
-    return {"operation": "set_tool_exposure", "expected_revision": revision, "policy": policy}
+@pytest.fixture
+def assignable(downstream: tuple[TestClient, str]) -> tuple[TestClient, str]:
+    client, connector_id = downstream
+    client.post(f"/api/admin/connectors/downstream_mcp/{connector_id}/publish").raise_for_status()
+    register_group(client, "team")
+    return downstream
+
+
+def _set_team_exposure(client: TestClient, connector_id: str, revision: int, mode: str) -> None:
+    patch_connector_grants(client, "team", {
+        "exposures": [{"connector_id": connector_id, "expected_revision": revision, "mode": mode}],
+    })
 
 
 @pytest.mark.parametrize("downstream", ["deferred"], indirect=True)
-def test_deployment_mode_is_projected_and_cannot_be_replaced(downstream: tuple[TestClient, str]) -> None:
-    client, connector_id = downstream
+def test_deployment_mode_is_projected_and_cannot_be_replaced(assignable: tuple[TestClient, str]) -> None:
+    client, connector_id = assignable
     capabilities = f"/api/admin/connectors/downstream_mcp/{connector_id}/capabilities"
-    register_group(client, "team")
+
     url = f"{capabilities}?include=exposure"
     policy = {"mode": "deferred", "groups": {"team": {"mode": "direct"}}}
     assert client.get(url).json()["exposure"]["policy"]["mode"] == "deferred"
-    saved = client.patch(url, json={"operations": [_exposure(0, policy)]})
-    assert saved.json()["exposure"] == {"revision": 1, "policy": policy}
-    rejected = client.patch(url, json={"operations": [_exposure(1, _DIRECT)]})
+    _set_team_exposure(client, connector_id, 0, "direct")
+    saved = client.get(url).json()
+    assert saved["exposure"] == {"revision": 1, "policy": policy}
+    rejected = client.patch(url, json={"operations": [{
+        "operation": "set_tool_exposure", "expected_revision": 1, "policy": _DIRECT,
+    }]})
     assert rejected.status_code == 422
-    assert rejected.json()["detail"]["code"] == "deployment_default_required"
-    assert client.get(url).json() == saved.json()
+    assert rejected.json() == {"detail": {"code": "invalid_capability_request"}}
+    assert client.get(url).json() == saved
 
 
 def test_exposure_is_opt_in_and_defaults_to_direct(downstream: tuple[TestClient, str]) -> None:
@@ -77,74 +90,81 @@ def test_exposure_is_opt_in_and_defaults_to_direct(downstream: tuple[TestClient,
     }
 
 
-def test_group_exposure_is_idempotent_and_resets_to_direct(downstream: tuple[TestClient, str]) -> None:
-    client, connector_id = downstream
+def test_group_exposure_is_idempotent_and_resets_to_direct(assignable: tuple[TestClient, str]) -> None:
+    client, connector_id = assignable
     capabilities = f"/api/admin/connectors/downstream_mcp/{connector_id}/capabilities"
-    assert client.post("/api/admin/groups", json={"group_id": "team"}).status_code == 204
+
     url = f"{capabilities}?include=exposure"
     policy = {"mode": "direct", "groups": {"team": {"mode": "code_mode"}}}
     for revision in (0, 1):
-        saved = client.patch(url, json={"operations": [_exposure(revision, policy)]})
-        assert saved.status_code == 200
-        assert saved.json()["exposure"] == {"revision": 1, "policy": policy}
-        assert client.get(url).json() == saved.json()
+        _set_team_exposure(client, connector_id, revision, "code_mode")
+        assert client.get(url).json()["exposure"] == {"revision": 1, "policy": policy}
 
-    reset = client.patch(url, json={"operations": [_exposure(1, _DIRECT)]})
-    assert reset.json()["exposure"] == {"revision": 2, "policy": _DIRECT}
-    assert client.get(url).json() == reset.json()
+    _set_team_exposure(client, connector_id, 1, "inherit")
+    assert client.get(url).json()["exposure"] == {"revision": 2, "policy": _DIRECT}
 
 
-def test_stale_exposure_prevents_description_change(downstream: tuple[TestClient, str]) -> None:
-    client, connector_id = downstream
-    capabilities = f"/api/admin/connectors/downstream_mcp/{connector_id}/capabilities"
-    url = f"{capabilities}?include=description&include=exposure"
-    before = client.get(url).json()
-    response = client.patch(capabilities, json={"operations": [
-        {"operation": "set_capability_description", "expected_revision": 0, "description": "Revised"},
-        _exposure(1, _DIRECT),
-    ]})
-    assert response.status_code == 409
-    assert response.json()["detail"] == {"code": "tool_exposure_revision_conflict", "current": before["exposure"]}
+_DESCRIPTION = {"operation": "set_capability_description", "expected_revision": 0, "description": "Revised"}
+_RETIRED = {"operation": "set_tool_exposure", "expected_revision": 1, "policy": _DIRECT}
+
+
+@pytest.mark.parametrize("body", [
+    pytest.param({"operations": [_RETIRED]}, id="exposure-alone"),
+    pytest.param({"operations": [_RETIRED, _DESCRIPTION]}, id="exposure-first"),
+    pytest.param({"operations": [_DESCRIPTION, _RETIRED]}, id="exposure-last"),
+    pytest.param({"operations": [{**_RETIRED, "expected_revision": 0}]}, id="stale-without-policy-disclosure"),
+    pytest.param({"operations": []}, id="empty"),
+    pytest.param({"operations": [_DESCRIPTION], "policy": "private-input"}, id="extra-field"),
+    pytest.param({"operations": [{**_DESCRIPTION, "policy": "private-input"}]}, id="extra-operation-field"),
+])
+def test_invalid_capability_batch_cannot_change_or_disclose_policy(
+    assignable: tuple[TestClient, str], body: dict[str, object],
+) -> None:
+    client, connector_id = assignable
+    _set_team_exposure(client, connector_id, 0, "deferred")
+    url = f"/api/admin/connectors/downstream_mcp/{connector_id}/capabilities?include=description&include=exposure"
+    before = client.get(url).raise_for_status().json()
+    assert before["exposure"]["policy"]["groups"] == {"team": {"mode": "deferred"}}
+
+    rejected = client.patch(url, json=body)
+    assert rejected.status_code == 422
+    assert rejected.json() == {"detail": {"code": "invalid_capability_request"}}
     assert client.get(url).json() == before
 
+    saved = client.patch(url, json={"operations": [_DESCRIPTION]}).raise_for_status().json()
+    assert saved["description"]["effective_description"] == "Revised"
+    assert saved["exposure"] == before["exposure"]
 
-def test_stale_description_prevents_exposure_change(downstream: tuple[TestClient, str]) -> None:
+
+def test_duplicate_operations_key_cannot_hide_exposure(downstream: tuple[TestClient, str]) -> None:
     client, connector_id = downstream
     capabilities = f"/api/admin/connectors/downstream_mcp/{connector_id}/capabilities"
-    register_group(client, "team")
-    response = client.patch(capabilities, json={"operations": [
-        _exposure(0, {"mode": "direct", "groups": {"team": {"mode": "deferred"}}}),
-        {"operation": "set_capability_description", "expected_revision": 1, "description": "Revised"},
-    ]})
-    assert response.status_code == 409
-    assert client.get(f"{capabilities}?include=exposure").json()["exposure"] == {"revision": 0, "policy": _DIRECT}
-
-
-@pytest.mark.parametrize("operations", [
-    [_exposure(0, _DIRECT), _exposure(0, _DIRECT)],
-    [_exposure(0, {"mode": "direct", "groups": {"missing": {"mode": "code_mode"}}})],
-    [_exposure(-1, _DIRECT)],
-    [_exposure(0, {"mode": "invalid", "groups": {}})],
-    [_exposure(0, {"discovery": "direct", "code_mode": False, "groups": {}})],
-])
-def test_invalid_exposure_leaves_state_unchanged(downstream: tuple[TestClient, str], operations: list[dict[str, object]]) -> None:
-    client, connector_id = downstream
-    capabilities = f"/api/admin/connectors/downstream_mcp/{connector_id}/capabilities"
-    response = client.patch(capabilities, json={"operations": operations})
-    assert response.status_code == 422
-    assert client.get(f"{capabilities}?include=exposure").json()["exposure"] == {"revision": 0, "policy": _DIRECT}
-
-
-def test_duplicate_exposure_group_keys_are_rejected(downstream: tuple[TestClient, str]) -> None:
-    client, connector_id = downstream
-    capabilities = f"/api/admin/connectors/downstream_mcp/{connector_id}/capabilities"
-    assert client.post("/api/admin/groups", json={"group_id": "team"}).status_code == 204
     response = client.patch(
         capabilities, headers={"Content-Type": "application/json"},
         content='{"operations":[{"operation":"set_tool_exposure","expected_revision":0,'
-                '"policy":{"mode":"direct","groups":{"team":{"mode":"direct"},"team":{"mode":"code_mode"}}}}]}',
+                '"policy":{"mode":"direct","groups":{}}}],"operations":['
+                '{"operation":"set_capability_description","description":"Revised","expected_revision":0}]}',
     )
     assert response.status_code == 422
+    assert response.json() == {"detail": {"code": "invalid_capability_request"}}
+
+
+def test_capability_openapi_excludes_exposure_writes_and_conflicts(downstream: tuple[TestClient, str]) -> None:
+    client, _ = downstream
+    document = client.get("/api/admin/openapi.json").raise_for_status().json()
+    patch = document["paths"]["/connectors/{connector_kind}/{connector_id}/capabilities"]["patch"]
+    schemas = document["components"]["schemas"]
+    reference = patch["requestBody"]["content"]["application/json"]["schema"]["$ref"]
+    request = schemas[reference.split("/")[-1]]
+    assert request["additionalProperties"] is False
+    operations = request["properties"]["operations"]
+    assert operations["minItems"] == 1
+    assert set(operations["items"]["discriminator"]["mapping"]) == {
+        "set_capability_activation", "set_capability_invocation_policy",
+        "set_capability_description", "use_system_capability_description",
+    }
+    assert "409" in patch["responses"]
+    assert "ExposureConflict" not in schemas
 
 
 @pytest.mark.parametrize("kind", ["sdk", "downstream_mcp"])
@@ -152,4 +172,4 @@ def test_exposure_requires_existing_target(downstream: tuple[TestClient, str], k
     client, _ = downstream
     url = f"/api/admin/connectors/{kind}/missing/capabilities?include=exposure"
     assert client.get(url).status_code == 404
-    assert client.patch(url, json={"operations": [_exposure(0, _DIRECT)]}).status_code == 404
+    assert client.patch(url, json={"operations": [_DESCRIPTION]}).status_code == 404

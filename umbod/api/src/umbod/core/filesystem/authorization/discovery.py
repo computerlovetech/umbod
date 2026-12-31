@@ -2,7 +2,7 @@ from collections.abc import Iterable
 from enum import StrEnum
 from typing import Self, Union
 
-from pydantic import ConfigDict, model_validator
+from pydantic import ConfigDict, Field, model_validator
 
 from umbod.proxies import Model
 
@@ -52,7 +52,7 @@ class AuthorizationGrant(Model):
     node_id: NodeId
     principal: Principal
     permissions: frozenset[Permission]
-    recursive: bool
+    recursive: bool = Field(strict=True)
 
 
 class FilesystemAuthorizationSnapshot(Model):
@@ -74,10 +74,13 @@ class FilesystemAuthorizationSnapshot(Model):
 
 class EffectivePermissionEvaluator:
     def __init__(
-        self, principals: frozenset[Principal], nodes: Iterable[AuthorizationNode],
+        self, principals: frozenset[Principal] | ResolvedIdentity, nodes: Iterable[AuthorizationNode],
         ownerships: Iterable[Ownership], grants: Iterable[AccessGrant | AuthorizationGrant],
         namespaces: Iterable[NamespacePolicy],
     ) -> None:
+        self._identity = principals
+        if isinstance(principals, ResolvedIdentity):
+            principals = principals.principals
         self._principals = principals
         policies = tuple(namespaces)
         self._namespaces = {policy.root_node_id: policy for policy in policies}
@@ -91,7 +94,7 @@ class EffectivePermissionEvaluator:
         self._direct: dict[NodeId, frozenset[Permission]] = {}
         self._recursive: dict[NodeId, frozenset[Permission]] = {}
         for grant in grants:
-            if grant.principal not in principals:
+            if grant.principal not in principals or (isinstance(grant, AccessGrant) and not grant.supported):
                 continue
             permissions = frozenset(grant.permissions)
             self._direct[grant.node_id] = self._direct.get(grant.node_id, frozenset()) | permissions
@@ -99,6 +102,7 @@ class EffectivePermissionEvaluator:
                 self._recursive[grant.node_id] = self._recursive.get(grant.node_id, frozenset()) | permissions
         self._inherited: dict[NodeId, frozenset[Permission]] = {}
         self._managed_by: dict[NodeId, NamespacePolicy] = {}
+        self._zones: dict[NodeId, NodeId] = {}
         self._valid: set[NodeId] = set()
         self._invalid: set[NodeId] = set()
 
@@ -145,6 +149,10 @@ class EffectivePermissionEvaluator:
             return False
         if policy is not None:
             self._managed_by[node.node_id] = policy
+            if node.node_id == policy.root_node_id or node.inheritance is DirectoryInheritance.INDEPENDENT:
+                self._zones[node.node_id] = node.node_id
+            elif not isinstance(node.parent_id, RootParent):
+                self._zones[node.node_id] = self._zones[node.parent_id]
         return True
 
     def namespace(self, node_id: NodeId) -> NamespacePolicy | None:
@@ -153,30 +161,35 @@ class EffectivePermissionEvaluator:
         return self._managed_by.get(node_id)
 
     def zone(self, node_id: NodeId, policy: NamespacePolicy) -> NodeId:
-        while node_id != policy.root_node_id:
-            node = self._nodes[node_id]
-            if node.inheritance == DirectoryInheritance.INDEPENDENT:
-                return node_id
-            if isinstance(node.parent_id, RootParent):
-                raise ValueError("Invalid authorization lineage")
-            node_id = node.parent_id
-        return node_id
+        if self.namespace(node_id) != policy:
+            raise ValueError("Invalid authorization lineage")
+        return self._zones[node_id]
 
     def permissions(self, node_id: NodeId) -> frozenset[Permission]:
         policy = self.namespace(node_id)
         if policy is None:
             return frozenset()
-        baseline = policy.permissions(self._principals)
+        baseline = (
+            self._identity.namespace_permissions(policy)
+            if isinstance(self._identity, ResolvedIdentity) else policy.permissions(self._principals)
+        )
+        return self.effective_permissions(node_id, policy, baseline, self._principals)
+
+    def effective_permissions(
+        self, node_id: NodeId, policy: NamespacePolicy, baseline: frozenset[Permission],
+        owner_principals: frozenset[Principal],
+    ) -> frozenset[Permission]:
+        zone = self.zone(node_id, policy)
         if node_id == policy.root_node_id:
             return baseline
-        if self._owners.get(node_id) in self._principals:
+        if self._owners.get(node_id) in owner_principals or policy.owners.intersection(owner_principals):
             return frozenset(Permission)
-        if policy.kind == "personal" and policy.owners.intersection(self._principals):
-            baseline |= {Permission.SHARE}
-        return self._direct.get(node_id, frozenset()) | self._ancestor_permissions(node_id, policy.root_node_id, baseline)
+        if zone != policy.root_node_id:
+            baseline = frozenset()
+        return baseline | self._direct.get(node_id, frozenset()) | self._ancestor_permissions(node_id, policy.root_node_id)
 
     def _ancestor_permissions(
-        self, node_id: NodeId, namespace_root: NodeId, baseline: frozenset[Permission],
+        self, node_id: NodeId, namespace_root: NodeId,
     ) -> frozenset[Permission]:
         path: list[NodeId] = []
         current_id = node_id
@@ -186,7 +199,7 @@ class EffectivePermissionEvaluator:
             if isinstance(parent, RootParent):
                 return frozenset()
             current_id = parent
-        inherited = self._inherited.get(current_id, baseline)
+        inherited = self._inherited.get(current_id, frozenset())
         if current_id != namespace_root and self._nodes[current_id].kind == NodeKind.DIRECTORY:
             inherited |= self._recursive.get(current_id, frozenset())
         for current_id in reversed(path):
@@ -202,7 +215,7 @@ class EffectivePermissionEvaluator:
 def permitted_operations(
     snapshot: FilesystemAuthorizationSnapshot, identity: ResolvedIdentity
 ) -> frozenset[FilesystemOperation]:
-    evaluator = EffectivePermissionEvaluator(identity.principals, snapshot.nodes, snapshot.ownerships, snapshot.grants, snapshot.namespaces)
+    evaluator = EffectivePermissionEvaluator(identity, snapshot.nodes, snapshot.ownerships, snapshot.grants, snapshot.namespaces)
     operations: set[FilesystemOperation] = {FilesystemOperation.HOME}
     for node in snapshot.nodes:
         permissions = evaluator.permissions(node.node_id)

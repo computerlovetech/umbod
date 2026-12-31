@@ -10,11 +10,10 @@ from mcp.shared.exceptions import NoBackChannelError
 from mcp.types import ElicitRequest, ElicitRequestFormParams, ElicitResult, InputRequiredResult, InputResponses
 from pydantic import ConfigDict
 
-from umbod.core.callers import CallerSnapshot
 from umbod.core.invocation import ApprovalNonceConsumption, ApprovalNonceStore
 from umbod.proxies import Model, PydanticModel
 
-from .state import ConfirmationDecision, ConfirmationOperation, ConfirmationState, ConfirmationStateCodec
+from .state import ConfirmationCaller, ConfirmationDecision, ConfirmationOperation, ConfirmationState, ConfirmationStateCodec
 
 
 class ConfirmationUnavailable(Exception):
@@ -98,7 +97,7 @@ class McpConfirmation:
 
     async def confirm_call(
         self,
-        caller: CallerSnapshot,
+        caller: ConfirmationCaller,
         command: PydanticModel,
         *,
         operation: ConfirmationOperation,
@@ -126,7 +125,7 @@ class McpConfirmation:
         return response.decision()
 
     def challenge(
-        self, caller: CallerSnapshot, command: PydanticModel, operation: ConfirmationOperation, client_id: str,
+        self, caller: ConfirmationCaller, command: PydanticModel, operation: ConfirmationOperation, client_id: str,
     ) -> str:
         return self._state_codec.mint(caller, command, client_id, operation)
 
@@ -152,7 +151,7 @@ class McpConfirmation:
 
     def verify_modern(
         self,
-        caller: CallerSnapshot,
+        caller: ConfirmationCaller,
         command: PydanticModel,
         operation: ConfirmationOperation,
         client_id: str,

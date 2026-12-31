@@ -15,7 +15,7 @@ description: "Namespace browsing, per-item sharing, node details, folder creatio
 - [permission-label.test.ts](./permission-label.test.ts) — Read-only, editable, discover-only and custom permission label cases.
 - [node-details.dom.test.ts](./node-details.dom.test.ts) — Details eligibility, fields, live updates, access loss, navigation cleanup, personal root protection and focus restoration.
 - [node-details-inputs.svelte.test-support.ts](./node-details-inputs.svelte.test-support.ts) — Reactive live node inputs for isolated details interaction tests.
-- [NodeSharingDialog.svelte](./NodeSharingDialog.svelte) — Recipient drafts, recursive grant scope and owner controls for folder inheritance.
+- [NodeSharingDialog.svelte](./NodeSharingDialog.svelte) — One five-permission editor for users, groups and managed recipients, with scoped search, folder recursion and inheritance.
 - [node-sharing.dom.test.ts](./node-sharing.dom.test.ts) — Recipient selection, scope, switching, pending guards, focus and direct UUID access without namespace-root membership.
 - [NodeActionIcon.svelte](./NodeActionIcon.svelte) — Decorative icons for filesystem menu actions and recovery entries.
 - [node-actions.dom.test.ts](./node-actions.dom.test.ts) — Single row trigger, icon-labelled actions and deletion lifecycle interactions.

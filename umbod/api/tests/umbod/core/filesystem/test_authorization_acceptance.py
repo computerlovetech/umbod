@@ -1,6 +1,9 @@
 from uuid import uuid4
 
 import pytest
+import pytest_asyncio
+
+from tests.support.explicit_group_grants import register_group_instance
 
 from umbod.core.filesystem import (
     AccessGrant,
@@ -22,8 +25,10 @@ from tests.support.filesystem.authorization import (
 )
 
 
-@pytest.fixture
-def authorization_context(filesystem_runtime: PersistenceRuntime) -> AuthorizationContext:
+@pytest_asyncio.fixture
+async def authorization_context(filesystem_runtime: PersistenceRuntime) -> AuthorizationContext:
+    await register_group_instance(filesystem_runtime.database, "team")
+    await register_group_instance(filesystem_runtime.database, "alice")
     context = create_authorization_context(
         create_namespace_driver(database=filesystem_runtime.database),
         create_access_control_driver(database=filesystem_runtime.database),

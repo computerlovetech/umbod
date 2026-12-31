@@ -15,6 +15,7 @@ from umbod.core.agent_tokens import (
 )
 from umbod.core.credential_expiry import NeverExpires
 from umbod.core.agent_tokens.store import DatabaseAgentCredentialStore
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.groups import GroupInstance, GroupInstanceLookup, GroupManagementService
 from umbod.core.groups.models import RegisterGroupMetadata
 from umbod.core.groups.stores.composition import create_group_management
@@ -79,7 +80,7 @@ async def database() -> AsyncIterator[Database]:
 
 @pytest.fixture
 def store(database: Database) -> DatabaseAgentCredentialStore:
-    return DatabaseAgentCredentialStore(database)
+    return DatabaseAgentCredentialStore(database, registry=DEFAULT_TARGET_REGISTRY)
 
 
 @pytest.fixture
@@ -98,11 +99,13 @@ def service(
     )
 
 
-@pytest.fixture
-def create_request(clock: MutableClock) -> CreateAgent:
+@pytest_asyncio.fixture
+async def create_request(clock: MutableClock, groups: MutableGroups) -> CreateAgent:
+    group = await groups.find_group_instance("agent-group")
+    assert group is not None
     return CreateAgent(
         display_name="Build agent",
-        group_id="agent-group",
+        memberships=(group,),
         expires_at=clock.now() + timedelta(days=1),
     )
 
@@ -124,7 +127,7 @@ async def non_expiring(
 ) -> IssuedAgentCredential:
     request = CreateAgent(
         display_name=create_request.display_name,
-        group_id=create_request.group_id,
+        memberships=create_request.memberships,
         expires_at=NeverExpires.NEVER,
     )
     return await service.create(administrator, request)

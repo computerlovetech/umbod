@@ -1,34 +1,26 @@
+from dataclasses import dataclass
 from typing import Literal
 
+from umbod.core.group_grants import GrantAddition, GrantTarget, GroupGrantTarget
+from umbod.core.group_grants.registry import GrantTargetRegistry
+from umbod.core.group_grants.sources import GrantTargetNotFound
+from umbod.core.group_grants.store import DatabaseGrantStore
 from umbod.core.groups.models import GroupInstance
 from umbod.core.groups.stores.reads import read_group_instance
 from umbod.core.persistence import (
-    AllFields,
-    AllOf,
     Database,
     DatabaseSession,
-    DeleteQuery,
     Equals,
     PersistenceBusyError,
     PersistenceDecodingError,
     PersistenceOperationError,
-    Query,
     TransactionMode,
-    Unordered,
-    UpsertCommand,
 )
 
-from .grant_reader import resolve_skill_group_grant_reader
-from .grant_schema import (
-    GRANT_GROUP_INSTANCE_ID,
-    GRANT_SKILL_NAME,
-    GRANT_SOURCE_ID,
-    SKILL_GROUP_GRANT_TABLE,
-    SkillGroupGrantRow,
-)
+from .grant_catalogue_store import read_published_catalogue
+from .grant_reader import SkillGrant, ordered_refs, read_skill_refs
 from .grants import SkillGrantFailure, SkillGrantService, SkillRef
-from .snapshot_store import read_skill_source_state
-from .sources import PublishedSkillSnapshot
+from .snapshot_schema import PUBLISHED_SKILL_SOURCE_ID
 
 
 _STORAGE_ERRORS = (
@@ -38,64 +30,52 @@ _STORAGE_ERRORS = (
 )
 
 
-def _grant_row(group: GroupInstance, skill: SkillRef) -> SkillGroupGrantRow:
-    return SkillGroupGrantRow(
-        source_id=str(skill.source_id),
-        skill_name=skill.name,
-        group_instance_id=group.instance_id,
-    )
+@dataclass(frozen=True, slots=True)
+class SkillGrantDelta:
+    additions: frozenset[SkillRef]
+    removals: frozenset[SkillRef]
 
-
-def _grant_key(row: SkillGroupGrantRow) -> AllOf[SkillGroupGrantRow]:
-    return AllOf(
-        (
-            Equals(GRANT_SOURCE_ID, row.source_id),
-            Equals(GRANT_SKILL_NAME, row.skill_name),
-            Equals(GRANT_GROUP_INSTANCE_ID, row.group_instance_id),
+    async def apply(
+        self,
+        session: DatabaseSession,
+        target: GrantTarget,
+        *,
+        registry: GrantTargetRegistry,
+    ) -> None:
+        registry.require(target, "skills")
+        store = DatabaseGrantStore(session, "skill", SkillGrant, registry=registry)
+        additions = tuple(
+            SkillGrant(target=target, resource=ref.as_resource(), action="use")
+            for ref in ordered_refs(self.additions)
         )
-    )
-
-
-async def _grant_published_skill(
-    session: DatabaseSession, row: SkillGroupGrantRow
-) -> Literal[True] | SkillGrantFailure:
-    state = await read_skill_source_state(session, row.source_id)
-    if state is None or not isinstance(state.published, PublishedSkillSnapshot):
-        return SkillGrantFailure.SKILL_NOT_PUBLISHED
-    if not any(
-        skill.name == row.skill_name for skill in state.published.snapshot.skills
-    ):
-        return SkillGrantFailure.SKILL_NOT_PUBLISHED
-    existing = await session.find_one(
-        SKILL_GROUP_GRANT_TABLE, Query(_grant_key(row), AllFields(), Unordered())
-    )
-    if existing is not None:
-        return True
-    if state.published.configuration_version != state.baseline.configuration_version:
-        return SkillGrantFailure.PUBLICATION_NOT_CURRENT
-    await session.upsert(SKILL_GROUP_GRANT_TABLE, UpsertCommand(key=row, row=row))
-    return True
+        if (
+            additions
+            and await store.add_many(additions) is GrantAddition.TARGET_NOT_FOUND
+        ):
+            raise GrantTargetNotFound()
+        for ref in ordered_refs(self.removals):
+            await store.revoke(
+                SkillGrant(target=target, resource=ref.as_resource(), action="use")
+            )
 
 
 class DatabaseSkillGrantService(SkillGrantService):
-    def __init__(self, database: Database) -> None:
+    def __init__(self, database: Database, *, registry: GrantTargetRegistry) -> None:
         self._database = database
+        self._registry = registry
 
     async def grant(
         self, group: GroupInstance, skill: SkillRef
     ) -> Literal[True] | SkillGrantFailure:
-        try:
-            async with self._database.session(
-                mode=TransactionMode.SERIALIZED_WRITE
-            ) as session:
-                if await read_group_instance(session, group.group_id) != group:
-                    return SkillGrantFailure.GROUP_NOT_FOUND
-                return await _grant_published_skill(session, _grant_row(group, skill))
-        except _STORAGE_ERRORS:
-            return SkillGrantFailure.STORAGE_UNAVAILABLE
+        return await self._change(group, skill, grant=True)
 
     async def revoke(
         self, group: GroupInstance, skill: SkillRef
+    ) -> Literal[True] | SkillGrantFailure:
+        return await self._change(group, skill, grant=False)
+
+    async def _change(
+        self, group: GroupInstance, skill: SkillRef, *, grant: bool
     ) -> Literal[True] | SkillGrantFailure:
         try:
             async with self._database.session(
@@ -103,10 +83,27 @@ class DatabaseSkillGrantService(SkillGrantService):
             ) as session:
                 if await read_group_instance(session, group.group_id) != group:
                     return SkillGrantFailure.GROUP_NOT_FOUND
-                await session.delete(
-                    SKILL_GROUP_GRANT_TABLE,
-                    DeleteQuery(_grant_key(_grant_row(group, skill))),
-                )
+                target = GroupGrantTarget(kind="group", instance_id=group.instance_id)
+                requested = frozenset({skill})
+                if grant:
+                    catalogue = await read_published_catalogue(
+                        session, Equals(PUBLISHED_SKILL_SOURCE_ID, str(skill.source_id))
+                    )
+                    valid = catalogue.validate_additions(requested)
+                    if valid is SkillGrantFailure.PUBLICATION_NOT_CURRENT:
+                        existing = await read_skill_refs(
+                            session, target, registry=self._registry
+                        )
+                        if skill in existing:
+                            return True
+                    if valid is not True:
+                        return valid
+                    delta = SkillGrantDelta(requested, frozenset())
+                else:
+                    delta = SkillGrantDelta(frozenset(), requested)
+                await delta.apply(session, target, registry=self._registry)
+        except GrantTargetNotFound:
+            return SkillGrantFailure.GROUP_NOT_FOUND
         except _STORAGE_ERRORS:
             return SkillGrantFailure.STORAGE_UNAVAILABLE
         return True
@@ -116,18 +113,11 @@ class DatabaseSkillGrantService(SkillGrantService):
     ) -> tuple[SkillRef, ...] | SkillGrantFailure:
         try:
             async with self._database.read_session() as session:
-                resolved = await resolve_skill_group_grant_reader(
-                    session, group.group_id
-                )
-                if resolved is None:
+                if await read_group_instance(session, group.group_id) != group:
                     return SkillGrantFailure.GROUP_NOT_FOUND
-                current_group, grant_reader = resolved
-                if current_group != group:
-                    return SkillGrantFailure.GROUP_NOT_FOUND
-                grants = await grant_reader.list_for_group(group.instance_id)
+                target = GroupGrantTarget(kind="group", instance_id=group.instance_id)
+                return await read_skill_refs(session, target, registry=self._registry)
+        except GrantTargetNotFound:
+            return SkillGrantFailure.GROUP_NOT_FOUND
         except _STORAGE_ERRORS:
             return SkillGrantFailure.STORAGE_UNAVAILABLE
-        return tuple(
-            SkillRef(source_id=grant.resource.source_id, name=grant.resource.name)
-            for grant in grants
-        )

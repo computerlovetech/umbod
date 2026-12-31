@@ -18,10 +18,10 @@ description: Domain handlers and registration for discovery, inspection and chan
 - [deletion.py](./deletion.py) — Mapping reset and deletion with native confirmation or one secure GUI handoff and a committed receipt.
 - [interactions.py](./interactions.py) — Read-only review status and receipts with originating client and administrator checks for skill sources, groups and namespaces.
 - [downstream.py](./downstream.py) — Anonymous connectivity, local authentication status, personal OAuth setup checks and shared catalog refresh.
-- [exposure.py](./exposure.py) — Internal provider exposure and personal tool activation.
+- [exposure.py](./exposure.py) — Built-in exposure inspection and personal tool activation.
 - [provider_group_mappings.py](./provider_group_mappings.py) — Observed group discovery, mapping inspection and reversible updates.
-- [groups.py](./groups.py) — Membership-independent group metadata and grants.
-- [namespaces.py](./namespaces.py) — Shared namespace creation and revision-checked replacement.
+- [groups.py](./groups.py) — Explicit registration, metadata, stored grant inspection and instance-bound patches.
+- [namespaces.py](./namespaces.py) — Shared namespace creation and revision-checked metadata changes with optional verified group access edits.
 
 # Related modules
 

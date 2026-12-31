@@ -5,7 +5,7 @@ from uuid import UUID
 import pytest
 
 from tests.support.capability_operations import activate, invocation_policy
-from tests.support.connector_grant_http import patch_connector_grants, register_group, request_connector_grant_patch
+from tests.support.connector_grant_http import connector_grants_path, group_instance_id, patch_connector_grants, register_group, request_connector_grant_patch
 from tests.support.sdk_configuration import save_settings
 from tests.umbod.rest.connectors.sdk.admin_http import (
     SdkAdminTarget, actor_headers, sdk_admin_client, settings as settings,
@@ -124,10 +124,8 @@ def test_tool_less_publication_and_template_grants_use_original_identity(setting
         }
         grant = {**capability, "permission_status": "enabled"}
         register_group(client, "readers", headers=headers)
-        grants_url = "/api/admin/permissions/group-grants?group_id=readers"
-        catalogue = client.get(grants_url, headers=headers).raise_for_status()
-        patch_headers = {**headers, "Group-Instance": catalogue.headers["Group-Instance"]}
-        accepted = client.patch(grants_url, headers=patch_headers, json={
+        grants_url = connector_grants_path(group_instance_id(client, "readers", headers=headers))
+        accepted = client.patch(grants_url, headers=headers, json={
             "operation": "patch_connectors", "capabilities": [grant],
         })
         assert accepted.status_code == 204
@@ -141,14 +139,13 @@ def test_tool_less_publication_and_template_grants_use_original_identity(setting
         assert visible["capabilities"] == [{
             "kind": "resource_template", "key": template, "name": "detail", "description": "Book details.",
         }]
-        original = [{"resource": {"kind": "connector_capability", **capability}, "action": "use"}]
         for key in ("detail", "docs://library/book", "docs://library"):
-            refused = client.patch(grants_url, headers=patch_headers, json={
+            refused = client.patch(grants_url, headers=headers, json={
                 "operation": "patch_connectors", "capabilities": [{**grant, "capability_key": key}],
             })
             assert refused.status_code == 404
             assert refused.json() == {"detail": {"code": "connector_capability_not_found"}}
-            assert client.get(grants_url, headers=headers).raise_for_status().json()["grants"] == original
+            assert client.get(grants_url, headers=headers).raise_for_status().json()["direct"] == [capability]
 
 
 def test_same_named_prompt_is_independent_of_tool_activation_and_ask(mixed: SdkAdminTarget) -> None:
@@ -187,29 +184,32 @@ def test_inactive_upload_forces_direct_for_connector_and_group_exposure(mixed: S
     register_group(client, "readers", headers=headers)
     url = f"{mixed.connector_url}/capabilities?include=exposure"
     identity = sdk_permission_id(mixed.connector_id)
-    targets = client.get("/api/admin/permissions/assignable-targets?include=exposure", headers=headers).json()
+    targets = client.get("/api/admin/permissions/assignable-targets", headers=headers).json()
     target, = targets["connectors"]
     assert target["direct_only"] is True
-    assert target["exposure"] == {"revision": 0, "policy": {"mode": "direct", "groups": {}}}
-    assert client.get(url, headers=headers).json()["exposure"] == target["exposure"]
+    assert target["exposure"] == {"revision": 0, "default_mode": "direct"}
+    expected = {"revision": 0, "policy": {"mode": "direct", "groups": {}}}
+    assert client.get(url, headers=headers).json()["exposure"] == expected
     for mode in ("deferred", "code_mode"):
         global_change = client.patch(url, headers=headers, json={"operations": [{
             "operation": "set_tool_exposure", "expected_revision": 0, "policy": {"mode": mode, "groups": {}},
         }]})
         assert global_change.status_code == 422
-        assert global_change.json() == {"detail": {"code": "direct_tools_required"}}
+        assert global_change.json() == {"detail": {"code": "invalid_capability_request"}}
         denied = client.patch(url, headers=headers, json={"operations": [{
             "operation": "set_tool_exposure", "expected_revision": 0,
             "policy": {"mode": "direct", "groups": {"readers": {"mode": mode}}},
         }]})
         assert denied.status_code == 422
-        assert denied.json() == {"detail": {"code": "direct_tools_required"}}
+        assert denied.json() == {"detail": {"code": "invalid_capability_request"}}
         rejected = request_connector_grant_patch(client, "readers", {
             "capabilities": [{
                 "connector_id": identity, "capability_kind": "tool", "capability_key": "browse", "permission_status": "enabled",
             }],
             "exposures": [{"connector_id": identity, "expected_revision": 0, "mode": mode}],
         }, headers=headers)
+        assert rejected.status_code == 422
         assert rejected.json() == {"detail": {"code": "direct_tools_required"}}
-    assert client.get("/api/admin/permissions/group-grants?group_id=readers", headers=headers).json()["grants"] == []
-    assert client.get(url, headers=headers).json()["exposure"] == target["exposure"]
+    grants = client.get(connector_grants_path(group_instance_id(client, "readers", headers=headers)), headers=headers)
+    assert grants.json()["connectors"] == grants.json()["direct"] == []
+    assert client.get(url, headers=headers).json()["exposure"] == expected

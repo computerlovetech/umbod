@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from tests.persistence_runtime import prepared_sqlite_runtime
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.skills.configuration import (
     ConfiguredSkillSource,
     GitHubAppRepositoryAccess,
@@ -34,7 +35,7 @@ async def test_configuration_survives_reopening_a_sqlite_runtime(
     path = tmp_path / "skills.sqlite"
     initial = await prepared_sqlite_runtime(path)
     try:
-        store = DatabaseSkillSourceConfigurationStore(initial.database)
+        store = DatabaseSkillSourceConfigurationStore(initial.database, registry=DEFAULT_TARGET_REGISTRY)
         created = await store.create(_source("main"))
         assert isinstance(created, ConfiguredSkillSource)
         saved = await store.replace(
@@ -46,7 +47,7 @@ async def test_configuration_survives_reopening_a_sqlite_runtime(
 
     reopened = await prepared_sqlite_runtime(path)
     try:
-        store = DatabaseSkillSourceConfigurationStore(reopened.database)
+        store = DatabaseSkillSourceConfigurationStore(reopened.database, registry=DEFAULT_TARGET_REGISTRY)
         assert await store.get(saved.id) == saved
         assert await store.list_sources() == (saved,)
     finally:
@@ -62,8 +63,8 @@ async def test_only_one_concurrent_replacement_wins_across_connections(
     try:
         second = await prepared_sqlite_runtime(path)
         try:
-            first_store = DatabaseSkillSourceConfigurationStore(first.database)
-            second_store = DatabaseSkillSourceConfigurationStore(second.database)
+            first_store = DatabaseSkillSourceConfigurationStore(first.database, registry=DEFAULT_TARGET_REGISTRY)
+            second_store = DatabaseSkillSourceConfigurationStore(second.database, registry=DEFAULT_TARGET_REGISTRY)
             created = await first_store.create(_source("main"))
             assert isinstance(created, ConfiguredSkillSource)
 

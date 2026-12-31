@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-from tests.support.connector_grant_http import patch_connector_grants, register_group
+from tests.support.connector_grant_http import connector_grants_path, group_instance_id, patch_connector_grants, register_group
 import json
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
@@ -132,9 +132,10 @@ def test_activation_can_select_a_previous_revision_after_empty_rediscovery(disco
     patch_connector_grants(api.client, "team", {"capabilities": [{
         "connector_id": api.connector_id, "capability_kind": "tool", "capability_key": "lookup", "permission_status": "enabled",
     }]}, headers=api.admin_headers)
-    grants_url = "/api/admin/permissions/group-grants?group_id=team"
-    grants = api.client.get(grants_url, headers=api.admin_headers).json()["grants"]
-    assert len(grants) == 2
+    grants_url = connector_grants_path(group_instance_id(api.client, "team", headers=api.admin_headers))
+    grants = api.client.get(grants_url, headers=api.admin_headers).json()
+    assert grants["connectors"] == [api.connector_id]
+    assert grants["direct"] == [{"connector_id": api.connector_id, "capability_kind": "tool", "capability_key": "lookup"}]
     discover("bob", tool.model_copy(update={"execution": {"taskSupport": "optional"}}))
     pending = api.client.get(url, headers=api.admin_headers).json()
     assert pending["revision"] == saved.json()["revision"]
@@ -163,7 +164,7 @@ def test_activation_can_select_a_previous_revision_after_empty_rediscovery(disco
     assert bypass.status_code == 422
     assert bypass.json()["detail"]["code"] == "personal_tool_revision_required"
     assert api.client.get(url, headers=api.admin_headers).json() == disabled
-    assert api.client.get(grants_url, headers=api.admin_headers).json()["grants"] == grants
+    assert api.client.get(grants_url, headers=api.admin_headers).json() == grants
 
 
 def test_verified_discovery_is_private_and_does_not_approve_or_execute(discovery_api: DiscoveryApi) -> None:

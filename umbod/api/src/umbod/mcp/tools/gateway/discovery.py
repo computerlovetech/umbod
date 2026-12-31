@@ -20,7 +20,7 @@ from umbod.mcp.tools.gateway.manifest import (
     ConnectorCapabilityManifestFormatter,
     ConnectorCapabilityManifestService,
 )
-from umbod.mcp.authorization import agent_platform_tool_auth
+from umbod.mcp.authorization import bind_platform_tool, platform_tool_descriptor
 from umbod.mcp.tools.gateway.search import (
     ConnectorToolSearchCandidate,
     ConnectorToolSearchInput,
@@ -86,16 +86,16 @@ class ConnectorSearchManifestTransform(Transform):
         description = CODEMODE_SEARCH_DESCRIPTION if code else DEFERRED_SEARCH_DESCRIPTION
         if code and "execute_tool" in enabled:
             description += " Use only the executors listed for each result."
-        return tool.model_copy(update={
-            "description": self._formatter.format(f"{description}{_SCOPE_DESCRIPTION}", manifest),
-            "tags": {"connectors", "gateway" if code else "deferred"},
-        })
+        return platform_tool_descriptor(
+            tool, description=self._formatter.format(f"{description}{_SCOPE_DESCRIPTION}", manifest),
+            tags={"connectors", "gateway" if code else "deferred"},
+        )
 
     async def list_tools(self, tools: Sequence[Tool]) -> Sequence[Tool]:
         if not any(tool.name == "search_tools" for tool in tools):
             return tools
         enabled = self._routing.gateways
-        if not enabled:
+        if not enabled and not self._routing.caller_specific:
             return tuple(tool for tool in tools if tool.name not in _GATEWAY_TOOLS)
         registry = get_tool_exposure_runtime()
         authorization_scope = get_allowed_connector_tool_refs()
@@ -118,8 +118,6 @@ class ConnectorSearchManifestTransform(Transform):
         if tool is None or tool.name not in _GATEWAY_TOOLS:
             return tool
         enabled = self._routing.gateways
-        if tool.name not in enabled:
-            return None
         if self._routing.caller_specific:
             registry = get_tool_exposure_runtime()
             try:
@@ -127,20 +125,21 @@ class ConnectorSearchManifestTransform(Transform):
             except ToolError:
                 return None
             enabled = self._routing.unconditional_gateways.union(_available_gateways(candidates))
-            if tool.name not in enabled:
-                return None
+        if tool.name not in enabled:
+            return None
         return self._search_tool(tool, enabled, ConnectorCapabilityManifest(domains=())) if tool.name == "search_tools" else tool
 
 
 def register_connector_search_tool(
     mcp: FastMCP, registrar: McpObservedToolRegistrar, provider: LocalProvider, routing: ProviderRouting,
 ) -> None:
-    registrar.register(
+    tool = registrar.register(
         search_tools,
-        auth=agent_platform_tool_auth(mcp),
+        auth=None,
         name="search_tools",
         description=f"{DEFERRED_SEARCH_DESCRIPTION}{_SCOPE_DESCRIPTION}",
         tags={"connectors", "deferred"},
         meta={"version": "1.0.0"},
     )
+    bind_platform_tool(mcp, tool)
     provider.add_transform(ConnectorSearchManifestTransform(routing, 1000))

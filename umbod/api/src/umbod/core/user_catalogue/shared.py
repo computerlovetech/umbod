@@ -5,9 +5,11 @@ from umbod.core.capabilities.descriptions import (
     ConnectorCapabilityDescriptionOverrideStore,
     OverriddenCapabilityDescription,
 )
-from umbod.core.permissions.domain import ConnectorCapabilityRef
+from umbod.core.permissions.authority import ConnectorGrantSnapshot
+from umbod.core.permissions.domain import ConnectorCapabilityRef, GroupPermissionSet
 from umbod.core.permissions.ports import GroupPermissionLookup
 from umbod.core.permissions.runtime import ConnectorCapabilityPermission, ConnectorGrants
+from umbod.core.system_settings.target_exposure import NO_TARGET_EXPOSURE, TargetExposure
 
 from .models import CatalogueCapability, CatalogueConnector, CatalogueToolCapability
 
@@ -28,16 +30,36 @@ class ExplicitCapabilityPermissions:
 
 
 class IndexedCapabilityPermissions:
-    def __init__(self, grants: ConnectorGrants) -> None:
+    def __init__(
+        self, grants: ConnectorGrants, inherited: tuple[GroupPermissionSet, ...], exposure: TargetExposure,
+    ) -> None:
         self.grants = grants
+        self.inherited = inherited
+        self.exposure = exposure
 
     @classmethod
     async def capture(
         cls, permissions: GroupPermissionLookup, groups: tuple[str, ...],
     ) -> "IndexedCapabilityPermissions":
-        return cls(ConnectorGrants.from_groups([
+        inherited = tuple([
             await permissions.list_group_permissions(group) for group in dict.fromkeys(groups)
-        ]))
+        ])
+        return cls(ConnectorGrants.from_groups(inherited), inherited, NO_TARGET_EXPOSURE)
+
+    @classmethod
+    async def from_snapshot(
+        cls, permissions: GroupPermissionLookup, snapshot: ConnectorGrantSnapshot,
+    ) -> "IndexedCapabilityPermissions":
+        personal = ConnectorGrants.from_groups([
+            await permissions.list_group_permissions(group.group_id) for group in snapshot.memberships
+        ])
+        capabilities = frozenset(
+            ConnectorCapabilityPermission(ref.connector_id, ref.capability_kind, ref.capability_key)
+            for ref in snapshot.capabilities
+        )
+        return cls(
+            ConnectorGrants(personal.connector_ids, capabilities), snapshot.inherited, snapshot.target_exposure,
+        )
 
     async def allows(self, identity: CapabilityIdentity) -> bool:
         return ConnectorCapabilityPermission(

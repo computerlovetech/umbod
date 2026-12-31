@@ -1,5 +1,5 @@
 ---
-description: Umbod REST endpoints for personal access tokens, group grants, and files, and where to find the full OpenAPI contract.
+description: Umbod REST endpoints for personal access tokens, permission grants, and files, and where to find the full OpenAPI contract.
 ---
 
 # REST API
@@ -52,6 +52,90 @@ Use the same `GET` paths under `/api/me/activity` for your own activity or `/api
 Except for discovery and operation detail, supply RFC 3339 `from` and `to` timestamps. Windows include `from`, exclude `to` and span at most 90 days. Summary, operation list and conversation reads accept `harness`, `variant` (requires harness), `conversation_id`, `agent`, `provider`, `model` (requires provider), `operation`, `outcome` and `tool`. Use the `filters` returned by a group to drill down. Missing measurements are `null`; check coverage before comparing totals.
 
 For related projection reads, reuse the returned `snapshot` for up to 15 minutes. Lists and grouped summaries accept `limit` (1–100, default 20). Pass `next_cursor` as `cursor` with the same snapshot and selection. On `410`, start again without either token. Collection and MCP reads are live and independent. Invalid selections return `422`, missing or inaccessible details `404`, and unavailable readers `503`.
+
+## MCP agent administration
+
+Administrator access is required. Paths below are relative to `/api/admin/tokens/agents`. All responses use `Cache-Control: no-store`. Only creation and rotation return a secret, as `{metadata, token}`. Use that bearer only on [public MCP](../self-host/operate.md#mcp-agent-tokens).
+
+| Method | Path | Request and result |
+| --- | --- | --- |
+| `GET` | Base | List agent metadata without secrets |
+| `POST` | Base | Supply `display_name`, `memberships`, `expires_at`; returns 201 |
+| `PUT` | `/{agent_id}` | Replace `display_name` and `memberships` with `expected_revision`; returns metadata |
+| `POST` | `/{agent_id}/rotate` | Supply `expires_at`; replaces the credential, preserving assignments |
+| `DELETE` | `/{agent_id}` | Revoke the current credential (204) |
+| `DELETE` | `/{agent_id}/credentials/{credential_id}` | Remove the matching revoked credential from the list (204) |
+
+Metadata contains `agent_id`, `display_name`, `memberships`, `stale_memberships`, `revision`, `credential_id`, `expires_at` and `status`. Use a nonblank name and an explicit array of `{group_id, instance_id}` pairs, one per group ID. Copy both fields from the [group catalogue](#permission-targets). Use `[]` for no groups. Stale pairs remain in memberships and also appear in `stale_memberships`. Expiry must be a future timestamp with a time zone or explicit `null` for no expiry.
+
+## Permission targets
+
+Administrator-only `GET /api/admin/permissions/targets` returns a `targets` array sorted by unique `kind` with `Cache-Control: no-store`. Each entry has `administration` and a list of eligible `domains`, sorted by `domain`. Each domain includes a boolean `requires_opt_in`. The catalogue describes assignment policy, not identities, credentials, edit authority or effective access.
+
+Use `/api/admin/permissions/targets/{kind}/{id}` with one suffix: `/connector-grants`, `/skill-grants`, `/filesystem-grants` or `/tool-exposure`. Supply the canonical 32-character hexadecimal ID. GET returns the registered domain view with `target` containing `kind` and `target_id`. The administration policy determines the only permitted write:
+
+- `group_instance`: [PATCH a group](#group-grants) by immutable registration ID. Success returns `204 No Content`.
+- `replacement`: PUT the complete editable state for the domain and receive the refreshed view. A recipient need not be able to sign in.
+
+Use `GET /api/admin/groups` for both agent memberships and permission selection. Complete `groups` and [paged](#collection-pages) `items` contain `group_id` (exact registered name), `label`, `description`, `revision` and `instance_id`. Metadata edits change the revision, not the instance ID. The metadata PUT response omits `instance_id`. Deleting and recreating a name creates a new instance and invalidates earlier catalogue cursors.
+
+The server checks administrator access, target visibility, domain eligibility and write authority. Treat `can_edit` as read-only. Responses, including errors, use `Cache-Control: no-store`. Expect 401 or 403 for denied access, 404 for missing or ineligible targets, 409 for conflicts, 422 for invalid requests, 503 for unavailable storage and a sanitized 500 for unexpected failures.
+
+`connectors` never requires activation. Only `skills`, `filesystem` and `tool_exposure` can require it, and tool exposure requires connector eligibility. When a view reports `requires_opt_in: false`, `enabled` is always true; send true on replacement. Disabling an ungated domain is invalid. Agents require opt-in for all three.
+
+### Assignable connectors and capabilities
+
+`GET /api/admin/permissions/assignable-targets` takes no selector. It returns two arrays:
+
+- `connectors`: `connector_id`, `display_name`, `icon_url`, `direct_only` and `exposure` with `revision` and `default_mode`. The default reflects deployment settings and Direct-only restrictions.
+- `capabilities`: `connector_id`, `capability_kind`, `capability_key`, `display_name` and `description` (empty string when unavailable).
+
+Inventory contains no group overrides. Read the selected target’s `/tool-exposure` view for its choices. Use [connector tool exposure](#connector-tool-exposure) for full policy inspection.
+
+### User lookup
+
+With an upstream issuer configured, verified upstream administrators can look up users observed for that issuer. Both endpoints use `Cache-Control: no-store`.
+
+- `GET /api/admin/identity-directory/users` searches for a case-insensitive substring in profile fields, never the subject. Omit the query to list observed users. Optional `query` accepts up to 1,000 characters; `limit` defaults to 50 (1–100). The response contains `users` entries with `user_id` and `name`, plus `has_more`. Narrow the query when more matches exist.
+- `GET /api/admin/identity-directory/users/{user_id}` returns only `user_id` and `name`, even when the user is outside the current page. Use the 32-character hexadecimal ID as returned. Unknown users return 404. Invalid IDs or search parameters return 422.
+
+Use kind `user` and the returned `user_id`, not a subject or email address. User views show direct assignments only, not group history or the caller’s combined access. Unrestricted, verified sign-ins use direct grants alongside current groups. Selected-group MCP tokens cannot use direct grants. Users need no managed credential or opt-ins. Send `true` for `enabled` and `node_shares_enabled` wherever required.
+
+### User and agent permissions
+
+Verified administrators and the configured simulated administrator authenticated in local development can edit all four agent permission categories. Local semantic JWT administrators can edit connector grants only. For skills, shared namespaces and tool exposure, use the server’s response-only `can_edit` flag to determine whether editing is available. The server checks authorization again on every PUT. These rules do not change group permissions.
+
+For connector, skill and shared namespace grants, use `GET` and `PUT` under `/api/admin/permissions/targets/{kind}/{id}`. For agents, use `agent` and the `agent_id`. Both operations return the current view with `Cache-Control: no-store` and the exact `target` pair (`kind`, `target_id`). Direct and inherited assignments appear at the top level for connectors and skills, and on each namespace row for files. Inherited assignments are read-only. Send the complete `direct` array on replacement. An empty array clears only direct grants.
+
+**`/connector-grants`** returns an independent `revision` starting at 0 and inherited entries of `{group_id, instance_id, capabilities}`. Send `expected_revision` and `direct` on PUT. Direct and inherited capabilities use exact `{connector_id, capability_kind, capability_key}` references. Kinds are `tool`, `prompt`, `resource` and `resource_template`. Add only assignable shared capabilities from `GET /api/admin/permissions/assignable-targets`. A previously granted capability that is no longer listed can be retained or removed.
+
+**`/skill-grants`** returns `etag`, `enabled`, `requires_opt_in`, `can_edit`, catalogue `items`, inherited entries of `{group_id, instance_id, skills}` and `effective` access. Skill references use `{source_id, name}` with a hyphenated source UUID. Send `expected_etag`, `enabled` and `direct` together on PUT. Agent Skills start disabled. Assignments can be staged while disabled; `effective` stays empty until enabled, then includes approved direct and inherited skills without duplicates.
+
+**`/filesystem-grants`** returns `target`, `etag`, `enabled`, `node_shares_enabled`, `node_share_control`, `requires_opt_in`, `can_edit` and `namespaces`. `node_share_control` is response-only. When it is false, there is no node-sharing toggle and `node_shares_enabled` must stay true on PUT. Each shared namespace row includes `namespace_id`, `root_node_id`, `name`, `description`, `direct`, `inherited` entries of `{group_id, instance_id, access}`, and `effective`. Direct and effective levels are `none`, `read` or `read_write`. On PUT send `expected_etag`, both booleans (`enabled`, `node_shares_enabled`) and the complete `direct` array of `{namespace_id, access}`. Use lowercase hyphenated UUIDs and only `read` or `read_write`; omit unassigned namespaces. Effective access is the strongest configured grant when enabled and `none` otherwise. It does not indicate token validity or whether the instance allows MCP file access.
+
+For agents, `node_shares_enabled` defaults to false. It controls direct file and folder shares and shares with current groups, including existing group Delete and Share. You can stage it while `enabled` is false. Both switches and the namespace assignments are saved together. Neither switch changes the shares themselves. Namespace `read_write` includes Delete but not Share. Namespace rows exclude ownership and item shares. Turning off item shares affects neither ownership nor namespace rights. [Upgrading to v2](../self-host/operate.md#upgrade-filesystem-access) requires fresh opt-ins.
+
+Use the revision or etag from the latest read. On 409, reload before editing again and repair stale memberships first. Missing or ineligible targets return 404, invalid requests or grants return 422 and unavailable storage returns 503.
+
+### User and agent tool exposure
+
+Use `GET` and `PUT /api/admin/permissions/targets/{kind}/{id}/tool-exposure`. Administrators can read the view and replace it when `can_edit` is true. Both responses use `Cache-Control: no-store`. This is separate from [group exposure](#group-grants) and does not change grants.
+
+The view contains `target`, `etag`, `enabled`, `requires_opt_in`, `can_edit`, `overrides` and `providers`. Each provider includes `provider_key`, `display_name`, `available`, `direct_only`, `default_mode` and `operations`. The default is the deployment mode before restrictions. Each operation reports its exact capability key in `operation`, `direct_grant`, contributing `groups` (each with `group_id`, `instance_id`, `mode` and `inherited_default`), saved effective `mode` and `source`.
+
+Resolution order is `enforced_direct`, then an enabled `target` choice, then `groups` if any granting group has an explicit rule, otherwise `default`. Groups without a rule contribute the deployment default; Direct wins over Deferred, then Code Mode. A direct grant adds no vote.
+
+Send only these fields on PUT:
+
+| Field | Value |
+| --- | --- |
+| `expected_etag` | Latest view's 64-character lowercase hex `etag`. |
+| `enabled` | Boolean. Initially false for agents. False stages choices without suppressing group rules or access. |
+| `overrides` | Complete array of unique `{provider_key, mode}` entries, including staged choices. Copy each `connector:` key exactly, including any `sdk:` prefix. Mode is `direct`, `deferred` or `code_mode`. |
+
+Omit a provider from the array to inherit; do not send `inherit`. An empty array resets all choices. Only eligible shared connector tools can receive new choices. Unavailable providers with saved choices have no operations. Keep or omit those choices; a previously saved mode incompatible with mandatory Direct can also be retained or cleared, but not newly assigned.
+
+On 409, reload and review the target, grants and provider policies before retrying. Do not retry with a fresh etag alone. A stale or invalid replacement changes neither the switch nor the choices. Missing or unsupported targets return 404, invalid payloads return 422 and unavailable storage returns 503.
 
 ## Personal access tokens
 
@@ -228,28 +312,15 @@ The kind is `downstream_mcp` or `sdk`. The connector ID selects one configured i
 
 Read `exposure.revision` before updating. An unconfigured connector starts at revision 0 with the effective default (normally Direct) and no group overrides.
 
-Send `PATCH` to the same URL. This example keeps a Direct deployment default and selects Code Mode for one group. Replace `accounting` with a registered group ID.
+The capabilities PATCH body accepts only a nonempty `operations` array for activation, tool invocation policy and description changes. Including an exposure operation, alone or mixed with valid operations, rejects the entire request with `422 invalid_capability_request`. [Admin MCP](built-in-tools.md#desired_stateoperations) still supports combined configuration changes.
 
-```json
-{
-  "operations": [{
-    "operation": "set_tool_exposure",
-    "expected_revision": 0,
-    "policy": {
-      "mode": "direct",
-      "groups": {
-        "accounting": {"mode": "code_mode"}
-      }
-    }
-  }]
-}
-```
+For REST, use [the selected group’s connector grants](#group-grants). Send `patch_connectors` with `exposures` and the current revision, not the inspected policy or a built-in provider patch. A capability edit and a group patch commit separately. If the patch conflicts, review the latest grants and exposure before editing again.
 
-The operation replaces the group overrides. Send the inspected `policy.mode` unchanged; a different default is rejected. To reset the overrides, send an empty `groups` object with the current revision. An unchanged policy keeps its revision. On HTTP 409, review `detail.current` before retrying. SDK connectors with file-upload tools require Direct mode for the default and every group. Even an inactive SDK upload sets `direct_only` for the whole connector. Inherited exposure resolves to Direct; incompatible explicit overrides are rejected even without grant changes.
+SDK connectors with file-upload tools require Direct mode for the default and every group. Even an inactive SDK upload sets `direct_only` for the whole connector. Inherited exposure resolves to Direct; incompatible explicit overrides are rejected even without grant changes.
 
 Changes apply to running workers without a restart and never grant permissions. See [discovery and execution](built-in-tools.md#connector-discovery-and-execution) for how overlapping grants combine.
 
-Built-in provider exposure has its own revision and is separate from system settings edits. List providers with `GET /api/admin/system-settings/internal-providers`. Use `GET` and `PATCH` on `/api/admin/system-settings/internal-providers/{name}/exposure`, using a provider name from the list. Send the single `set_tool_exposure` operation directly, without the `operations` array. The group editor sends the `Group-Instance` header from the group grants read; a deleted or replaced group returns HTTP 409. The response is `{"exposure":{"revision":…,"policy":…}}`.
+For built-in providers, edit [one group’s override](#group-grants) at a time. There is no system settings HTTP editor for the full built-in policy.
 
 ## Skill sources
 
@@ -282,37 +353,57 @@ Skill source preparation returns `404 skill_source_not_found`, `409 skill_source
 
 ## Group grants
 
-Use `GET /api/admin/permissions/group-grants?group_id=…` to read stored grants for an exact, registered group. Use the same URL with `PATCH` and send the `Group-Instance` header from that response. On `409 group_instance_changed`, read the group again and review the change before submitting it. A successful PATCH returns `204 No Content`.
+Use the [permission target routes](#permission-targets) with kind `group` and the catalogue’s `instance_id`, never the group name, label or metadata revision. Every GET includes `group_id` alongside `target`. Combined assignment inspection and resource filtering are available through [Admin MCP](built-in-tools.md), not these routes.
 
-For group-specific tool exposure, read `GET /api/admin/permissions/assignable-targets?include=exposure`. Each connector includes its `exposure` policy and revision and a `direct_only` flag. The `patch_connectors` batch accepts an optional `exposures` array of changes with `connector_id`, `expected_revision` and `mode`. Use the exact assignable connector ID. Set `mode` to `direct`, `deferred` or `code_mode`, or use `inherit` to remove this group’s override. Overrides can be saved alone or with grants. A stale revision rejects the entire batch with `409 tool_exposure_revision_conflict`.
+Group writes require a verified administrator. The local development exception permits eligible administrators to patch connectors only. Built-in changes also require trusted settings access; disabling authentication does not confer it.
 
-To migrate from the old connector permission PUTs, register missing groups through `POST /api/admin/groups`. Send the same `connectors` and `capabilities` lists together with `operation: "patch_connectors"`. The batch saves as one transaction. Read the updated grants with GET instead of expecting a response body from the write.
+**`/connector-grants`** returns whole connector IDs in `connectors` and explicit `{connector_id, capability_kind, capability_key}` references in `direct`. PATCH accepts only `operation: patch_connectors` with at least one change and no duplicate targets within a list:
 
-Skill changes and shared namespace group access require verified administrator sign-in. For one group’s namespace access, use `set_namespace_access` with the current namespace policy revision and `read`, `read_write`, or `none`. To save the whole namespace policy or edit a personal file’s shares, use the routes below.
+- `connectors`: `connector_id` and `permission_status` (`enabled` or `disabled`).
+- `capabilities`: an exact reference and `permission_status`. Use individual capabilities for managed SDK grants.
+- `exposures`: `connector_id`, `expected_revision` and `mode` (`direct`, `deferred`, `code_mode` or `inherit` to clear). Read revisions and Direct-only restrictions from `GET /api/admin/permissions/assignable-targets`.
+
+Changes commit together. Invalid grants or a stale exposure revision (`409 tool_exposure_revision_conflict`) reject the entire batch.
+
+**`/skill-grants`** returns `can_edit` and approved catalogue `items` with `source_id`, `source_label`, `name`, `description` and `granted` (explicit assignment, not effective access). PATCH one `operation` (`grant` or `revoke`) with `action: use` and a `resource` containing `kind: skill`, `source_id` and `name`. Refresh the catalogue if publication changed.
+
+**`/filesystem-grants`** returns `can_edit`, `namespaces` and read-only `nodes` assignments. Each node assignment contains `action` and a `resource` with `kind: filesystem_node`, `node_id`, `issuer` and `scope`. Namespace rows contain `namespace_id`, `root_node_id`, `name`, `description`, `direct` and `revision`. PATCH `operation: set_namespace_access` with a `resource` containing `kind: filesystem_namespace` and `namespace_id`, the policy revision as `expected_revision`, and `access` (`read`, `read_write` or `none` to clear). Only this group’s namespace access changes. Node shares, metadata and other principals are untouched.
+
+**`/tool-exposure`** returns explicit connector `overrides` as `{provider_key, mode}` and configurable built-in `providers`. Without settings access, `providers` is empty. Each built-in includes `name`, `key`, `display_name`, `modes`, `group_overrides` (whether overrides are supported), deployment-aware `default_mode`, this group’s `mode` and provider `revision`. PATCH one built-in using its `key` as `provider_key`, `revision` as `expected_revision` and a supported `mode`. Use `inherit` to remove the override. Defaults and other groups’ overrides are preserved. Change connector overrides through `/connector-grants` only.
+
+Separate PATCH requests commit independently. Keep successful changes acknowledged if a later request conflicts; review unsaved edits against their original revisions. After a 204, reload affected views and revisions. If refresh fails, retry the read, not the write. A deleted instance returns 404 on GET and 409 with `detail.code: group_instance_changed` on PATCH. Select the new registration explicitly; never replay a draft by name.
 
 ## Files
 
-Requests act with the current identity’s permissions. IDs are UUIDs: use the ones the API returns.
+Agent tokens cannot authenticate to `/api/me`. For token-based file operations and transfers use [public MCP](built-in-tools.md#filesystem-tools). Requests act with the current identity’s permissions. IDs are UUIDs: use the ones the API returns.
 
 | Method | Path | Does |
 | --- | --- | --- |
 | `POST` | `/api/me/filesystem/home` | Return your personal namespace, creating it if needed |
 | `GET` | `/api/me/filesystem/namespaces` | List the namespaces you can access |
-| `GET` | `/api/me/filesystem/shared-with-me` | List items shared directly with you |
+| `GET` | `/api/me/filesystem/shared-with-me` | List items shared explicitly with you or your groups, excluding items you own |
 | `POST` | `/api/me/filesystem/nodes/{parent_id}/directories` | Create a folder. The returned node includes top-level `inheritance` |
 | `PATCH` | `/api/me/filesystem/nodes/{id}` | Rename, move, or change metadata. Send the current revision in `If-Match` |
 | `GET` | `/api/me/filesystem/nodes/{id}/access` | List an item's shares. Returns an `ETag` |
-| `PUT` | `/api/me/filesystem/nodes/{id}/access` | Replace an item's shares for `recipient_type=group` or `user`. Send the `ETag` in `If-Match` |
+| `PUT` | `/api/me/filesystem/nodes/{id}/access` | Replace an item's shares for one `recipient_type`: `group`, `user` or `managed`. Send the `ETag` in `If-Match` |
 | `PUT` | `/api/me/filesystem/nodes/{id}/access/inheritance` | Change inheritance as the folder owner. Send the policy `ETag` in `If-Match` |
-| `GET` | `/api/me/filesystem/nodes/{id}/access/recipients` | Search for groups and users to share with (`query`, optional `recipient_type`) |
+| `GET` | `/api/me/filesystem/nodes/{id}/access/recipients` | Search for groups, users or managed recipients (`query`, optional `recipient_type`) |
+
+### Item shares
+
+You need `discover` and `share` on a non-root item. Both GET routes default to all recipient types. Policy responses include `managed_kinds`, the sorted list of recipient kinds with a sharing directory, even when filtered to groups.
+
+For `recipient_type=managed`, send `grants` containing the complete editable set across all kinds, not just the search results. Each grant takes `recipient: {type: "managed", target: {kind, target_id}}`, a nonempty `permissions` array drawn from `discover`, `read`, `write`, `delete` and `share`, and optional `recursive`. Copy both target fields exactly and omit the display `label`. Omission of `recursive` preserves an existing folder setting and defaults to true for a new folder share. Files always use false.
+
+Omitting an editable grant removes it. Protected grants and other recipient types remain unchanged. Do not resubmit `blocked_recipients`. Invalid or duplicate targets return `422`; an unavailable directory returns `503`.
 
 ### Folder permissions
 
-On creation, send `inheritance` alongside `name`, not in metadata. Omission means `inherit`. Only folders inside shared namespaces can use `independent`. Unknown values and `null` are invalid. An independent folder is created with the caller as owner and no other grants. See [how inheritance affects access and moves](../use/files.md#stop-inheriting-permissions-in-a-shared-folder).
+On creation, send `inheritance` alongside `name`, not in metadata. Omission means `inherit`. Only folders inside shared namespaces can use `independent`. Unknown values and `null` are invalid. An independent folder is created with the caller as owner and no other grants. See [how inheritance affects access and moves](../use/files.md#manage-access-to-a-shared-folder-separately).
 
 Access policy responses include `inheritance` (`inherit` or `independent`, or `null` for ineligible items) and the boolean `can_edit_inheritance`. Only the exact folder owner can change the mode, even if another caller can manage shares. Send only `{"inheritance":"independent"}` or `{"inheritance":"inherit"}` to the inheritance endpoint. Success returns the authorized policy view and its `ETag`. Changing mode preserves explicit grants; replacing grants never changes mode.
 
-Both access writes require the strong `ETag` from the access policy, not the node revision. It covers inheritance and all grants across recipient filters. A change to either invalidates both kinds of editor. A no-op with a current tag preserves it. Missing `If-Match` returns `428`; malformed tags return `422`. Missing, hidden and unauthorized targets return `403`. On `412`, reload the policy and review the changes before retrying.
+Both access writes require the strong `ETag` from the access policy, not the node revision. It covers inheritance, grants across all filters, recipient bindings, eligibility and available kinds. A change invalidates both kinds of editor. A no-op with a current tag preserves it. Missing `If-Match` returns `428`; malformed tags return `422`. Missing, hidden and unauthorized targets return `403`. On `412`, reload the policy and review the changes before retrying.
 
 ### Shared namespace administration
 
@@ -320,12 +411,17 @@ Administrators manage shared namespaces:
 
 | Method | Path | Does |
 | --- | --- | --- |
-| `GET`, `POST` | `/api/admin/filesystem/namespaces` | List and create |
-| `PUT` | `/api/admin/filesystem/namespaces/{namespace_id}` | Replace the name and group access. Send `expected_revision` |
+| `GET` | `/api/admin/filesystem/namespaces` | List shared namespaces, including grants and revisions |
+| `POST` | `/api/admin/filesystem/namespaces` | Send `name` and optional `description`. Returns 201 with no grants |
+| `PUT` | `/api/admin/filesystem/namespaces/{namespace_id}` | Send `name` and `expected_revision`. To edit the description, also send `description` and `expected_root_revision` |
+
+Omit the description to preserve it or send an empty string to clear it. A stale policy or root revision returns 409 without a partial update. Both writes return the full namespace view, but reject extra request fields, including `groups` or `access_changes` even when empty, with 422. Metadata edits preserve grants and ownership.
+
+Change access separately through [the selected group’s filesystem grants](#group-grants) using the current policy revision. If that PATCH conflicts, the metadata stays saved. Reload before reviewing the grant; do not replay either write automatically. [Admin MCP](built-in-tools.md) can commit metadata and instance-bound `namespace.access_changes` together.
 
 To remove an empty shared namespace, use a [deletion review](#group-shared-namespace-and-skill-source-deletion).
 
-On `412` or a revision conflict, read the resource again and reapply your change. Add `?delivery=stream` to a content download to receive the bytes from Umbod instead of a redirect to S3.
+On `412` or a revision conflict, reload the resource and review the current state before submitting a new change. Add `?delivery=stream` to a content download to receive the bytes from Umbod instead of a redirect to S3.
 
 ### Upgrading deployments
 

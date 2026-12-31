@@ -11,7 +11,8 @@ from messaging.in_memory import (
 from pydantic import SecretStr
 
 from tests.support.application_failures import CapturingApplicationFailures
-from tests.support.connector_permissions import permission_grants
+from tests.support.connector_permissions import patch_group_permissions
+from tests.support.explicit_group_grants import register_group_instance
 from tests.umbod.core.connectors.downstream_mcp.personal_caller_support import (
     captured_personal_caller,
 )
@@ -64,16 +65,14 @@ from umbod.core.connectors.downstream_mcp.personal.tools.service import (
     PersonalToolDiscoveryService,
 )
 from umbod.core.connectors.downstream_mcp.adapters.personal_runtime import InMemoryPersonalMcpTransport
-from umbod.core.groups import RegisterGroup
-from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.invocation import PermitAllConnectorInvocationPolicy
 from umbod.core.messaging.stores.event_stream import DatabaseEventStream
 from umbod.core.permissions import (
     ConnectorPermissionUpdate,
     InMemoryGroupConnectorToolPermissions,
-    UpdateGroupPermissionsRequest,
+    ConnectorPermissionPatch,
 )
-from umbod.core.permissions.factories import create_group_permission_store
+from umbod.core.permissions.stores.service import GroupPermissionStoreService
 from umbod.mcp.connectors.downstream_mcp import (
     ConnectorAwareDownstreamMcpToolProvider,
     UnrestrictedDownstreamToolPermissionPolicy,
@@ -88,7 +87,6 @@ from umbod.mcp.connectors.downstream_mcp.runtime import (
 )
 from umbod.mcp.connectors.downstream_mcp.tool_invocation import AuthorizedPersonalTool
 from umbod.mcp.live_permission_updates import (
-    DatabaseGroupPermissionReader,
     GroupPermissionStateReloader,
 )
 from umbod.mcp.messaging import RuntimeProjectionHealth, RuntimeProjectionSynchronizer
@@ -218,7 +216,7 @@ def projection_consumer(
     case: RuntimeCase, permissions: InMemoryGroupConnectorToolPermissions
 ) -> RuntimeProjectionSynchronizer:
     reloader = GroupPermissionStateReloader(
-        permission_reader=DatabaseGroupPermissionReader(case.database),
+        permission_reader=GroupPermissionStoreService(case.database),
         runtime_permissions=permissions,
     )
 
@@ -245,8 +243,7 @@ async def test_shared_grant_projection_lag_hides_bob_independently_of_alice_disa
 ) -> None:
     alice = await execution_case(runtime_case)
     bob = await install_bob(alice, bob_principal)
-    store = await create_group_permission_store(runtime_case.database)
-    await create_group_management(runtime_case.database).register_group(RegisterGroup(group_id="team"))
+    group = await register_group_instance(runtime_case.database, "team")
     alice_permissions = InMemoryGroupConnectorToolPermissions(group_claim_fields=("groups",))
     bob_permissions = InMemoryGroupConnectorToolPermissions(group_claim_fields=("groups",))
     alice_projection = projection_consumer(runtime_case, alice_permissions)
@@ -269,8 +266,8 @@ async def test_shared_grant_projection_lag_hides_bob_independently_of_alice_disa
     bob_inventory = (await bob.case.bundle.personal_tool_access.admit_discovery(bob.case.query)).inventory_revision
     list_requests = len(alice.transport.list_requests)
 
-    await store.update_group_permissions(UpdateGroupPermissionsRequest(
-        group_id="team", connectors=(ConnectorPermissionUpdate("personal", "disabled"),), capabilities=(),
+    await patch_group_permissions(runtime_case.database, group, ConnectorPermissionPatch(
+        connectors=(ConnectorPermissionUpdate("personal", "disabled"),), capabilities=(),
     ))
     assert isinstance(await alice_provider.get_tool("Personal_read"), AuthorizedPersonalTool)
     assert isinstance(await bob_provider.get_tool("Personal_read"), AuthorizedPersonalTool)
@@ -285,7 +282,9 @@ async def test_shared_grant_projection_lag_hides_bob_independently_of_alice_disa
     assert await alice_provider.get_tool("Personal_read") is None
     assert await bob_provider.get_tool("Personal_read") is None
 
-    await store.update_group_permissions(permission_grants("team", ("personal",), ()))
+    await patch_group_permissions(runtime_case.database, group, ConnectorPermissionPatch(
+        connectors=(ConnectorPermissionUpdate("personal", "enabled"),), capabilities=(),
+    ))
     if disable_alice:
         await runtime_case.bundle.personal_connections.set_enabled(
             SetPersonalConnectionEnabled(key=runtime_case.query.key, enabled=False)

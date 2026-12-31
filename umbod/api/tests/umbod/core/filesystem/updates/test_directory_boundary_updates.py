@@ -1,7 +1,7 @@
 import pytest
 
 from umbod.core.filesystem import AccessGrant, InvalidMove, Permission, RootParent
-from umbod.core.filesystem.authorization import VerifiedIdentityResolver
+from umbod.core.filesystem.authorization import PermissionDenied, VerifiedIdentityResolver
 from umbod.core.filesystem.models import DirectoryInheritance
 from umbod.core.filesystem.updates import NodeChanges, NodeUpdateService
 from tests.umbod.core.filesystem.test_authorized_content import ContentContext, caller, metadata, stream
@@ -68,8 +68,13 @@ async def test_direct_writer_mutation_results_do_not_reveal_hidden_parent(conten
         node_id=file.id, principal=principal("bob"), permissions={Permission.DISCOVER, Permission.WRITE}, recursive=False,
     ))
     writer = snapshot("bob", "issuer", ("team",))
-    updated = await NodeUpdateService(VerifiedIdentityResolver(), context.transactions).update_node(
-        writer, file.id, NodeChanges(name="renamed").to_core_patch(), expected_revision=file.revision,
+    service = NodeUpdateService(VerifiedIdentityResolver(), context.transactions)
+    with pytest.raises(PermissionDenied):
+        await service.update_node(
+            writer, file.id, NodeChanges(name="renamed").to_core_patch(), expected_revision=file.revision,
+        )
+    updated = await service.update_node(
+        writer, file.id, NodeChanges(metadata={"attributes": {"tag": "x"}}).to_core_patch(), expected_revision=file.revision,
     )
     assert isinstance(updated.parent_id, RootParent)
     replaced = await context.service.replace_content(writer, file.id, stream(b"data"), expected_revision=updated.revision)

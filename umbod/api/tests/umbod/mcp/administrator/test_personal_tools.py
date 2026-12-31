@@ -63,10 +63,18 @@ async def test_admin_can_inspect_and_switch_personal_tool_activation_without_gra
         assert enabled.structured_content["result"]["result"]["candidates"][0]["activation_status"] == "enabled"
         connector = {"connector_kind": "downstream_mcp", "connector_id": "personal"}
         exposure = {"mode": "direct", "groups": {"team": {"mode": "deferred"}}}
+        read = {"request": {"operation": "read_group_grants", "group_id": "team", "resource_kind": "connector_capability"}}
+        group = await client.call_tool("admin_inspect", read)
+        operation = {
+            "operation": "patch_group_grant", "group_id": "team",
+            "instance_id": group.structured_content["result"]["result"]["instance_id"],
+        }
         exposed = await client.call_tool("admin_apply", {"request": {
             "operation": "update_connector_configuration", "connector": connector,
             "desired_state": {"operations": [{
-                "operation": "set_tool_exposure", "expected_revision": 0, "policy": exposure,
+                **operation, "patch": {"operation": "patch_connectors", "exposures": [
+                    {"connector_id": "personal", "expected_revision": 0, "mode": "deferred"},
+                ]},
             }]},
         }})
         configuration = await client.call_tool("admin_inspect", {"request": {
@@ -94,8 +102,8 @@ async def test_admin_can_inspect_and_switch_personal_tool_activation_without_gra
         assert generic.is_error and "update_personal_tools" in repr(generic.content)
         stale = await client.call_tool("admin_apply", patch, raise_on_error=False)
         assert stale.is_error and "read_personal_tools" in repr(stale.content)
-        grants = await client.call_tool("admin_inspect", {"request": {"operation": "read_group_permissions", "group_id": "team"}})
-        assert grants.structured_content["result"]["result"]["capabilities"] == []
+        grants = await client.call_tool("admin_inspect", read)
+        assert grants.structured_content["result"]["result"]["grants"] == []
         patch["request"]["expected_revision"] = enabled.structured_content["result"]["result"]["revision"]
         targets = await client.call_tool("admin_discover", {"request": {"operation": "list_permission_targets"}})
         assert any(
@@ -104,12 +112,15 @@ async def test_admin_can_inspect_and_switch_personal_tool_activation_without_gra
         )
         capability = {"connector_id": "personal", "capability_kind": "tool", "capability_key": "lookup"}
         await client.call_tool("admin_apply", {"request": {
-            "operation": "update_group_permissions", "group_id": "team",
-            "capabilities": [{"capability": capability, "permission_status": "enabled"}],
+            **operation, "patch": {"operation": "patch_connectors", "capabilities": [
+                {**capability, "permission_status": "enabled"},
+            ]},
         }})
         change["activation_status"] = "disabled"
         await client.call_tool("admin_apply", patch)
         updated = await client.call_tool("admin_inspect", inspect)
         assert updated.structured_content["result"]["result"]["candidates"][0]["activation_status"] == "disabled"
-        retained = await client.call_tool("admin_inspect", {"request": {"operation": "read_group_permissions", "group_id": "team"}})
-        assert retained.structured_content["result"]["result"]["capabilities"] == [capability]
+        retained = await client.call_tool("admin_inspect", read)
+        assert retained.structured_content["result"]["result"]["grants"] == [
+            {"resource": {"kind": "connector_capability", **capability}, "action": "use"},
+        ]

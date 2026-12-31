@@ -10,7 +10,7 @@ description: Shared tool registration and exposure for MCP servers.
 - [registration.py](./registration.py) — Provider-scoped registration and observed tool execution.
 - [observation.py](./observation.py) — Invocation observation.
 - [errors.py](./errors.py) — MCP tool error handling.
-- [exposure.py](./exposure.py) — Policy routing and direct visibility.
-- [exposure_groups.py](./exposure_groups.py) — Caller groups applicable to provider policies.
+- [exposure.py](./exposure.py) — Routes each tool using enforced restrictions, request-local target choices and exact group grants.
+- [exposure_groups.py](./exposure_groups.py) — Routes connectors by exact grants and built-ins by membership, using verified managed groups for filesystem only.
 - [internal.py](./internal.py) — Discovery and execution scoped to one registered owner, trusted source and visibility middleware.
 - [Gateway](./gateway/README.md) — Shared exposure runtime, discovery, deferred execution and code mode.

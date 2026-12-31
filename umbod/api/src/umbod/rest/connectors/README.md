@@ -11,7 +11,7 @@ description: Connector administration and personal connection REST boundaries.
 - [Configuration dependencies](./configuration_dependencies.py) — Opens a downstream probe only for downstream saves and checks SDK administrator access before reading settings.
 - [Inventory](./inventory.py) — Lists or reads connectors by kind and raw ID, including managed lifecycle, actions and approved icons.
 - [Publication](./publication_routes.py) — Publishes or withdraws a connector by kind and ID without changing activation or access.
-- [Capabilities](./capabilities.py) — Reads selected tools, prompts, resources, descriptions and opt-in exposure policies and applies partial changes across connector kinds.
+- [Capabilities](./capabilities.py) — Inspect capabilities and optional exposure policies; change only activation, invocation policy and descriptions.
 - [Capability catalogue](./capability_catalog.py) — Composes request-scoped catalogue and settings readers.
 - [Review shell](./review_shell.py) — Verifies human workspace identities, checks browser navigation and serves the standalone shell for eligible reviews.
 - [Deletion reviews](./deletion_reviews.py) — Validate workspace connector deletion targets and register shared review routes.

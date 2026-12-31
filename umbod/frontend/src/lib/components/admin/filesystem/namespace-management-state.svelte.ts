@@ -1,16 +1,10 @@
 import type { NamespaceDeletion } from '#lib/components/deletion-review/domain/review.js';
 import { HttpError } from '#lib/admin/infrastructure/transport.js';
 import type { NamespaceAdministration } from '#lib/admin/filesystem/namespaces-port.js';
-import { createNamespaceSchema, type SharedNamespace, type NamespaceGroup } from '#lib/admin/filesystem/domain/namespaces.js';
-
-type AccessDraft = Readonly<{ access: 'none' | NamespaceGroup['access']; revision: number }>;
+import { createNamespaceSchema, type SharedNamespace } from '#lib/admin/filesystem/domain/namespaces.js';
 
 export class NamespaceManagementState {
   private entries = $state.raw<SharedNamespace[]>([]);
-  private accessDrafts = $state.raw<Record<string, Record<string, AccessDraft>>>({});
-  private permissionsPending = $state(false);
-  private permissionMessage = $state('');
-  private reloadRequested = $state(false);
   private activated = $state(false);
   private editorVisible = $state(false);
   private deletion = $state.raw<NamespaceDeletion | null>(null);
@@ -23,74 +17,34 @@ export class NamespaceManagementState {
   private loading = $state(false);
   private message = $state('');
   private conflicted = $state(false);
-  private accessStale = $state(false);
   private inventoryUnavailable = $state(false);
   private identityFingerprint: string | undefined;
   private generation = 0;
   private disposed = false;
 
-  constructor(private readonly api: NamespaceAdministration, private readonly readSelectedGroupId: () => string | null) {}
+  constructor(private readonly api: NamespaceAdministration) {}
 
-  readonly accessOptions = [{ value: 'none', label: 'No access' }, { value: 'read', label: 'Read' }, { value: 'read_write', label: 'Read and write' }];
-  get selectedGroupId(): string | null { return this.readSelectedGroupId(); }
   get namespaces(): readonly SharedNamespace[] { return structuredClone(this.entries); }
   get editorOpen(): boolean { return this.editorVisible; }
   get selected(): string | null { return this.deletion?.namespace_id ?? this.selectedId; }
   get deleting(): NamespaceDeletion | null { return this.deletion; }
   get canOpenEditor(): boolean { return !this.busy && !this.deletion && !this.disposed; }
   get canDelete(): boolean {
-    return this.canOpenEditor && !this.editorOpen && !this.hasUnsavedChanges && !this.needsReload && !this.reloadConfirmation;
+    return this.canOpenEditor && !this.editorOpen && !this.needsReload;
   }
   get name(): string { return this.draftName; }
   get description(): string { return this.draftDescription; }
-  get busy(): boolean { return this.pending || this.permissionsPending || this.loading; }
+  get busy(): boolean { return this.pending || this.loading; }
   get error(): string { return this.message; }
   get conflict(): boolean { return this.conflicted; }
   get inventoryLoaded(): boolean { return this.activated && !this.inventoryUnavailable; }
-  get needsReload(): boolean { return this.accessStale || this.inventoryUnavailable; }
-  get canSave(): boolean { return this.editorOpen && !this.disposed && !this.busy && !this.conflicted && createNamespaceSchema.safeParse({ name: this.draftName, groups: [] }).success; }
-  get canAssignAccess(): boolean { return this.selectedGroupId !== null && this.canOpenEditor && !this.editorOpen && !this.needsReload; }
-  get writing(): boolean { return this.pending || this.permissionsPending; }
-  get savingPermissions(): boolean { return this.permissionsPending; }
-  get permissionError(): string { return this.permissionMessage; }
-  get hasUnsavedChanges(): boolean { return Object.values(this.accessDrafts).some((draft) => Object.keys(draft).length > 0); }
-  get selectedGroupDirty(): boolean { return this.selectedGroupId !== null && Object.keys(this.accessDrafts[this.selectedGroupId] ?? {}).length > 0; }
-  get canSavePermissions(): boolean { return this.canAssignAccess && this.selectedGroupDirty && !this.conflicted; }
-  get reloadConfirmation(): boolean { return this.reloadRequested; }
-  get permissionFeedback(): { message: string; tone: 'saving' | 'error' | 'warning' | 'muted'; icon: string } {
-    if (this.permissionsPending) return { message: 'Saving changes…', tone: 'saving', icon: '' };
-    if (this.permissionMessage) return { message: this.permissionMessage, tone: 'error', icon: '!' };
-    if (this.selectedGroupDirty) return { message: 'Unsaved changes', tone: 'warning', icon: '•' };
-    return { message: 'All changes saved', tone: 'muted', icon: '✓' };
-  }
-  private authoritativeAccess(namespaceId: string, groupId: string | null): 'none' | NamespaceGroup['access'] {
-    return this.entries.find((entry) => entry.id === namespaceId)?.groups.find((group) => group.group_id === groupId)?.access ?? 'none';
-  }
-  access = (namespaceId: string): 'none' | NamespaceGroup['access'] => {
-    const groupId = this.selectedGroupId;
-    return (groupId === null ? undefined : this.accessDrafts[groupId]?.[namespaceId]?.access) ?? this.authoritativeAccess(namespaceId, groupId);
-  };
-
-  discardSelectedDraft = (): void => {
-    if (this.busy || this.disposed || this.selectedGroupId === null) return;
-    const drafts = { ...this.accessDrafts };
-    delete drafts[this.selectedGroupId];
-    this.accessDrafts = drafts;
-    this.permissionMessage = '';
-  };
-
+  get needsReload(): boolean { return this.inventoryUnavailable; }
+  get canSave(): boolean { return this.editorOpen && !this.disposed && !this.busy && !this.conflicted && createNamespaceSchema.safeParse({ name: this.draftName }).success; }
   ensureLoaded = (): Promise<void> => this.activated ? Promise.resolve() : this.load();
 
   requestReload = (): void => {
     if (!this.canOpenEditor || this.editorOpen) return;
-    if (this.hasUnsavedChanges) this.reloadRequested = true;
-    else void this.load();
-  };
-
-  resolveReload = (decision: 'discard' | 'cancel'): void => {
-    if (!this.reloadRequested || this.busy || this.disposed) return;
-    this.reloadRequested = false;
-    if (decision === 'discard') void this.load();
+    void this.load();
   };
 
   observeAccountIdentity = (identity: import('#lib/header/accountIdentity.js').HeaderAccountIdentityState): void => {
@@ -100,7 +54,7 @@ export class NamespaceManagementState {
     this.identityFingerprint = fingerprint;
     if (previous !== undefined) {
       if (this.activated) void this.load();
-      else { ++this.generation; this.accessDrafts = {}; }
+      else ++this.generation;
     }
   };
 
@@ -108,10 +62,6 @@ export class NamespaceManagementState {
     if (this.disposed) return;
     this.activated = true;
     this.pending = false;
-    this.permissionsPending = false;
-    this.accessDrafts = {};
-    this.permissionMessage = '';
-    this.reloadRequested = false;
     const generation = ++this.generation;
     this.loading = true;
     this.inventoryUnavailable = true;
@@ -124,7 +74,6 @@ export class NamespaceManagementState {
       if (this.disposed || generation !== this.generation) return;
       this.entries = deletedId ? entries.filter((entry) => entry.id !== deletedId) : entries;
       this.inventoryUnavailable = false;
-      this.accessStale = false;
     } catch {
       if (!this.disposed && generation === this.generation) {
         this.message = deletedId ? 'Namespace deleted. Could not reload shared namespaces.'
@@ -230,8 +179,7 @@ export class NamespaceManagementState {
     if (!this.canSave) return;
     const generation = this.generation;
     const id = this.selectedId;
-    const entry = this.entries.find((item) => item.id === id);
-    const input = createNamespaceSchema.parse({ name: this.draftName, groups: entry?.groups ?? [], ...(this.draftDescription ? { description: this.draftDescription } : {}) });
+    const input = createNamespaceSchema.parse({ name: this.draftName, ...(this.draftDescription ? { description: this.draftDescription } : {}) });
     this.pending = true;
     this.message = '';
     try {
@@ -240,7 +188,6 @@ export class NamespaceManagementState {
         : await this.api.create(input);
       if (this.disposed || generation !== this.generation) return;
       this.reconcile(result);
-      if (id !== null && this.revision !== null) this.acknowledgeMetadataRevision(id, this.revision, result.revision);
       this.clearDraft();
     } catch (error) {
       if (this.disposed || generation !== this.generation) return;
@@ -255,72 +202,12 @@ export class NamespaceManagementState {
     }
   };
 
-  stageAccess = (namespaceId: string, access: string): void => {
-    if (!this.canAssignAccess || !['none', 'read', 'read_write'].includes(access)) return;
-    const groupId = this.selectedGroupId;
-    const entry = this.entries.find((item) => item.id === namespaceId);
-    if (groupId === null || !entry) return;
-    const draft = { ...this.accessDrafts[groupId] };
-    if (this.authoritativeAccess(namespaceId, groupId) === access) delete draft[namespaceId];
-    else draft[namespaceId] = { access: access as AccessDraft['access'], revision: draft[namespaceId]?.revision ?? entry.revision };
-    this.accessDrafts = { ...this.accessDrafts, [groupId]: draft };
-    this.permissionMessage = '';
-  };
-
-  savePermissions = async (): Promise<void> => {
-    if (!this.canSavePermissions) return;
-    const groupId = this.selectedGroupId;
-    if (groupId === null) return;
-    const snapshot = Object.entries(this.accessDrafts[groupId] ?? {});
-    const generation = this.generation;
-    this.permissionsPending = true;
-    this.permissionMessage = '';
-    let acknowledged = 0;
-    try {
-      for (const [namespaceId, draftSnapshot] of snapshot) {
-        if (this.disposed || generation !== this.generation || this.selectedGroupId !== groupId) return;
-        const entry = this.entries.find((item) => item.id === namespaceId);
-        if (!entry) throw new Error('Namespace unavailable');
-        const groups = entry.groups.filter((group) => group.group_id !== groupId);
-        if (draftSnapshot.access !== 'none') groups.push({ group_id: groupId, access: draftSnapshot.access });
-        const result = await this.api.update(namespaceId, { name: entry.name, groups, expected_revision: draftSnapshot.revision });
-        if (this.disposed || generation !== this.generation) return;
-        this.reconcile(result);
-        const draft = { ...this.accessDrafts[groupId] };
-        delete draft[namespaceId];
-        this.accessDrafts = { ...this.accessDrafts, [groupId]: draft };
-        ++acknowledged;
-      }
-    } catch (error) {
-      if (this.disposed || generation !== this.generation) return;
-      this.accessStale = error instanceof HttpError && error.status === 409;
-      const failure = this.accessStale
-        ? 'Namespace access changed. Reload and review before trying again.'
-        : 'Could not save namespace access. Unsaved changes remain.';
-      this.permissionMessage = acknowledged > 0 ? `${acknowledged} namespace permission changes saved. ${failure}` : failure;
-    } finally {
-      if (!this.disposed && generation === this.generation) this.permissionsPending = false;
-    }
-  };
-
-  private acknowledgeMetadataRevision(namespaceId: string, expectedRevision: number, revision: number): void {
-    this.accessDrafts = Object.fromEntries(Object.entries(this.accessDrafts).map(([groupId, drafts]) => {
-      const draft = drafts[namespaceId];
-      return [groupId, draft?.revision === expectedRevision ? { ...drafts, [namespaceId]: { ...draft, revision } } : drafts];
-    }));
-  }
-
   private reconcile(entry: SharedNamespace): void {
     this.entries = [...this.entries.filter((item) => item.id !== entry.id), entry].sort((left, right) => left.name.localeCompare(right.name));
   }
 
   dispose = (): void => {
     this.disposed = true;
-    this.accessDrafts = {};
-    this.permissionsPending = false;
-    this.permissionMessage = '';
-    this.reloadRequested = false;
-    this.accessStale = false;
     this.inventoryUnavailable = false;
     ++this.generation;
     this.entries = [];

@@ -1,7 +1,7 @@
 ---
 type: Software Module
 title: Skills
-description: Transport-independent Agent Skills, snapshot publication, and group grants.
+description: Transport-independent Agent Skills, snapshot publication, and explicit grants.
 ---
 
 # Files
@@ -29,11 +29,11 @@ description: Transport-independent Agent Skills, snapshot publication, and group
 - [Snapshot schema](./snapshot_schema.py) — Store candidate and publication bytes independently from the source definition.
 - [Snapshot store](./snapshot_store.py) — Stage previews and publish approved snapshots while pruning grants for removed skills.
 - [Grant contract](./grants.py) — Published skill identities, the skill grant resource and action, and typed grant outcomes.
-- [Published skill reader](./publications.py) — Read approved skills allowed by current group-instance grants in one persistence snapshot.
-- [Grant reader](./grant_reader.py) — Adapt existing skill assignments to the shared group grant read port in the caller's session.
-- [Grant store](./grant_store.py) — Grant, revoke, and list published skill access for registered group instances.
+- [Published skill reader](./publications.py) — Read approved content once per source and name for current human grants or a freshly verified managed caller with Skills enabled.
+- [Grant reader](./grant_reader.py) — Read ordered skill grants and references for an exact registered target.
+- [Grant store](./grant_store.py) — Apply explicit grant deltas and adapt group operations to the shared store.
 - [Grant catalogue contract](./grant_catalogue.py) — Published skill metadata and group-specific assignment flags and registration identity.
 - [Grant catalogue reader](./grant_catalogue_store.py) — Read approved metadata with or without a group and its grants in one snapshot, without upstream access.
-- [Grant schema](./grant_schema.py) — Backend-neutral storage for explicit group-to-skill grants.
-- [Grant cleanup](./grant_cleanup.py) — Remove obsolete grants in the source or publication transaction.
-- [Grant usage](./grant_usage.py) — Prevent deletion of a group instance with active skill grants.
+- [Managed grants](./target_grants.py) — Inspect direct and inherited Skills and atomically replace assignments and opt-in against a snapshot.
+- [Grant cleanup](./grant_cleanup.py) — Review all grants for one source, including unpublished skills, and prune obsolete names in bounded batches.
+- [Group usage](../group_grants/group_usage.py) — Prevent deletion of group instances with explicit grants.

@@ -7,8 +7,7 @@
 
 <svelte:head><title>Tool exposure · Permissions</title></svelte:head>
 
-{#if workspace.exposure && workspace.selectedGroupId === workspace.exposure.groupId}
+{#if workspace.exposure}
   <GroupExposureView state={workspace.exposure} />
-{:else if !workspace.selectedGroupId}
-  <p>Select a group to edit tool exposure.</p>
+
 {/if}

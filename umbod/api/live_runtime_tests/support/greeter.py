@@ -11,7 +11,7 @@ from mcp import types as mt
 from live_runtime_tests.support.exposure import Exposure, visible_search_matches
 from live_runtime_tests.support.mcp import checked
 from live_runtime_tests.support.sdk import CATALOG, business_schema, failure_code
-from tests.support.connector_grant_http import patch_connector_grants
+from live_runtime_tests.support.group_target import GroupTarget
 from umbod.core.connectors.sdk.managed.tool_names import sdk_public_tool_name
 from umbod.mcp.connectors.sdk.code_names import sdk_code_function
 
@@ -31,19 +31,20 @@ async def _apply(author: Client[Any], identifier: str, *operations: dict[str, ob
     return result.structured_content["result"]["result"]
 
 
-async def _activate(author: Client[Any], identifier: str) -> None:
-    result = await author.call_tool("admin_inspect", {"request": {
-        "operation": "read_group_grants", "group_id": "admin",
-    }})
-    assert result.structured_content is not None
-    group = {"group_id": "admin", "instance_id": result.structured_content["result"]["result"]["instance_id"]}
+async def _activate(author: Client[Any], identifier: str, target: GroupTarget) -> None:
+    group = target.membership
     keys = [{"capability_kind": "tool", "capability_key": key} for key in _TOOLS]
     grants = {**group, "capabilities": [{**key, "status": "enabled"} for key in keys]}
     state = await _apply(
         author, identifier,
         *({"operation": "set_capability_activation", **key, "activation_status": "enabled"} for key in keys),
         {"operation": "set_capability_invocation_policy", **keys[1], "mode": "ask", "expected_revision": 0},
-        {"operation": "update_group_permissions", **grants},
+        {
+            "operation": "patch_group_grant", **group,
+            "patch": {"operation": "patch_connectors", "capabilities": [
+                {"connector_id": f"sdk:{identifier}", **key, "permission_status": "enabled"} for key in keys
+            ]},
+        },
     )
     assert grants in state["group_permissions"]
     assert {item["capability_key"] for item in state["capabilities"] if item["activation_status"] == "enabled"} == set(_TOOLS)
@@ -54,6 +55,7 @@ async def _activate(author: Client[Any], identifier: str) -> None:
 class Greeter:
     identifier: str
     consumer: Client[Any]
+    target: GroupTarget
 
     @property
     def tool(self) -> str:
@@ -76,14 +78,13 @@ class Greeter:
                 await asyncio.sleep(0.25)
 
     async def enable(self, api: httpx2.Client, author: Client[Any]) -> None:
-        await _activate(author, self.identifier)
-        registered = checked(api.get("/api/admin/permissions/group-grants", params={"group_id": "admin"}))
+        target = self.target
+        await _activate(author, self.identifier, target)
+        registered = target.connectors(api)
         for operation in _TOOLS:
-            resource = {
-                "kind": "connector_capability", "connector_id": self.identity["connector_id"],
-                "capability_kind": "tool", "capability_key": operation,
-            }
-            assert {"resource": resource, "action": "use"} in registered["grants"]
+            assert {
+                "connector_id": self.identity["connector_id"], "capability_kind": "tool", "capability_key": operation,
+            } in registered["direct"]
         await self.wait_direct()
         arguments = {"recipient": "Ada"}
         pending = await self.consumer.session.call_tool(
@@ -91,7 +92,7 @@ class Greeter:
         )
         assert isinstance(pending, mt.InputRequiredResult)
         for status in ("disabled", "enabled"):
-            patch_connector_grants(api, "admin", {"capabilities": [{
+            target.patch_connectors(api, {"capabilities": [{
                 "connector_id": self.identity["connector_id"], "capability_kind": "tool",
                 "capability_key": _PERSONAL, "permission_status": status,
             }]})
@@ -177,7 +178,11 @@ class Greeter:
             current = checked(api.get(url))["exposure"]
             policy = {"mode": "direct", "groups": {} if mode == "direct" else {"admin": {"mode": mode}}}
             changed = await _apply(author, self.identifier, {
-                "operation": "set_tool_exposure", "expected_revision": current["revision"], "policy": policy,
+                "operation": "patch_group_grant", **self.target.membership,
+                "patch": {"operation": "patch_connectors", "exposures": [{
+                    "connector_id": self.identity["connector_id"], "expected_revision": current["revision"],
+                    "mode": "inherit" if mode == "direct" else mode,
+                }]},
             })
             assert changed["exposure"] == checked(api.get(url))["exposure"]
             assert changed["exposure"]["policy"] == policy

@@ -6,6 +6,7 @@ from fastmcp.server.dependencies import get_context
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from starlette.requests import Request
 
+from umbod.mcp.auth.membership import DeniedManagedGrants, restricted_mcp_grants
 from umbod.mcp.connector_scope import CONNECTOR_SCOPED_HTTP_REQUEST, current_request_connector_scope
 
 
@@ -31,7 +32,8 @@ class SdkRequestCaller:
             return None
         token = user.access_token
         if (
-            token.expires_at is not None and token.expires_at <= time()
+            (token.expires_at is not None and token.expires_at <= time())
+            or isinstance(restricted_mcp_grants(self._server, token), DeniedManagedGrants)
         ):
             return None
         return token

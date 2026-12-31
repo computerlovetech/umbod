@@ -12,6 +12,7 @@ from fastmcp.client.client import CallToolResult
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.server.auth import AccessToken, AuthProvider
 from fastmcp.server.auth.providers.jwt import StaticTokenVerifier
+from mcp_types import TextContent
 from starlette.applications import Starlette
 
 from tests.persistence_runtime import prepared_inmemory_runtime
@@ -19,7 +20,7 @@ from tests.support.application_failures import CapturingApplicationFailures
 from tests.support.tool_exposure import seed_provider_exposure
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
-from umbod.core.agent_tokens import create_agent_credential_verifier
+from umbod.core.group_grants.registry import DEFAULT_IDENTITIES, IdentityRegistrations
 from umbod.core.connectors.downstream_mcp.models import NoAuthConnectorDefinition
 from umbod.core.connectors.downstream_mcp.stores import (
     CONNECTOR_DEFINITION_TABLE,
@@ -57,7 +58,7 @@ from umbod.core.tool_exposure import ExposureMode, ProviderExposureMap
 from umbod.hosting.local.runtime import configure_local_runtime
 from umbod.hosting.servers.administrator import build_administrator_app
 from umbod.infrastructure import open_sdk_draft_validator
-from umbod.mcp.auth.agent_tokens import create_public_agent_auth
+from umbod.mcp.auth.agent_tokens import create_public_managed_auth
 from umbod.mcp.auth.factory import MCPAuthProvider, MCPAuthProviderFactory
 from umbod.mcp.auth.group_scope import ALL_MCP_GROUPS, OneMcpGroup
 from umbod.mcp.auth.local_test_auth import SingleTestUserOAuthProvider
@@ -160,6 +161,24 @@ class DraftHarness:
         return Client(transport, timeout=12, mode="legacy")
 
 
+async def assert_submission_hidden(harness: DraftHarness, token: str) -> None:
+    await harness.set_enabled(True)
+    async with harness.connect("admin") as admin, harness.connect(token) as managed:
+        source = SUBMISSION_FIXTURE.read_text(encoding="utf-8")
+        draft = tool_payload(await admin.call_tool(CREATE, {"source": source}))
+        revision = {key: draft[key] for key in ("draft_id", "revision_id")}
+        before = await harness.authoring_state()
+        assert SUBMIT not in {tool.name for tool in await managed.list_tools()}
+        denied = await managed.call_tool(SUBMIT, revision, raise_on_error=False)
+        assert denied.is_error and denied.structured_content is None
+        assert isinstance(denied.content[0], TextContent)
+        assert denied.content[0].text == f"Authorization failed for tool '{SUBMIT}': not found or not authorized"
+        assert await harness.authoring_state() == before
+        submitted = tool_payload(await admin.call_tool(SUBMIT, revision))
+        assert submitted["revision_id"] == revision["revision_id"]
+        assert submitted["status"] == "inactive"
+
+
 def token_claims(issuer: str, subject: str, *, administrator: bool) -> dict[str, Any]:
     return {
         "client_id": CLIENT_ID,
@@ -193,6 +212,7 @@ async def draft_harness(
     mode: ExposureMode | ProviderExposureMap = "direct",
     authentication: MCPAuthProvider | None = None,
     configured_settings: MCPAppSettings | None = None,
+    identities: IdentityRegistrations = DEFAULT_IDENTITIES,
 ) -> AsyncIterator[DraftHarness]:
     persistence = await prepared_inmemory_runtime()
     if isinstance(mode, dict):
@@ -254,12 +274,12 @@ async def draft_harness(
                     MCPAuthProviderFactory, "create_for_base_url", create_provider
                 )
             app = await build_administrator_app(
-                settings, persistence, telemetry=telemetry, api_base_url=""
+                settings, persistence, telemetry=telemetry, api_base_url="", registry=identities.registry
             )
         else:
             public_provider = (
-                create_public_agent_auth(
-                    provider, create_agent_credential_verifier(persistence.database)
+                create_public_managed_auth(
+                    provider, persistence.database, identities
                 )
                 if configured_settings is None
                 else authentication or MCPAuthProviderFactory().create(settings)

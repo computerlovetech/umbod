@@ -13,7 +13,7 @@ test.each([
   ['/admin/access/namespaces', 'Shared namespaces', 'page'],
   ['/admin/access/permissions/connectors?group=research', 'Permissions', 'page'],
   ['/admin/access/permissions/filesystem?group=research', 'Permissions', 'location'],
-  ['/admin/access/agent-tokens', 'Agent tokens', 'page']
+  ['/admin/access/agent-tokens', 'Agents', 'page']
 ])('renders Access and marks the local section current at %s', (path, section, current): void => {
   page.url = new URL(path, 'https://umbod.test');
   const children = createRawSnippet(() => ({ render: (): string => '<p>Current section content</p>' }));
@@ -25,7 +25,7 @@ test.each([
   expect([...local.querySelectorAll('a')].map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
     ['Groups', '/admin/access'],
     ['Shared namespaces', '/admin/access/namespaces'],
-    ['Agent tokens', '/admin/access/agent-tokens'],
+    ['Agents', '/admin/access/agent-tokens'],
     ['Permissions', '/admin/access/permissions/connectors']
   ]);
   expect([...local.querySelectorAll('a[aria-current]')].map((link) => [link.textContent, link.getAttribute('aria-current')])).toEqual([[section, current]]);

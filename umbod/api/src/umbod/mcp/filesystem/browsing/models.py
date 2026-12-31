@@ -49,11 +49,23 @@ class ListNamespaces(Model):
 class BrowseCommand(Model):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
-    target: BrowseTarget = Field(description="Select your personal root, an absolute path within personal files, or a node UUID from a namespace listing.")
+    target: BrowseTarget = Field(description="Select your personal root, an absolute path within personal files, or a discoverable node UUID.")
+
+
+EntryLimit = Annotated[int, Field(
+    ge=1, le=1000, strict=True, description="Maximum returned entries, from 1 to 1000; truncated results are indicated.",
+)]
+
+
+class ListSharedWithMe(Model):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    operation: Literal["shared_with_me"] = Field(description="List files and folders explicitly shared with you or your groups; no target is accepted.")
+    max_entries: EntryLimit = 100
 
 
 class BoundedBrowseCommand(BrowseCommand):
-    max_entries: int = Field(default=100, ge=1, le=1000, strict=True, description="Maximum returned entries, from 1 to 1000; truncated results are indicated.")
+    max_entries: EntryLimit = 100
 
 
 class ListDirectory(BoundedBrowseCommand):
@@ -70,7 +82,7 @@ class InspectNode(BrowseCommand):
 
 
 FilesystemBrowseCommand = Annotated[
-    Union[ListDirectory, ReadTree, InspectNode, ResolveHome, ListNamespaces], Field(discriminator="operation")
+    Union[ListDirectory, ReadTree, InspectNode, ResolveHome, ListNamespaces, ListSharedWithMe], Field(discriminator="operation")
 ]
 
 
@@ -115,8 +127,22 @@ class NamespaceListingResponse(Model):
     result: NamespaceListing
 
 
+class SharedListing(Model):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    entries: list[FilesystemNodeSummary]
+    truncated: bool
+
+
+class SharedListingResponse(Model):
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    operation: Literal["shared_with_me"]
+    result: SharedListing
+
+
 FilesystemBrowseResponse = Annotated[
-    Union[DirectoryListingResponse, DirectoryTreeResponse, NodeInspectionResponse, HomeResponse, NamespaceListingResponse],
+    Union[DirectoryListingResponse, DirectoryTreeResponse, NodeInspectionResponse, HomeResponse, NamespaceListingResponse, SharedListingResponse],
     Field(discriminator="operation"),
 ]
 

@@ -14,12 +14,14 @@ description: "FastAPI delivery for administration, authenticated users, system e
 - [admin_overview/](./admin_overview/README.md) — Overview metadata summary.
 - [agent_behaviour/](./agent_behaviour/README.md) — Published behaviour configuration and administrator-only self-report inspection.
 - [skills/](./skills/README.md) — Administrator-only source configuration, publication, and group skill grants.
-- [agent_tokens/](./agent_tokens/README.md) — Administrator lifecycle endpoints for MCP-only agent tokens.
+- [agent_tokens/](./agent_tokens/README.md) — Administrator endpoints for public MCP agents, memberships and credentials.
 - [authentication/](./authentication/) — Authentication and cookie safeguards.
+- [authentication/rest_middleware.py](./authentication/rest_middleware.py) — Reject reserved managed bearers before workspace authentication.
 - [authentication/access_tokens.py](./authentication/access_tokens.py) — Scoped access checks for workspace JWTs and personal tokens with verified owner resolution.
-- [authentication/membership.py](./authentication/membership.py) — Shared request-scoped caller snapshot for group authorization.
+- [authentication/managed_administration.py](./authentication/managed_administration.py) — Request-scoped administrator eligibility for managed connector grants and opt-in domains.
+- [authentication/membership.py](./authentication/membership.py) — Request-scoped snapshots for group and verified upstream user authorization.
 - [connectors/](./connectors/README.md) — Connector administration and personal delivery.
-- [dependencies.py](./dependencies.py) — Shared dependency providers.
+- [dependencies.py](./dependencies.py) — Request-scoped factories, ready database and administrator access providers.
 - [errors.py](./errors.py) — Sanitized unexpected errors for personalized API responses.
 - [factories.py](./factories.py) — Adapter composition and lazy personal catalogue store wiring.
 - [filesystem/](./filesystem/README.md) — User namespace browsing, item sharing, creation, uploads and downloads.
@@ -28,8 +30,8 @@ description: "FastAPI delivery for administration, authenticated users, system e
 - [identity_directory/](./identity_directory/README.md) — Verified observation capture and administrative searches.
 - [install/](./install/README.md) — Public instance-configured installer scripts and Codex/Claude Code package downloads.
 - [instance_configuration/](./instance_configuration/) — Client-visible instance settings.
-- [main.py](./main.py) — Application assembly and mounts.
-- [mcp_permissions/](./mcp_permissions/README.md) — Group-to-capability permissions.
+- [main.py](./main.py) — Application assembly, using one set of identities for bearer reservation and mounted grant dependencies.
+- [mcp_permissions/](./mcp_permissions/README.md) — Permission target catalogue, group updates, replacement grants and tool exposure.
 - [metrics/](./metrics/) — API instrumentation and application-owned recorder, exposition and listener contracts.
 - [pagination.py](./pagination.py) — Opt-in collection pages, caller-bound continuation validation and shared query contracts.
 - [proxies.py](./proxies.py) — Deferred bindings.

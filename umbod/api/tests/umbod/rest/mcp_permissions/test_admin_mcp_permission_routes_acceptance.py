@@ -1,6 +1,5 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import asdict
 
 import pytest
 from fastapi import FastAPI
@@ -10,7 +9,7 @@ from httpx2 import ASGITransport, AsyncClient
 from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.capability_operations import activate
 from tests.support.explicit_group_grants import register_group_instance
-from tests.support.connector_permissions import connector_permissions_from_assignments
+from tests.support.connector_grant_http import connector_grants_path
 from tests.umbod.rest.mcp_permissions.assignable_support import (
     DEFAULT_RESPONSE, SHARED_ICON_URL, SHARED_TOOLS, define_shared_connector,
     discover_shared_tools, replace_shared_catalog,
@@ -37,13 +36,12 @@ class FastApiAdminMcpPermissionApi:
         self.group_instances[group.group_id] = group.instance_id
 
     def get_group(self, group_id: str) -> dict[str, object]:
-        response = self.client.get('/api/admin/permissions/group-grants', params={'group_id': group_id})
-        response.raise_for_status()
-        permissions = connector_permissions_from_assignments(response.json())
+        path = connector_grants_path(self.group_instances[group_id])
+        snapshot = self.client.get(path).raise_for_status().json()
         return {
-            'group_id': permissions.group_id,
-            'connector_ids': list(permissions.connector_ids),
-            'capabilities': [asdict(capability) for capability in permissions.capabilities],
+            'group_id': snapshot['group_id'],
+            'connector_ids': snapshot['connectors'],
+            'capabilities': snapshot['direct'],
         }
 
     def grant_connector(self, group_id: str, connector_id: str) -> tuple[int, dict[str, object]]:
@@ -60,8 +58,7 @@ class FastApiAdminMcpPermissionApi:
 
     def update_group(self, group_id: str, payload: dict[str, object]) -> tuple[int, dict[str, object]]:
         response = self.client.patch(
-            '/api/admin/permissions/group-grants', params={'group_id': group_id},
-            headers={'Group-Instance': self.group_instances[group_id]},
+            connector_grants_path(self.group_instances[group_id]),
             json={**payload, 'operation': 'patch_connectors'},
         )
         return (response.status_code, response.json() if response.content else {})
@@ -92,15 +89,6 @@ def api(registered_group_api: FastApiAdminMcpPermissionApi) -> FastApiAdminMcpPe
     registered_group_api.configure_test_connector()
     return registered_group_api
 
-def test_openapi_exposes_canonical_group_and_permission_operations(unseeded_api: FastApiAdminMcpPermissionApi) -> None:
-    response = unseeded_api.client.get('/api/admin/openapi.json')
-    assert response.status_code == 200
-    paths = response.json()['paths']
-    assert set(paths['/permissions/assignable-targets']) == {'get'}
-    assert set(paths['/permissions/group-grants']) == {'get', 'patch'}
-    assert set(paths['/groups']) == {'get', 'post', 'put'}
-    assert set(paths['/action-reviews']) == {'post'}
-
 def test_admin_can_grant_and_revoke_connector_permission(api: FastApiAdminMcpPermissionApi) -> None:
     (status_code, _) = api.grant_connector('engineering', 'test')
     assert status_code == 204
@@ -117,7 +105,7 @@ def test_admin_can_grant_and_revoke_tool_permission(api: FastApiAdminMcpPermissi
     assert status_code == 204
     assert api.get_group('engineering') == {'group_id': 'engineering', 'connector_ids': [], 'capabilities': []}
 
-def test_admin_can_update_group_permissions_with_mixed_diff(api: FastApiAdminMcpPermissionApi) -> None:
+def test_admin_can_patch_connector_grants_with_mixed_diff(api: FastApiAdminMcpPermissionApi) -> None:
     api.grant_tool('engineering', 'test', 'get_default_response')
     (status_code, _) = api.update_group('engineering', {'connectors': [{'connector_id': 'test', 'permission_status': 'enabled'}], 'capabilities': [{'connector_id': 'test', 'capability_kind': 'tool', 'capability_key': 'echo', 'permission_status': 'enabled'}, {'connector_id': 'test', 'capability_kind': 'tool', 'capability_key': 'get_default_response', 'permission_status': 'disabled'}]})
     assert status_code == 204
@@ -134,7 +122,7 @@ def test_partial_update_mixes_enable_and_disable_without_changing_omitted_permis
 def test_partial_update_rejects_empty_and_duplicate_payloads(registered_group_api: FastApiAdminMcpPermissionApi, payload: dict[str, object]) -> None:
     (status_code, body) = registered_group_api.update_group('engineering', payload)
     assert status_code == 422
-    assert body['detail']['code'] == 'validation_error'
+    assert body == {'detail': 'Invalid permission grant'}
 
 def test_partial_update_unknown_target_causes_no_partial_mutation(api: FastApiAdminMcpPermissionApi) -> None:
     api.grant_tool('engineering', 'test', 'get_default_response')
@@ -144,19 +132,16 @@ def test_partial_update_unknown_target_causes_no_partial_mutation(api: FastApiAd
     assert api.get_group('engineering') == {'group_id': 'engineering', 'connector_ids': [], 'capabilities': [{'connector_id': 'test', 'capability_kind': 'tool', 'capability_key': 'get_default_response'}]}
 
 def test_partial_update_does_not_register_a_missing_group(api: FastApiAdminMcpPermissionApi) -> None:
-    path = '/api/admin/permissions/group-grants'
-    current = api.client.get(path, params={'group_id': 'engineering'})
+    path = connector_grants_path('0' * 32)
     response = api.client.patch(
-        path, params={'group_id': 'new-team'},
-        headers={'Group-Instance': current.headers['Group-Instance']},
-        json={
+        path, json={
             'operation': 'patch_connectors',
             'connectors': [{'connector_id': 'test', 'permission_status': 'enabled'}],
         },
     )
     assert response.status_code == 409
     assert response.json() == {'detail': {'code': 'group_instance_changed'}}
-    assert api.get_group('new-team') == {'group_id': 'new-team', 'connector_ids': [], 'capabilities': []}
+    assert api.client.get(path).status_code == 404
     groups = api.client.get('/api/admin/groups')
     assert groups.status_code == 200
     assert [group['group_id'] for group in groups.json()['groups']] == ['engineering']
@@ -234,7 +219,16 @@ def test_admin_can_list_assignable_permission_targets(unseeded_api: FastApiAdmin
     _enable_tools(unseeded_api, 'test', 'echo')
     assigned_response = unseeded_api.client.get('/api/admin/permissions/assignable-targets')
     assert assigned_response.status_code == 200
-    assert assigned_response.json() == {'connectors': [{'connector_id': 'test', 'display_name': 'Test Connector', 'icon_url': SHARED_ICON_URL}], 'capabilities': [{'connector_id': 'test', 'capability_kind': 'tool', 'capability_key': 'echo', 'display_name': 'Echo'}]}
+    assert assigned_response.json() == {
+        "connectors": [{
+            "connector_id": "test", "display_name": "Test Connector", "icon_url": SHARED_ICON_URL,
+            "direct_only": False, "exposure": {"revision": 0, "default_mode": "direct"},
+        }],
+        "capabilities": [{
+            "connector_id": "test", "capability_kind": "tool", "capability_key": "echo",
+            "display_name": "Echo", "description": "Echo",
+        }],
+    }
 
 def test_non_admin_cannot_manage_permissions() -> None:
     settings = APISettings(rest={'metrics_enabled': False}, admin_authentication={'mode': 'jwt', 'jwt_header_name': 'X-Forwarded-Access-Token', 'jwks_url': 'https://identity.example.com/.well-known/jwks.json', 'membership_claim': 'groups', 'required_membership': 'umbod-admins'}, connector_store={'type': 'inmemory'})
@@ -258,16 +252,14 @@ def test_permissions_remain_visible_through_recreated_app() -> None:
             async with second_app.router.lifespan_context(second_app), AsyncClient(
                 transport=ASGITransport(app=second_app), base_url="http://testserver",
             ) as second_client:
-                response = await second_client.get(
-                    '/api/admin/permissions/group-grants', params={'group_id': 'engineering'},
-                )
+                instance = first_api.group_instances['engineering']
+                response = await second_client.get(connector_grants_path(instance))
                 assert response.status_code == 200
                 assert response.json() == {
-                    'group_id': 'engineering', 'resource_kind': 'all',
-                    'grants': [{'resource': {
-                        'kind': 'connector_capability', 'connector_id': 'test',
-                        'capability_kind': 'tool', 'capability_key': 'echo',
-                    }, 'action': 'use'}],
+                    'group_id': 'engineering', 'target': {'kind': 'group', 'target_id': instance},
+                    'connectors': [], 'direct': [{
+                        'connector_id': 'test', 'capability_kind': 'tool', 'capability_key': 'echo',
+                    }],
                 }
 
         first_api.client.portal.call(read_recreated_group)

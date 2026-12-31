@@ -50,10 +50,9 @@ class FilesystemBeginUploadTool(Tool):
                 "Treat the whole returned URL as sensitive. Transfer raw bytes once, then call "
                 "filesystem_complete_upload. Never send MCP bearer credentials or follow redirects. "
                 "Compute local file size and SHA256 programmatically; do not reproduce file bytes in model output. "
-                "Beginning is not idempotent. After an uncertain S3 PUT, call filesystem_complete_upload with the same "
+                "Beginning is not idempotent. After an uncertain PUT, call filesystem_complete_upload with the same "
                 "upload ID to verify stored bytes; S3 session status stays pending until verification. Never blindly replay "
-                "the PUT or begin a replacement. For API capability transfers, inspect progress with an authenticated "
-                "HTTP GET to /api/filesystem/uploads/{upload_id} before replaying. "
+                "the PUT or begin a replacement. Never send the transfer token except in the specified PUT header. "
                 "Capability expiry does not imply session expiry. A process crash during API transfer leaves a conflict."
             ),
             parameters=BeginUploadCommand.model_json_schema(),
@@ -79,10 +78,11 @@ class FilesystemBeginUploadTool(Tool):
                 )
                 operation_completed()
                 instructions = await uploads.transfer_instructions(session)
-                if isinstance(instructions, UnavailableExternalTransfer) or not isinstance(session.delegated_transfer, ExternalTransfer):
+                transfer = session.mechanism
+                if isinstance(instructions, UnavailableExternalTransfer) or not isinstance(transfer, ExternalTransfer):
                     raise UploadExpired()
                 response = BeginUploadResult(
-                    upload_id=session.id, expires_at=session.delegated_transfer.expires_at,
+                    upload_id=session.id, expires_at=transfer.expires_at,
                     transfer=CapabilityTransfer(url=instructions.url, headers=instructions.headers),
                 )
                 return ToolResult(structured_content=response.model_dump(mode="json"))
@@ -120,7 +120,7 @@ class FilesystemCompleteUploadTool(Tool):
                 "view_url opens the authenticated Umbod browser view, not a public share, download, or MCP resource read. "
                 "Replay a known completed upload with the same upload ID to retrieve its persisted verified receipt "
                 "and file identity. Deleted files are not restored; deleted or legacy-unverified receipts cannot "
-                "provide a verified completion result. Inspect session progress before replaying an uncertain "
+                "provide a verified completion result. After an uncertain PUT, use this tool before retrying the "
                 "transfer or beginning another upload. Capability expiry does not imply session expiry; "
                 "complete an already staged upload with the same ID."
             ),
@@ -141,7 +141,7 @@ class FilesystemCompleteUploadTool(Tool):
             operation_completed()
             if not isinstance(result.receipt, VerifiedReceipt):
                 raise UploadReceiptUnavailable()
-            node = (await enrich_nodes(self._services.sharing(), caller, [result.node], self._services.access(), self._services.view_url))[0]
+            node = (await enrich_nodes(self._services, caller, [result.node]))[0]
             response = CompleteUploadResult(
                 node=node, size_bytes=result.receipt.size_bytes, sha256=result.receipt.sha256,
             )

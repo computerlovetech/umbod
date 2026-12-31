@@ -8,7 +8,7 @@
   import type { PageData } from './$types';
 
   let { data }: { data: PageData } = $props();
-  const state = new NamespaceManagementState(adminApi().namespaces, (): null => null);
+  const state = new NamespaceManagementState(adminApi().namespaces);
 
   $effect.pre(() => {
     const identity = data.accountIdentity ?? { kind: 'hidden' as const };

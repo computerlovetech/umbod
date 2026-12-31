@@ -1,7 +1,7 @@
 from asyncio import Lock
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from fastmcp.exceptions import ToolError
 from fastmcp.prompts.base import Prompt
@@ -18,6 +18,7 @@ from umbod.core.connectors.sdk.managed.tool_names import sdk_public_tool_name
 from umbod.core.permissions.runtime import ConnectorGrants
 from umbod.core.responses import ToolResponseMetadataFactory
 from umbod.core.tool_exposure import ExposureMode
+from umbod.mcp.connectors.invocation_route import invocation_route
 from umbod.mcp.tools.exposure import ProviderRouting
 from umbod.mcp.tools.gateway.search import ConnectorToolSearchCandidate
 
@@ -140,11 +141,15 @@ class ManagedSdkProvider(Provider):
         async with self._refresh:
             descriptors = await self._projection.read_capabilities()
             snapshot = self._build(descriptors)
+            previous = self._snapshot.uploads
+            if previous.matches(snapshot.uploads):
+                snapshot = replace(snapshot, uploads=previous)
             self._routing.replace_managed_direct(frozenset(
                 entry.permission_ref.connector_id for entry in descriptors if entry.direct_only
             ))
-            self._snapshot.uploads.retire()
             self._snapshot = snapshot
+            if snapshot.uploads is not previous:
+                previous.retire()
 
     def _visible_tools(self) -> tuple[tuple[str, SdkCapabilityDescriptor], ...]:
         grants = self._visibility.capture()
@@ -227,9 +232,8 @@ class ManagedSdkProvider(Provider):
         descriptor = self._snapshot.tools.get(tool_name)
         if descriptor is None or descriptor.direct_only:
             raise ToolError("SDK tool is not available")
-        ref = descriptor.permission_ref
-        route = self._routing.resolve(ref.connector_id, ref.capability_key).mode
-        if route == "direct":
+        route = invocation_route.get()
+        if route not in ("deferred", "code_mode"):
             raise ToolError("SDK tool is not available")
         return await self._tool(tool_name, descriptor, route).run(dict(arguments))
 

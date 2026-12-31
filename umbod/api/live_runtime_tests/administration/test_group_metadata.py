@@ -3,6 +3,7 @@ from uuid import uuid4
 
 from live_runtime_tests.support.deletion import delete_group, workspace_client
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
+from live_runtime_tests.support.group_target import GroupTarget, group_target
 
 pytestmark = pytest.mark.live_signed_identity
 
@@ -18,11 +19,9 @@ def test_group_metadata_roundtrip_preserves_identity_permissions_and_registratio
         })
         assert registered.status_code == 204, registered.text
         try:
-            grants_path = "/api/admin/permissions/group-grants"
-            query = {"group_id": group_id}
-            permissions = client.get(grants_path, params=query)
-            assert permissions.status_code == 200, permissions.text
-            assert permissions.json() == {"group_id": group_id, "resource_kind": "all", "grants": []}
+            target = group_target(client, group_id)
+            permissions = target.connectors(client)
+            assert permissions == {**target.identity, "connectors": [], "direct": []}
             updated = client.put(groups_path, json={
                 "group_id": group_id, "label": "Engineering team", "description": "Builds Umbod",
                 "expected_revision": 1,
@@ -42,10 +41,8 @@ def test_group_metadata_roundtrip_preserves_identity_permissions_and_registratio
             assert duplicate.status_code == 204, duplicate.text
             catalogue = client.get(groups_path)
             assert catalogue.status_code == 200, catalogue.text
-            assert expected in catalogue.json()["groups"]
-            unchanged_permissions = client.get(grants_path, params=query)
-            assert unchanged_permissions.status_code == 200, unchanged_permissions.text
-            assert unchanged_permissions.json() == permissions.json()
+            assert {**expected, "instance_id": target.instance_id} in catalogue.json()["groups"]
+            assert target.connectors(client) == permissions
         finally:
             delete_group(client, group_id)
 
@@ -66,8 +63,7 @@ def test_group_metadata_update_rejects_untrusted_cookie_mutation(
             assert rejected.status_code == 403, rejected.text
             catalogue = client.get(groups_path)
             assert catalogue.status_code == 200, catalogue.text
-            assert {
-                "group_id": group_id, "label": group_id, "description": "", "revision": 1,
-            } in catalogue.json()["groups"]
+            target = GroupTarget.select(catalogue, group_id)
+            assert {**target.membership, "label": group_id, "description": "", "revision": 1} in catalogue.json()["groups"]
         finally:
             delete_group(client, group_id)

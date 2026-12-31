@@ -11,10 +11,12 @@ from fastmcp import Client
 
 from live_runtime_tests.support.deletion import assert_browser_receipt, delete_group, delete_namespace, prepare_mapping_reset
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
+from live_runtime_tests.support.group_target import GroupTarget
 from live_runtime_tests.support.filesystem.contracts import FILESYSTEM, checked_summary, tool_payload, wait_for_filesystem_tools
 from live_runtime_tests.support.filesystem.homes import NAMESPACE_ADMIN, caller_namespaces
 from live_runtime_tests.support.mcp import checked, mcp_client, proxy_token
 from live_runtime_tests.support.provider_group_mappings import MAPPINGS, restore_mappings
+from live_runtime_tests.support.user_grants import observed_user_id
 
 pytestmark = pytest.mark.live_unmapped_identity
 
@@ -39,12 +41,33 @@ def prepare_membership_namespaces(
         if group_id not in registered:
             checked(admin.post(GROUPS, json={"group_id": group_id}), 204)
             resources.callback(delete_group, admin, group_id)
-        namespace = checked(admin.post(NAMESPACE_ADMIN, json={
-            "name": f"provider-{test_id}-{group_id}", "groups": [{"group_id": group_id, "access": "read"}],
-        }), 201)
+    catalogue = admin.get(GROUPS)
+    for group_id in group_ids:
+        target = GroupTarget.select(catalogue, group_id)
+        namespace = checked(admin.post(NAMESPACE_ADMIN, json={"name": f"provider-{test_id}-{group_id}"}), 201)
         resources.callback(delete_namespace, admin, namespace["id"])
+        target.set_namespace_access(admin, namespace, "read")
         roots[group_id] = namespace["root_node_id"]
     return roots
+
+
+async def prepare_user_namespace(
+    resources: ExitStack, admin: httpx2.Client, member: httpx2.Client, test_id: str,
+) -> str:
+    user_id = await observed_user_id(admin, member, "Kind Member")
+    namespace = checked(admin.post(NAMESPACE_ADMIN, json={"name": f"user-{test_id}"}), 201)
+    resources.callback(delete_namespace, admin, namespace["id"])
+    path = f"/api/admin/permissions/targets/user/{user_id}/filesystem-grants"
+    state = checked(admin.get(path))
+    assert all(row["direct"] == "none" for row in state["namespaces"])
+    saved = checked(admin.put(path, json={
+        "expected_etag": state["etag"], "enabled": True, "node_shares_enabled": True,
+        "direct": [{"namespace_id": namespace["id"], "access": "read"}],
+    }))
+    resources.callback(lambda: checked(admin.put(path, json={
+        "expected_etag": saved["etag"], "enabled": True, "node_shares_enabled": True, "direct": [],
+    })))
+    return namespace["root_node_id"]
 
 
 async def assert_membership_access(
@@ -69,11 +92,15 @@ async def assert_membership_access(
 
     for root in denied_roots:
         assert rest.get(f"{FILESYSTEM}/nodes/{root}").status_code == 403
-        denied = await mcp.call_tool("filesystem_browse", {
-            "operation": "stat", "target": {"type": "node", "node_id": root},
-        }, raise_on_error=False)
-        assert denied.is_error
-        assert "filesystem_permission_denied" in denied.content[0].text
+        await assert_stat_denied(mcp, root)
+
+
+async def assert_stat_denied(mcp: Client[Any], root: str) -> None:
+    denied = await mcp.call_tool("filesystem_browse", {
+        "operation": "stat", "target": {"type": "node", "node_id": root},
+    }, raise_on_error=False)
+    assert denied.is_error
+    assert "filesystem_permission_denied" in denied.content[0].text
 
 
 def mapping(external_value: str, group_id: str) -> dict[str, str]:
@@ -237,7 +264,9 @@ async def test_public_mcp_oauth_applies_only_the_explicitly_selected_groups(
         resources.callback(restore_mappings, admin, original, saved["revision"])
         assert saved["mappings"] == mappings
         assert checked(admin.get(MAPPINGS)) == saved
-        assert set(roots.values()) <= {namespace["root_node_id"] for namespace in caller_namespaces(member)}
+        user_root = await prepare_user_namespace(resources, admin, member, test_id)
+        assert {*roots.values(), user_root} <= {namespace["root_node_id"] for namespace in caller_namespaces(member)}
+        assert checked_summary(member.get(f"{FILESYSTEM}/nodes/{user_root}"), 200)["permissions"]["can_read"] is True
 
         token = proxy_token(url, member_bearer, identity, selected_groups=selected_groups)
         async with mcp_client(url, token) as client:
@@ -245,3 +274,5 @@ async def test_public_mcp_oauth_applies_only_the_explicitly_selected_groups(
             namespaces = tool_payload(await client.call_tool("filesystem_browse", {"operation": "namespaces"}))
             visible_roots = {namespace["root_node_id"] for namespace in namespaces["result"]["namespaces"]}
             assert visible_roots.intersection(roots.values()) == {roots[group_id] for group_id in selected_groups}
+            assert user_root not in visible_roots
+            await assert_stat_denied(client, user_root)

@@ -1,3 +1,5 @@
+from umbod.core.group_grants.models import GrantName
+from umbod.core.identity import UuidHex
 from umbod.core.groups.stores.schema import (
     GROUP_ID as GROUP_ID,
     GROUP_IDENTITY as GROUP_IDENTITY,
@@ -15,6 +17,7 @@ from umbod.proxies import Model
 from umbod.core.persistence.query import (
     Field,
     Fields,
+    IntegerCodec,
     KeyCodec,
     RowCodec,
     Table,
@@ -37,23 +40,25 @@ class GroupConnectorPermissionKey(Model):
     connector_id: str
 
 
-class GroupCapabilityPermissionRecord(Model):
-    model_config = ConfigDict(extra="forbid", frozen=True)
+class CapabilityRecipient(Model):
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
-    group_id: str
+    target_kind: GrantName
+    target_id: str
+
+
+class CapabilityPermissionKey(CapabilityRecipient):
     connector_id: str
     capability_kind: str
     capability_key: str
-    grant_id: str = ModelField(pattern=r"^[0-9a-f]{32}$")
 
 
-class GroupCapabilityPermissionKey(Model):
-    model_config = ConfigDict(extra="forbid", frozen=True)
+class CapabilityPermissionRecord(CapabilityPermissionKey):
+    grant_id: UuidHex
 
-    group_id: str
-    connector_id: str
-    capability_kind: str
-    capability_key: str
+
+class CapabilityRevisionRecord(CapabilityRecipient):
+    revision: int = ModelField(gt=0)
 
 
 class ConnectorIdResult(Model):
@@ -100,24 +105,28 @@ CONNECTOR_ID_PROJECTION = Fields(
     ),
 )
 
-CAPABILITY_PERMISSION_IDENTITY = TableIdentity("mcp_group_capability_permissions")
-CAPABILITY_PERMISSION_GROUP_ID = Field[GroupCapabilityPermissionRecord, str](
-    CAPABILITY_PERMISSION_IDENTITY, "group_id", TextCodec()
+CAPABILITY_PERMISSION_IDENTITY = TableIdentity("mcp_capability_grants")
+CAPABILITY_PERMISSION_TARGET_KIND = Field[CapabilityPermissionRecord, str](
+    CAPABILITY_PERMISSION_IDENTITY, "target_kind", TextCodec()
 )
-CAPABILITY_PERMISSION_CONNECTOR_ID = Field[GroupCapabilityPermissionRecord, str](
+CAPABILITY_PERMISSION_TARGET_ID = Field[CapabilityPermissionRecord, str](
+    CAPABILITY_PERMISSION_IDENTITY, "target_id", TextCodec()
+)
+CAPABILITY_PERMISSION_CONNECTOR_ID = Field[CapabilityPermissionRecord, str](
     CAPABILITY_PERMISSION_IDENTITY, "connector_id", TextCodec()
 )
-CAPABILITY_PERMISSION_KIND = Field[GroupCapabilityPermissionRecord, str](
+CAPABILITY_PERMISSION_KIND = Field[CapabilityPermissionRecord, str](
     CAPABILITY_PERMISSION_IDENTITY, "capability_kind", TextCodec()
 )
-CAPABILITY_PERMISSION_KEY = Field[GroupCapabilityPermissionRecord, str](
+CAPABILITY_PERMISSION_KEY = Field[CapabilityPermissionRecord, str](
     CAPABILITY_PERMISSION_IDENTITY, "capability_key", TextCodec()
 )
-_GRANT_ID = Field[GroupCapabilityPermissionRecord, str](CAPABILITY_PERMISSION_IDENTITY, "grant_id", TextCodec())
+_GRANT_ID = Field[CapabilityPermissionRecord, str](CAPABILITY_PERMISSION_IDENTITY, "grant_id", TextCodec())
 _CAPABILITY_PERMISSION_FIELDS = cast(
-    tuple[Field[GroupCapabilityPermissionRecord, object], ...],
+    tuple[Field[CapabilityPermissionRecord, object], ...],
     (
-        CAPABILITY_PERMISSION_GROUP_ID,
+        CAPABILITY_PERMISSION_TARGET_KIND,
+        CAPABILITY_PERMISSION_TARGET_ID,
         CAPABILITY_PERMISSION_CONNECTOR_ID,
         CAPABILITY_PERMISSION_KIND,
         CAPABILITY_PERMISSION_KEY,
@@ -125,24 +134,39 @@ _CAPABILITY_PERMISSION_FIELDS = cast(
 )
 CAPABILITY_PERMISSION_TABLE = Table(
     CAPABILITY_PERMISSION_IDENTITY,
-    RowCodec(GroupCapabilityPermissionRecord, (*_CAPABILITY_PERMISSION_FIELDS, _GRANT_ID)),
-    KeyCodec(GroupCapabilityPermissionKey, _CAPABILITY_PERMISSION_FIELDS),
+    RowCodec(CapabilityPermissionRecord, (*_CAPABILITY_PERMISSION_FIELDS, _GRANT_ID)),
+    KeyCodec(CapabilityPermissionKey, _CAPABILITY_PERMISSION_FIELDS),
 )
-CAPABILITY_PERMISSION_GROUP_ID_PROJECTION = Fields(
-    GroupIdResult,
-    cast(
-        tuple[Field[GroupCapabilityPermissionRecord, object], ...],
-        (CAPABILITY_PERMISSION_GROUP_ID,),
-    ),
+CAPABILITY_RECIPIENT_PROJECTION = Fields(
+    CapabilityRecipient,
+    _CAPABILITY_PERMISSION_FIELDS[:2],
 )
 CONNECTOR_CAPABILITY_PROJECTION = Fields(
     ConnectorCapabilityResult,
     cast(
-        tuple[Field[GroupCapabilityPermissionRecord, object], ...],
+        tuple[Field[CapabilityPermissionRecord, object], ...],
         (
             CAPABILITY_PERMISSION_CONNECTOR_ID,
             CAPABILITY_PERMISSION_KIND,
             CAPABILITY_PERMISSION_KEY,
         ),
     ),
+)
+
+CAPABILITY_REVISION_IDENTITY = TableIdentity("mcp_capability_grant_revisions")
+CAPABILITY_REVISION_TARGET_KIND = Field[CapabilityRevisionRecord, str](
+    CAPABILITY_REVISION_IDENTITY, "target_kind", TextCodec()
+)
+CAPABILITY_REVISION_TARGET_ID = Field[CapabilityRevisionRecord, str](
+    CAPABILITY_REVISION_IDENTITY, "target_id", TextCodec()
+)
+_REVISION = Field[CapabilityRevisionRecord, int](CAPABILITY_REVISION_IDENTITY, "revision", IntegerCodec())
+_REVISION_KEY_FIELDS = cast(
+    tuple[Field[CapabilityRevisionRecord, object], ...],
+    (CAPABILITY_REVISION_TARGET_KIND, CAPABILITY_REVISION_TARGET_ID),
+)
+CAPABILITY_REVISION_TABLE = Table(
+    CAPABILITY_REVISION_IDENTITY,
+    RowCodec(CapabilityRevisionRecord, (*_REVISION_KEY_FIELDS, _REVISION)),
+    KeyCodec(CapabilityRecipient, _REVISION_KEY_FIELDS),
 )

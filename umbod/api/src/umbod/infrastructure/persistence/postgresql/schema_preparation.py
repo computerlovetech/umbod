@@ -7,6 +7,8 @@ from umbod.core.filesystem.stores.namespaces import adopt_existing_homes
 from umbod.infrastructure.persistence.group_reconciliation import (
     reconcile_group_catalogue,
 )
+from umbod.core.persistence.runtime import PersistenceStartupError
+from umbod.infrastructure.persistence.migrations.agent_identities import upgraded_agent_metadata
 from umbod.infrastructure.persistence.migrations import (
     Migration,
     Revision,
@@ -23,6 +25,12 @@ from umbod.infrastructure.persistence.postgresql.baseline import (
 )
 from umbod.infrastructure.persistence.postgresql.baseline_ddl import create_table
 from umbod.infrastructure.persistence.postgresql.database import PostgreSQLDatabase
+from umbod.infrastructure.persistence.postgresql.skill_grants import migrate_skill_grants
+from umbod.infrastructure.persistence.postgresql.grant_targets import (
+    migrate_grant_scopes,
+    migrate_grant_targets,
+    validate_grant_tables,
+)
 from umbod.infrastructure.persistence.postgresql.sdk_connectors import migrate_sdk_connectors
 from umbod.infrastructure.persistence.postgresql.migrations import (
     PostgreSQLMigrationHistory,
@@ -41,6 +49,10 @@ POSTGRESQL_REVISIONS: tuple[Revision, ...] = (
     Revision(version=10, name="postgresql_sdk_connectors"),
     Revision(version=11, name="postgresql_messaging_webhooks"),
     Revision(version=12, name="postgresql_filesystem_directory_boundaries"),
+    Revision(version=13, name="postgresql_agent_identities"),
+    Revision(version=14, name="postgresql_grant_targets"),
+    Revision(version=15, name="postgresql_skill_grants"),
+    Revision(version=16, name="postgresql_grant_scopes"),
 )
 _FILESYSTEM_PARENT_HASH = ApplicationIndex(
     "__umbod_filesystem_parent_hash", "filesystem_nodes", ("parent_id",), False
@@ -168,6 +180,37 @@ V12_BOUNDARIES = (
 )
 
 
+V13_AGENT_GRANTS = (
+    "agent_connector_grants",
+    sql.SQL(
+        '"agent_id" TEXT COLLATE pg_catalog."C" NOT NULL, '
+        '"revision" BIGINT NOT NULL, "direct" TEXT COLLATE pg_catalog."C" NOT NULL, '
+        'CONSTRAINT "__umbod_pk_841f23f21e96af0ba0c69e0f626220cd" PRIMARY KEY ("agent_id")'
+    ),
+)
+
+
+async def _migrate_agents(connection: AsyncConnection[DictRow], schema: str) -> None:
+    credentials = sql.Identifier(schema, "agent_credentials")
+    reservations = sql.Identifier(schema, "mcp_permission_group_instance_reservations")
+    await connection.execute(create_table(schema, *V13_AGENT_GRANTS))
+    cursor = await connection.execute(sql.SQL(
+        "SELECT agent_id, metadata, group_instance_id, digest, removed FROM {} FOR UPDATE"
+    ).format(credentials))
+    for row in await cursor.fetchall():
+        metadata = upgraded_agent_metadata(**row)
+        updated = await connection.execute(
+            sql.SQL("UPDATE {} SET metadata = %s WHERE agent_id = %s").format(credentials),
+            (metadata, row["agent_id"]),
+        )
+        if updated.rowcount != 1:
+            raise PersistenceStartupError("Incomplete agent identity migration")
+    await connection.execute(sql.SQL(
+        "INSERT INTO {} (instance_id) SELECT group_instance_id FROM {} ON CONFLICT DO NOTHING"
+    ).format(reservations, credentials))
+    await connection.execute(sql.SQL("ALTER TABLE {} DROP COLUMN group_instance_id").format(credentials))
+
+
 async def _create_boundaries(connection: AsyncConnection[DictRow], schema: str) -> None:
     await connection.execute(create_table(schema, *V12_BOUNDARIES))
 
@@ -229,7 +272,7 @@ async def _create_subscription_grants(
 
 
 def postgresql_migrations(connection: AsyncConnection[DictRow], schema: str) -> tuple[Migration, ...]:
-    baseline, filesystem_lookup, subscriptions, setups, catalogue, reviews, actions, installed, grant_ids, sdk, webhooks, boundaries = POSTGRESQL_REVISIONS
+    baseline, filesystem_lookup, subscriptions, setups, catalogue, reviews, actions, installed, grant_ids, sdk, webhooks, boundaries, agents, targets, skills, scopes = POSTGRESQL_REVISIONS
     return (
         Migration(
             baseline, partial(ensure_baseline, connection, schema, create=True)
@@ -257,6 +300,10 @@ def postgresql_migrations(connection: AsyncConnection[DictRow], schema: str) -> 
         Migration(sdk, partial(migrate_sdk_connectors, connection, schema)),
         Migration(webhooks, partial(_create_webhooks, connection, schema)),
         Migration(boundaries, partial(_create_boundaries, connection, schema)),
+        Migration(agents, partial(_migrate_agents, connection, schema)),
+        Migration(targets, partial(migrate_grant_targets, connection, schema)),
+        Migration(skills, partial(migrate_skill_grants, connection, schema)),
+        Migration(scopes, partial(migrate_grant_scopes, connection, schema)),
     )
 
 
@@ -280,6 +327,8 @@ async def migrate_postgresql_schema(
         await check_grant_key(connection, schema, "sdk_installed_connectors", ["name", "directory"])
         await ensure_index(connection, schema, _REVIEW_TARGET, method="btree", create=False)
         await check_grant_key(connection, schema, V12_BOUNDARIES[0], ["node_id"])
+        await check_grant_key(connection, schema, "agent_credentials", ["agent_id"])
+        await validate_grant_tables(connection, schema, revision=16)
         await check_grant_key(connection, schema, _WEBHOOK_EXPIRY.table, ["address"])
         await ensure_index(connection, schema, _WEBHOOK_EXPIRY, method="btree", create=False)
         if setups not in applied:

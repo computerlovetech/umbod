@@ -8,6 +8,7 @@ from umbod.core.filesystem import NodeKind, Ownership, Principal, PrincipalType,
 from tests.umbod.core.filesystem.test_authorized_content import caller
 from umbod.core.filesystem.authorization import VerifiedIdentityResolver
 from umbod.core.filesystem.uploads import SystemUploadClock
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.infrastructure import InMemoryContentConfig, create_content_driver, create_filesystem_uploads
 from umbod.core.filesystem.namespace import ROOT_ID
 from umbod.core.filesystem.namespaces import (
@@ -112,6 +113,6 @@ async def test_approval_rechecks_stored_facts_even_at_identical_revisions(
 
     changed = await registry.list()
     async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-        result = await delete_prepared_namespace_in_session(session, target, "issuer")
+        result = await delete_prepared_namespace_in_session(session, target, "issuer", registry=DEFAULT_TARGET_REGISTRY)
         assert result == NamespaceDeletionRejection(code=code)
     assert await registry.list() == changed

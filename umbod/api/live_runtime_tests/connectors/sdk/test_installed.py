@@ -11,6 +11,7 @@ from fastmcp import Client
 
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.greeter import Greeter
+from live_runtime_tests.support.group_target import GroupTarget
 from live_runtime_tests.support.mcp import checked, mcp_client, proxy_token
 from live_runtime_tests.support.sdk import (
     CATALOG, CREATE, INVENTORY, SAVE, SUBMIT, VALIDATE, authoring, configuration_changes,
@@ -168,14 +169,21 @@ async def test_installed_rollout_requires_review_and_withdraws_on_omission(runti
             mcp_client(url, proxy_token(url, bearer, identity)) as consumer,
             mcp_client(admin_url, proxy_token(admin_url, bearer, identity)) as author,
         ):
-            installed_access = Greeter(connector_id, consumer)
+            grants = await author.call_tool("admin_inspect", {"request": {
+                "operation": "read_group_grants", "group_id": "admin",
+            }})
+            assert grants.structured_content is not None
+            target = GroupTarget("admin", grants.structured_content["result"]["result"]["instance_id"])
+            if generation > 1:
+                assert target.instance_id == baseline["instance_id"]
+            installed_access = Greeter(connector_id, consumer, target)
             tool = installed_access.tool
             if generation == 3:
                 assert not rows
                 assert tool not in {item.name for item in await consumer.list_tools()}
                 denied = await consumer.call_tool(tool, {}, raise_on_error=False)
                 assert denied.is_error and not denied.structured_content
-                authored = Greeter(baseline["authored"], consumer)
+                authored = Greeter(baseline["authored"], consumer, target)
                 _assert_status(api, authored.identifier, "published")
                 await authored.wait_direct()
                 assert (await consumer.call_tool(authored.tool, {})).structured_content == {"result": "Stored B default"}
@@ -198,8 +206,8 @@ async def test_installed_rollout_requires_review_and_withdraws_on_omission(runti
                 with authoring(api):
                     baseline = await _submit(author, bundle)
                 assert baseline["authored"] != connector_id
-                baseline.update(connector_id=connector_id, active_revision_id=status["active_revision_id"])
-                authored = Greeter(baseline["authored"], consumer)
+                baseline.update(connector_id=connector_id, active_revision_id=status["active_revision_id"], instance_id=target.instance_id)
+                authored = Greeter(baseline["authored"], consumer, target)
                 for access in (installed_access, authored):
                     _publish(api, access.identifier)
                     await access.enable(api, author)
@@ -208,7 +216,7 @@ async def test_installed_rollout_requires_review_and_withdraws_on_omission(runti
                 await asyncio.to_thread(receipt.write_text, json.dumps(baseline), encoding="utf-8")
             else:
                 assert status["published"] and status["active_revision_id"] == baseline["active_revision_id"]
-                authored = Greeter(baseline["authored"], consumer)
+                authored = Greeter(baseline["authored"], consumer, target)
                 for access in (installed_access, authored):
                     await access.wait_direct()
                     _assert_status(api, access.identifier, "published")

@@ -31,6 +31,7 @@ from umbod.core.persistence import Database
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
+from .test_grants import verified_identity as verified_identity
 from tests.umbod.mcp.administrator.application_support import (
     application,
     application_settings,
@@ -54,10 +55,17 @@ UPDATE = {
     "description": "",
 }
 DELETE = {"operation": "delete_group", "group_id": GROUP_ID, "expected_revision": 1}
-ASSIGN_NAMESPACE = {
-    "operation": "create_namespace",
-    "namespace": {"name": "Ops", "groups": [{"group_id": GROUP_ID, "access": "read"}]},
-}
+
+
+async def _assign_namespace(client: Client[Any]) -> None:
+    result = await client.call_tool("admin_inspect", {"request": {"operation": "read_group_grants", "group_id": GROUP_ID}})
+    instance_id = result.structured_content["result"]["result"]["instance_id"]
+    await client.call_tool("admin_apply", {"request": {
+        "operation": "create_namespace",
+        "namespace": {"name": "Ops", "access_changes": [
+            {"group_id": GROUP_ID, "instance_id": instance_id, "access": "read"},
+        ]},
+    }})
 
 
 async def provision_operations_tools(database: Database) -> None:
@@ -133,34 +141,20 @@ async def test_create_group_registers_exact_id_without_grants(
         application(settings, telemetry) as app,
         Client(transport(app, settings.mcp.test_bearer_token)) as client,
     ):
-        created = await client.call_tool("admin_apply", {"request": CREATE})
-        grants = await client.call_tool(
-            "admin_inspect",
-            {"request": {"operation": "read_group_permissions", "group_id": GROUP_ID}},
-        )
-        assert await groups(client) == [
-            {
-                "group_id": GROUP_ID,
-                "label": "Operations",
-                "description": "Read-only tools",
-                "revision": 1,
-            }
-        ]
-    assert created.structured_content == {
-        "result": {
-            "operation": "create_group",
-            "result": {
-                "group_id": GROUP_ID,
-                "label": "Operations",
-                "description": "Read-only tools",
-                "revision": 1,
-            },
-        }
-    }
+        exact = " ops / B+C "
+        read = {"request": {"operation": "read_group_grants", "group_id": exact}}
+        missing = await client.call_tool("admin_inspect", read, raise_on_error=False)
+        assert missing.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "group_not_found"
+        created = await client.call_tool("admin_apply", {"request": {**CREATE, "group_id": exact}})
+        grants = await client.call_tool("admin_inspect", read)
+        identity = grants.structured_content["result"]["result"]["instance_id"]
+        metadata = {"group_id": exact, "label": "Operations", "description": "Read-only tools", "revision": 1}
+        assert await groups(client) == [metadata]
+    assert created.structured_content == {"result": {"operation": "create_group", "result": metadata}}
     assert grants.structured_content == {
         "result": {
-            "operation": "read_group_permissions",
-            "result": {"group_id": GROUP_ID, "connector_ids": [], "capabilities": []},
+            "operation": "read_group_grants",
+            "result": {"group_id": exact, "instance_id": identity, "resource_kind": "all", "grants": []},
         }
     }
 
@@ -195,46 +189,27 @@ async def test_operations_group_receives_only_selected_read_tool_grants(
             "inspect": "",
         }
         await client.call_tool("admin_apply", {"request": CREATE})
-        await client.call_tool(
-            "admin_apply",
-            {
-                "request": {
-                    "operation": "update_group_permissions",
-                    "group_id": GROUP_ID,
-                    "capabilities": [
-                        {
-                            "capability": {
-                                "connector_id": target["connector_id"],
-                                "capability_kind": "tool",
-                                "capability_key": target["capability_key"],
-                            },
-                            "permission_status": "enabled",
-                        }
-                        for target in capabilities
-                        if target["read_only_hint"] is True
-                    ],
+        read = {"request": {"operation": "read_group_grants", "group_id": GROUP_ID}}
+        registration = await client.call_tool("admin_inspect", read)
+        identity = registration.structured_content["result"]["result"]["instance_id"]
+        await client.call_tool("admin_apply", {"request": UPDATE})
+        await client.call_tool("admin_apply", {"request": {
+            "operation": "patch_group_grant", "group_id": GROUP_ID, "instance_id": identity,
+            "patch": {"operation": "patch_connectors", "capabilities": [
+                {
+                    "connector_id": target["connector_id"], "capability_kind": "tool",
+                    "capability_key": target["capability_key"], "permission_status": "enabled",
                 }
-            },
-        )
-        grants = await client.call_tool(
-            "admin_inspect",
-            {"request": {"operation": "read_group_permissions", "group_id": GROUP_ID}},
-        )
-    assert grants.structured_content == {
-        "result": {
-            "operation": "read_group_permissions",
-            "result": {
-                "group_id": GROUP_ID,
-                "connector_ids": [],
-                "capabilities": [
-                    {
-                        "connector_id": "operations",
-                        "capability_kind": "tool",
-                        "capability_key": "read_logs",
-                    },
-                ],
-            },
-        }
+                for target in capabilities if target["read_only_hint"] is True
+            ]},
+        }})
+        grants = await client.call_tool("admin_inspect", read)
+    assert grants.structured_content["result"]["result"] == {
+        "group_id": GROUP_ID, "instance_id": identity, "resource_kind": "all",
+        "grants": [{"action": "use", "resource": {
+            "kind": "connector_capability", "connector_id": "operations",
+            "capability_kind": "tool", "capability_key": "read_logs",
+        }}],
     }
 
 
@@ -363,6 +338,7 @@ async def test_delete_group_requires_explicit_human_confirmation(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("verified_identity")
 async def test_group_in_use_is_rejected_without_prompting(
     telemetry: McpTelemetryDependencies,
 ) -> None:
@@ -386,7 +362,7 @@ async def test_group_in_use_is_rejected_without_prompting(
         ) as client,
     ):
         await client.call_tool("admin_apply", {"request": CREATE})
-        await client.call_tool("admin_apply", {"request": ASSIGN_NAMESPACE})
+        await _assign_namespace(client)
         rejected = await client.call_tool(
             "admin_apply", {"request": DELETE}, raise_on_error=False
         )
@@ -400,11 +376,12 @@ async def test_group_in_use_is_rejected_without_prompting(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(("change", "code", "revision"), [
-    (UPDATE, "group_revision_conflict", 2),
-    (ASSIGN_NAMESPACE, "group_in_use", 1),
+    ("rename", "group_revision_conflict", 2),
+    ("assign", "group_in_use", 1),
 ])
+@pytest.mark.usefixtures("verified_identity")
 async def test_group_changed_during_elicitation_cannot_be_deleted(
-    telemetry: McpTelemetryDependencies, change: dict[str, object], code: str, revision: int,
+    telemetry: McpTelemetryDependencies, change: str, code: str, revision: int,
 ) -> None:
     settings = application_settings()
     settings.oidc.issuer_url = "https://issuer.example.test"
@@ -413,7 +390,10 @@ async def test_group_changed_during_elicitation_cannot_be_deleted(
             await observer.call_tool("admin_apply", {"request": CREATE})
 
             async def change_group(*args: object) -> dict[str, bool]:
-                await observer.call_tool("admin_apply", {"request": change})
+                if change == "assign":
+                    await _assign_namespace(observer)
+                else:
+                    await observer.call_tool("admin_apply", {"request": UPDATE})
                 return {"value": True}
 
             async with Client(

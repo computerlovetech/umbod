@@ -13,7 +13,7 @@ from umbod.core.filesystem.authorization import (
 )
 from tests.support.filesystem.group_sharing import sharing_node
 from umbod.core.filesystem.sharing import FilesystemSharing, SharingService
-from umbod.core.filesystem.sharing.ports import SharingSession
+from umbod.core.filesystem.sharing.ports import SummarySession
 from umbod.core.groups.models import Group
 from tests.support.filesystem.group_sharing import InMemorySharingTransactions, SharingGroups
 from tests.umbod.core.filesystem.test_authorized_content import caller
@@ -47,9 +47,9 @@ class CountingTransactions(InMemorySharingTransactions):
         self.entries = 0
 
     @asynccontextmanager
-    async def transaction(self) -> AsyncIterator[SharingSession]:
+    async def read(self) -> AsyncIterator[SummarySession]:
         self.entries += 1
-        async with super().transaction() as session:
+        async with super().read() as session:
             yield session
 
 

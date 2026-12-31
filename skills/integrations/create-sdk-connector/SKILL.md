@@ -20,7 +20,7 @@ Prepare an SDK connector revision for the requested business actions.
 
 - R1: Use the live Umbod guide, not cached SDK instructions.
 - R2: Leave secrets to browser setup. Never request them in chat.
-- R3: Get separate approval for publication, access changes and live actions.
+- R3: Get separate approval for publication, group creation, access changes and live actions. Use the live guide’s inspected registration for grants and overrides, never a group name alone. If registration changes or a save is uncertain, inspect group grants and connector configuration again. Never replay a change against a recreated group.
 
 ## Workflow
 

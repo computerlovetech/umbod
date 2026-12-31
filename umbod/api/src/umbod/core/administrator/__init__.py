@@ -1,10 +1,8 @@
 from .access import AdministratorAccess, AdministratorAccessDenied
-from .grants.changes import AdministratorGrantChanges
 from .models import (
     ConnectorInventoryEntry,
     ObservedUserMatches,
     ObservedUserSummary,
-    PatchGroupPermissions,
     SearchObservedUsers,
 )
 from .operations import (
@@ -19,12 +17,10 @@ __all__ = [
     "AdministratorAccessDenied",
     "AdministratorChanges",
     "AdministratorDiscovery",
-    "AdministratorGrantChanges",
     "AdministratorInspection",
     "ConnectorInventory",
     "ConnectorInventoryEntry",
     "ObservedUserMatches",
     "ObservedUserSummary",
-    "PatchGroupPermissions",
     "SearchObservedUsers",
 ]

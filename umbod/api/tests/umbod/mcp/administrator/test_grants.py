@@ -11,6 +11,7 @@ from mcp.types import Tool
 from tests.support.skill_grant_persistence import publish_skills, register_skill_group
 from tests.support.skill_snapshot_persistence import configure_skill_source
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.permissions.stores.schema import CONNECTOR_PERMISSION_TABLE, GroupConnectorPermissionRecord
 from umbod.core.persistence import Database, InsertCommand, TransactionMode
 from umbod.core.skills.snapshot_store import DatabaseSkillSnapshotStore
@@ -49,6 +50,12 @@ async def _register(database: Database) -> None:
     await register_skill_group(database, GROUP)
 
 
+def _connector_change(instance_id: str, connector_id: str, status: str) -> dict[str, Any]:
+    return _write(instance_id, operation="patch_connectors", connectors=[
+        {"connector_id": connector_id, "permission_status": status},
+    ])
+
+
 def _write(instance_id: str, **patch: object) -> dict[str, Any]:
     return {"request": {"operation": "patch_group_grant", "group_id": GROUP, "instance_id": instance_id, "patch": patch}}
 
@@ -68,7 +75,7 @@ async def test_empty_selection_returns_identity_for_exact_skill_grant_and_revoke
     async def provision(database: Database) -> None:
         await _register(database)
         source = await configure_skill_source(database)
-        await publish_skills(DatabaseSkillSnapshotStore(database), source, "private skill instructions", "review")
+        await publish_skills(DatabaseSkillSnapshotStore(database, registry=DEFAULT_TARGET_REGISTRY), source, "private skill instructions", "review")
         resource["source_id"] = str(source.id)
 
     async with application(settings, telemetry, provision=provision) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
@@ -103,9 +110,9 @@ async def test_stale_managed_grant_can_only_be_revoked(telemetry: McpTelemetryDe
         before = await _snapshot(client)
         identity = before["instance_id"]
         assert before["grants"] == [{"resource": resource, "action": "access"}]
-        await client.call_tool("admin_apply", _write(identity, operation="revoke", resource=resource, action="access"))
+        await client.call_tool("admin_apply", _connector_change(identity, connector_id, "disabled"))
         assert (await _snapshot(client))["grants"] == []
-        grant = _write(identity, operation="grant", resource=resource, action="access")
+        grant = _connector_change(identity, connector_id, "enabled")
         rejected = await client.call_tool("admin_apply", grant, raise_on_error=False)
         assert rejected.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "unsupported_resource_kind"
         assert (await _snapshot(client))["grants"] == []
@@ -115,7 +122,7 @@ async def test_stale_managed_grant_can_only_be_revoked(telemetry: McpTelemetryDe
 async def test_missing_group_has_no_identity_and_patch_does_not_register_it(telemetry: McpTelemetryDependencies) -> None:
     settings = application_settings()
     async with application(settings, telemetry) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
-        patch = _write(uuid4().hex, operation="revoke", resource=CONNECTOR, action="access")
+        patch = _connector_change(uuid4().hex, "reports", "disabled")
         rejected = await client.call_tool("admin_apply", patch, raise_on_error=False)
         missing = await client.call_tool("admin_inspect", READ, raise_on_error=False)
     assert rejected.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "group_instance_changed"
@@ -173,16 +180,14 @@ async def test_exposure_failure_rolls_back_batch_grants(
 
 
 @pytest.mark.asyncio
-async def test_mixed_managed_wildcard_rejects_both_group_patch_operations(telemetry: McpTelemetryDependencies) -> None:
+async def test_mixed_managed_wildcard_rejects_entire_batch(telemetry: McpTelemetryDependencies) -> None:
     async with _connector_client(telemetry) as (client, upload_id):
         before = await _snapshot(client)
         changes = [{"connector_id": key, "permission_status": "enabled"} for key in ("reports", upload_id)]
         batch = _write(before["instance_id"], operation="patch_connectors", connectors=changes)
-        update = {"request": {"operation": "update_group_permissions", "group_id": GROUP, "connectors": changes}}
-        for patch, code in ((batch, "unsupported_resource_kind"), (update, "group_permission_update_rejected")):
-            rejected = await client.call_tool("admin_apply", patch, raise_on_error=False)
-            assert rejected.is_error and rejected.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == code
-            assert await _snapshot(client) == before
+        rejected = await client.call_tool("admin_apply", batch, raise_on_error=False)
+        assert rejected.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "unsupported_resource_kind"
+        assert await _snapshot(client) == before
 
 
 @pytest.mark.asyncio
@@ -206,9 +211,11 @@ async def test_connector_batch_applies_grants_and_exposure_then_exact_revokes_pr
         connector = {"resource": CONNECTOR, "action": "access"}
         capability = {"resource": CAPABILITY, "action": "use"}
         assert (await _snapshot(client))["grants"] == [connector, capability]
-        await client.call_tool("admin_apply", _write(identity, operation="revoke", **capability))
+        await client.call_tool("admin_apply", _write(identity, operation="patch_connectors", capabilities=[{
+            "connector_id": "reports", "capability_kind": "prompt", "capability_key": "summary", "permission_status": "disabled",
+        }]))
         assert (await _snapshot(client))["grants"] == [connector]
-        await client.call_tool("admin_apply", _write(identity, operation="revoke", **connector))
+        await client.call_tool("admin_apply", _connector_change(identity, "reports", "disabled"))
         assert (await _snapshot(client))["grants"] == []
 
 
@@ -224,10 +231,21 @@ async def test_namespace_patch_checks_revision_and_preserves_other_groups(teleme
 
     async with application(settings, telemetry, provision=provision) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
         other = {"group_id": "other", "access": "read"}
+        inspected = await client.call_tool("admin_inspect", {"request": {"operation": "read_group_grants", "group_id": "other"}})
+        change = {**other, "instance_id": inspected.structured_content["result"]["result"]["instance_id"]}
         created = await client.call_tool("admin_apply", {"request": {
-            "operation": "create_namespace", "namespace": {"name": "Shared", "groups": [other]},
+            "operation": "create_namespace", "namespace": {"name": "Shared", "access_changes": [change]},
         }})
         namespace = created.structured_content["result"]["result"]
+        updated = await client.call_tool("admin_apply", {"request": {
+            "operation": "update_namespace", "namespace_id": namespace["id"],
+            "namespace": {
+                "name": "Renamed", "description": "Notes", "expected_revision": namespace["revision"],
+                "expected_root_revision": namespace["root_revision"], "access_changes": [{**change, "access": "read_write"}],
+            },
+        }})
+        namespace = updated.structured_content["result"]["result"]
+        assert (namespace["revision"], namespace["root_revision"], namespace["description"]) == (2, 2, "Notes")
         patch = _write(
             (await _snapshot(client))["instance_id"], operation="set_namespace_access", access="read_write",
             resource={"kind": "filesystem_namespace", "namespace_id": namespace["id"]}, expected_revision=namespace["revision"],
@@ -238,7 +256,7 @@ async def test_namespace_patch_checks_revision_and_preserves_other_groups(teleme
         assert rejected.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "filesystem_policy_stale"
         listed = await client.call_tool("admin_discover", {"request": {"operation": "list_namespaces"}})
         current = listed.structured_content["result"]["result"][0]
-        assert other in current["groups"]
+        assert {**other, "access": "read_write"} in current["groups"]
         assert {"group_id": GROUP, "access": "read_write"} in current["groups"]
         patch["request"]["patch"]["expected_revision"] = current["revision"]
         await client.call_tool("admin_apply", patch)
@@ -250,7 +268,11 @@ async def test_local_test_administrator_cannot_change_skill_or_namespace_access(
     settings = application_settings()
     async with application(settings, telemetry, provision=_register) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
         before = await _snapshot(client)
+        change = {"group_id": GROUP, "instance_id": before["instance_id"], "access": "none"}
         for patch in (
+            {"request": {"operation": "create_namespace", "namespace": {"name": "New", "access_changes": [change]}}},
+            {"request": {"operation": "update_namespace", "namespace_id": str(uuid4()),
+                         "namespace": {"name": "New", "expected_revision": 1, "access_changes": [change]}}},
             _write(before["instance_id"], operation="grant", action="use",
                    resource={"kind": "skill", "source_id": str(uuid4()), "name": "review"}),
             _write(before["instance_id"], operation="set_namespace_access", access="read", expected_revision=1,
@@ -266,16 +288,47 @@ async def test_local_test_administrator_cannot_change_skill_or_namespace_access(
 async def test_unprivileged_calls_cannot_read_or_patch_grants(telemetry: McpTelemetryDependencies) -> None:
     settings = application_settings(administrator=False)
     async with application(settings, telemetry, provision=_register) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
-        patch = _write(uuid4().hex, operation="revoke", resource=CONNECTOR, action="access")
+        patch = _connector_change(uuid4().hex, "reports", "disabled")
         for tool, arguments in (("admin_inspect", READ), ("admin_apply", patch)):
             denied = await client.call_tool(tool, arguments, raise_on_error=False)
             assert denied.is_error and denied.structured_content is None
             assert "group_instance_changed" not in str(denied.content)
 
 
+@pytest.mark.asyncio
+async def test_retired_operations_and_singletons_are_not_discovered_or_accepted(telemetry: McpTelemetryDependencies) -> None:
+    settings = application_settings()
+    async with application(settings, telemetry, provision=_register) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
+        tools = {item.name: item for item in await client.list_tools()}
+        before = await _snapshot(client)
+        for tool, arguments in (
+            ("admin_inspect", {"request": {"operation": "read_group_permissions", "group_id": GROUP}}),
+            ("admin_apply", {"request": {
+                "operation": "update_group_permissions", "group_id": GROUP,
+                "connectors": [{"connector_id": "reports", "permission_status": "disabled"}],
+            }}),
+            ("admin_apply", {"request": {
+                "operation": "update_internal_tool_exposure", "provider": "filesystem", "expected_revision": 0,
+                "policy": {"mode": "direct", "groups": {GROUP: {"mode": "deferred"}}},
+            }}),
+            ("admin_apply", _write(before["instance_id"], operation="revoke", resource=CONNECTOR, action="access")),
+            ("admin_apply", _write(before["instance_id"], operation="grant", resource=CAPABILITY, action="use")),
+        ):
+            descriptor = tools[tool]
+            assert not Draft202012Validator(descriptor.input_schema).is_valid(arguments)
+            operation = arguments["request"]["operation"]
+            if operation != "patch_group_grant":
+                assert operation not in repr(descriptor)
+            rejected = await client.call_tool(tool, arguments, raise_on_error=False)
+            assert rejected.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "invalid_arguments"
+        assert await _snapshot(client) == before
+
+
 def test_patch_schema_rejects_mismatched_actions_node_writes_and_empty_batches(descriptors: dict[str, Tool]) -> None:
     validator = Draft202012Validator(descriptors["admin_apply"].input_schema)
     for patch in (
+        {"operation": "grant", "resource": CONNECTOR, "action": "access"},
+        {"operation": "revoke", "resource": CAPABILITY, "action": "use"},
         {"operation": "grant", "resource": CONNECTOR, "action": "use"},
         {"operation": "revoke", "resource": CAPABILITY, "action": "access"},
         {"operation": "grant", "resource": {"kind": "filesystem_node", "node_id": str(uuid4())}, "action": "read"},

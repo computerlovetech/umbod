@@ -8,7 +8,7 @@ import GroupsManager from './GroupsManager.svelte';
 import GroupsWorkspace from './GroupsWorkspace.svelte';
 import { GroupsState } from './groups-state.svelte';
 
-const group: CatalogueGroup = { group_id: ' claim /../ group ', label: 'Operators', description: 'Report administrators', revision: 1 };
+const group: CatalogueGroup = { instance_id: 'a'.repeat(32), group_id: ' claim /../ group ', label: 'Operators', description: 'Report administrators', revision: 1 };
 let component: ReturnType<typeof mount> | undefined;
 
 afterEach(async (): Promise<void> => {
@@ -158,7 +158,7 @@ describe('group management form wiring', () => {
     input('group-description', 'New description');
     button('Save group').click();
     await vi.waitFor(() => expect(document.querySelector('form')).toBeNull());
-    expect(await api.list()).toContainEqual({ group_id: ' /./new ', label: 'New label', description: 'New description', revision: 1 });
+    expect(await api.list()).toContainEqual(expect.objectContaining({ group_id: ' /./new ', label: 'New label', description: 'New description', revision: 1 }));
     expect(document.querySelector('ul[aria-label="Groups"]')).toBe(list);
     expect(list?.textContent).toContain('New description');
     expect(list?.textContent).toContain(group.description);

@@ -6,6 +6,7 @@ import pytest
 from pydantic import ConfigDict, Field
 
 from tests.support.skill_snapshot_persistence import skill_source_definition
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.persistence import Database
 from umbod.core.skills.configuration import (
     ConfiguredSkillSource,
@@ -185,14 +186,14 @@ async def test_stale_version_skips_access_and_write() -> None:
 
 @pytest.mark.asyncio
 async def test_replacement_does_not_overwrite_a_change_during_access_verification(database: Database) -> None:
-    store = DatabaseSkillSourceConfigurationStore(database)
+    store = DatabaseSkillSourceConfigurationStore(database, registry=DEFAULT_TARGET_REGISTRY)
     original = await store.create(skill_source_definition("main"))
     assert isinstance(original, ConfiguredSkillSource)
     winner = skill_source_definition("winner")
 
     class ConcurrentWriter:
         async def verify_access(self, config: GitHubSourceConfig) -> Literal[True]:
-            await DatabaseSkillSourceConfigurationStore(database).replace(original.id, 1, winner)
+            await DatabaseSkillSourceConfigurationStore(database, registry=DEFAULT_TARGET_REGISTRY).replace(original.id, 1, winner)
             return True
 
     management = SourceManagement(store, ConcurrentWriter(), validate_source)

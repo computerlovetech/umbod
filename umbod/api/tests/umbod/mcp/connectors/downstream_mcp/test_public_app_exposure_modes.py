@@ -1,6 +1,7 @@
 from dataclasses import replace
 
 from tests.support.application_failures import CapturingApplicationFailures
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.core.diagnostics import ApplicationFailureKind
 from umbod.logging import create_application_failure_signal
@@ -80,7 +81,7 @@ async def _build_public_mcp(exposure_mode: str, input_schema: dict[str, Any] | N
     recorder = DownstreamInvocationRecorder()
     settings = MCPAppSettings(mcp=MCPSettings(auth_mode="none", tool_exposure_default_mode=default_mode, downstream_discovery_enabled=False, _env_file=None), connector_store=ConnectorStoreConfig(type='inmemory'), connector_security={'configuration_secret': 'test-secret'}, _env_file=None)
     ciphers = ConnectorCiphers.from_settings(settings.connector_security)
-    return (await build_mcp_with_adapters(settings, configured_mcp_transport_authentication(settings), persistence_runtime, GroupPermissionRuntime.UNCONFIGURED, telemetry=create_configured_mcp_telemetry(settings), downstream_client_factory=recorder, ciphers=ciphers), recorder)
+    return (await build_mcp_with_adapters(settings, configured_mcp_transport_authentication(settings), persistence_runtime, GroupPermissionRuntime.UNCONFIGURED, telemetry=create_configured_mcp_telemetry(settings), downstream_client_factory=recorder, ciphers=ciphers, registry=DEFAULT_TARGET_REGISTRY), recorder)
 
 @pytest.mark.asyncio
 async def test_public_apps_observe_existing_collisions_at_startup_with_independent_fingerprints() -> None:
@@ -113,6 +114,7 @@ async def test_public_apps_observe_existing_collisions_at_startup_with_independe
                 settings, configured_mcp_transport_authentication(settings), persistence, GroupPermissionRuntime.UNCONFIGURED,
                 telemetry=telemetry, downstream_client_factory=recorder,
                 ciphers=ciphers,
+                registry=DEFAULT_TARGET_REGISTRY,
             )
             event, = captures.events
             assert event.kind is ApplicationFailureKind.DOWNSTREAM_CAPABILITY_COLLISION

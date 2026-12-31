@@ -30,7 +30,7 @@ from umbod.core.connectors.downstream_mcp.models import (
 from umbod.core.connectors.downstream_mcp.probe import DiscoveredCapabilities, DiscoveredCapabilityTool, DownstreamConnectorValidationFailed, DownstreamConnectorValidationSucceeded, ProbeCapabilities, ProbeFailed, ScriptedDownstreamMcpProbe
 from umbod.rest.connectors.downstream_mcp.dependencies import get_downstream_connector_probe
 from tests.persistence_runtime import create_inmemory_runtime
-from umbod.core.permissions.domain import ConnectorPermissionUpdate, UpdateGroupPermissionsRequest
+from tests.support.connector_permissions import register_group_with_grants
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from umbod.rest.connectors.dependencies import get_connector_capability_description_override_store
 from umbod.rest.main import create_app_with_dependency_factories
@@ -378,10 +378,7 @@ def _deletion_client() -> tuple[TestClient, ConnectorApiDependencyFactories]:
 
 
 async def _grant(factories: ConnectorApiDependencyFactories, connector_id: str) -> None:
-    store = await factories.group_permission_store.create()
-    await store.update_group_permissions(UpdateGroupPermissionsRequest(
-        "operators", (ConnectorPermissionUpdate(connector_id, "enabled"),), (),
-    ))
+    await register_group_with_grants(factories.persistence_runtime.database, "operators", (connector_id,), ())
 
 
 @pytest.mark.asyncio
@@ -782,7 +779,16 @@ async def test_published_downstream_connector_appears_in_assignable_permission_t
     assert publication.status_code == 200
     assert activation.status_code == 200
     assert response.status_code == 200
-    assert response.json() == {'connectors': [{'connector_id': connector_id, 'display_name': 'Alpha', 'icon_url': icon_url}], 'capabilities': [{'connector_id': connector_id, 'capability_kind': 'tool', 'capability_key': 'echo', 'display_name': 'Echo'}]}
+    assert response.json() == {
+        "connectors": [{
+            "connector_id": connector_id, "display_name": "Alpha", "icon_url": icon_url,
+            "direct_only": False, "exposure": {"revision": 0, "default_mode": "direct"},
+        }],
+        "capabilities": [{
+            "connector_id": connector_id, "capability_kind": "tool", "capability_key": "echo",
+            "display_name": "Echo", "description": "Echo",
+        }],
+    }
 
 
 def test_failed_rediscovery_then_reconnect_remembers_tool_permissions() -> None:

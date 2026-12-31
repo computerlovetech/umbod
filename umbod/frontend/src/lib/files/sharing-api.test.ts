@@ -8,9 +8,59 @@ import { fileId } from './fixtures.test-support';
 import { setInheritanceSchema, nodeAccessSchema, nodeAccessWriteSchema, replaceAccessSchema, type NodeAccessWrite, type NodeAccess, type ReplaceAccess, type SharingRecipientType, type SharingRecipient } from './domain/sharing';
 
 const configuration = new InMemoryPublicConfigurationProvider({ apiBaseUrl: '/api', mcpBaseUrl: '/mcp' });
-const view: NodeAccess = { inheritance: null, can_edit_inheritance: false, node_id: fileId, revision: 'opaque-abc123', grants: [{ recipient: { type: 'group', group_id: ' Team A ', label: 'Team A' }, recursive: false, permissions: ['discover', 'share'] }], blocked_recipients: [{ type: 'group', group_id: 'blocked' }] };
+const view: NodeAccess = { managed_kinds: [], inheritance: null, can_edit_inheritance: false, node_id: fileId, revision: 'opaque-abc123', grants: [{ recipient: { type: 'group', group_id: ' Team A ', label: 'Team A' }, recursive: false, permissions: ['discover', 'share'] }], blocked_recipients: [{ type: 'group', group_id: 'blocked' }] };
 
 describe('node sharing adapters', (): void => {
+  const target = { kind: 'service_test', target_id: 'a'.repeat(32) };
+  const managed = { type: 'managed' as const, target };
+  const grant = { recipient: managed, permissions: ['discover', 'read', 'write', 'delete', 'share'], recursive: false } satisfies ReplaceAccess['grants'][number];
+
+  test('reads and replaces the combined managed scope using only the item API and strong revision', async (): Promise<void> => {
+    const recipient = { ...managed, label: 'Worker' };
+    const policy = { ...view, managed_kinds: ['agent', target.kind], grants: [{ ...grant, recipient }], blocked_recipients: [] };
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json(policy))
+      .mockResolvedValueOnce(Response.json({ recipients: [recipient], has_more: false }))
+      .mockResolvedValueOnce(Response.json({ ...policy, visible_to: { type: 'restricted' } }));
+    const { sharing } = new FilesApi(browserTransport({ fetch, configuration }));
+    expect(await sharing.inspectAccess(fileId, 'managed')).toEqual(policy);
+    expect((await sharing.searchRecipients(fileId, 'Worker', 'managed')).recipients).toEqual([recipient]);
+    expect(await sharing.replaceAccess(fileId, policy.revision, { grants: [grant] }, 'managed')).toEqual(policy);
+    const path = '/api/me/filesystem/nodes/' + fileId + '/access';
+    expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+      path + '?recipient_type=managed', path + '/recipients?query=Worker&recipient_type=managed', path + '?recipient_type=managed'
+    ]);
+    expect(fetch.mock.calls[2][1]).toMatchObject({
+      headers: { 'If-Match': '"opaque-abc123"' }, method: 'PUT', body: JSON.stringify({ grants: [grant] })
+    });
+  });
+
+  test.for([undefined, ['agent', 'agent'], ['worker', 'agent'], ['group'], ['A']])('rejects invalid policy kinds %j', (managed_kinds): void => {
+    expect(nodeAccessSchema.safeParse({ ...view, managed_kinds }).success).toBe(false);
+  });
+
+  test.each([
+    [grant, grant], [{ ...grant, recipient: { ...managed, label: 'Worker' } }],
+    [{ ...grant, recipient: { ...managed, target: { ...target, issuer: 'foreign' } } }],
+    [{ ...grant, recipient: { ...managed, target: { ...target, target_id: 'A'.repeat(32) } } }],
+    [{ ...grant, permissions: [] }], [{ ...grant, permissions: ['share', 'share'] }],
+    [{ ...grant, permissions: ['read', 'unknown'] }], [{ ...grant, rights_version: 'v2' }]
+  ].map((grants) => ({ grants })))('rejects invalid managed replacements %j', (body): void => {
+    expect(replaceAccessSchema.safeParse(body).success).toBe(false);
+  });
+
+  test('protects unsupported managed keys and rejects ambiguous or unadvertised editable grants', (): void => {
+    const recipient = { ...managed, label: 'Worker' };
+    const policy = { ...view, managed_kinds: ['agent'], blocked_recipients: [managed] };
+    expect(nodeAccessSchema.parse(policy)).toEqual(policy);
+    const editable = { ...policy, blocked_recipients: [], grants: [{ ...grant, recipient }] };
+    expect(nodeAccessSchema.safeParse(editable).success).toBe(false);
+    const advertised = { ...editable, managed_kinds: [target.kind] };
+    expect(nodeAccessSchema.parse(advertised)).toEqual(advertised);
+    expect(nodeAccessSchema.safeParse({ ...advertised, blocked_recipients: [managed] }).success).toBe(false);
+    expect(nodeAccessSchema.safeParse({ ...advertised, grants: [...editable.grants, ...editable.grants] }).success).toBe(false);
+  });
+
   test.each([undefined, null, 1, 'true'])('requires explicit persisted boolean scope rather than %s', (recursive): void => {
     expect(nodeAccessSchema.safeParse({ ...view, grants: [{ ...view.grants[0], recursive }] }).success).toBe(false);
     expect(replaceAccessSchema.safeParse({ grants: [{ recipient: { type: 'group', group_id: 'a' }, permissions: ['read'], recursive }] }).success).toBe(false);

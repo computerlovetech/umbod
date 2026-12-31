@@ -7,4 +7,4 @@
 
 <svelte:head><title>Skills · Permissions</title></svelte:head>
 
-<SkillGrantsView state={workspace.skills} groupId={workspace.selectedGroupId} />
+{#if workspace.skills}<SkillGrantsView state={workspace.skills} targetId={workspace.targetId} />{/if}

@@ -10,7 +10,12 @@ from fastmcp import Client
 from jsonschema import SchemaError, ValidationError as SchemaValidationError
 
 from tests.support.fastmcp_applications import CheckedToolSchemas
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
+from umbod.core.administrator.access import AdministratorAccess
+from umbod.core.administrator.connector_configuration.models import AdministratorPrincipal
+from umbod.core.agent_tokens import CreateAgent, create_agent_credential_service
 from umbod.core.callers import AuthenticationProvenance
+from umbod.core.credential_expiry import NeverExpires
 from umbod.core.filesystem import AccessGrant, Permission, Principal, PrincipalType
 from umbod.core.filesystem.sharing import (
     FilesystemSharing, GroupSharingTarget, InvalidSharingPolicy,
@@ -63,7 +68,7 @@ async def test_advertised_schemas_and_annotations_are_exact(tool_schemas: Checke
                 assert set(branch["required"]) in ({"node_id", "query"}, {"node_id", "query", "recipient_type"})
                 assert branch["additionalProperties"] is False
                 assert branch["properties"]["node_id"]["format"] == "uuid"
-            for scope in ({}, {"recipient_type": "group"}, {"recipient_type": "user"}):
+            for scope in ({}, {"recipient_type": "group"}, {"recipient_type": "user"}, {"recipient_type": "managed"}):
                 tool_schemas.validate({"node_id": str(uuid4()), "query": "writers", **scope}, schema)
         assert descriptor.annotations.read_only_hint == (name == LIST)
         assert descriptor.annotations.destructive_hint is False
@@ -99,6 +104,33 @@ async def test_advertised_schemas_and_annotations_are_exact(tool_schemas: Checke
     assert "search_users" not in descriptors
     assert LIST in share.description
     assert "omitting the display label" in share.description
+
+
+@pytest.mark.asyncio
+async def test_human_search_and_addition_use_stable_managed_target_without_credentials(
+    filesystem_invocation_mcp: FilesystemMcp, tool_schemas: CheckedToolSchemas,
+) -> None:
+    credentials = create_agent_credential_service(filesystem_invocation_mcp.database, AdministratorAccess("admins"), registry=DEFAULT_TARGET_REGISTRY)
+    issued = await credentials.create(
+        AdministratorPrincipal(memberships=("admins",)),
+        CreateAgent(display_name="Research", memberships=(), expires_at=NeverExpires.NEVER),
+    )
+    recipient = {"type": "managed", "target": {"kind": "agent", "target_id": issued.metadata.agent_id}}
+    async with Client(filesystem_invocation_mcp.server) as client:
+        descriptors = {tool.name: tool for tool in await client.list_tools()}
+        node_id = await create_node(client, await root_id(client), "private", "file")
+        result = await client.call_tool(LIST, {"node_id": node_id, "query": "Research", "recipient_type": "managed"})
+        assert result.structured_content == {"recipients": [{**recipient, "label": "Research"}], "has_more": False}
+        tool_schemas.validate(result.structured_content, descriptors[LIST].output_schema)
+        payload = {"node_id": node_id, "recipient": recipient, "permissions": ["read"]}
+        tool_schemas.validate(payload, descriptors[SHARE].input_schema)
+        first = await client.call_tool(SHARE, payload)
+        assert first.structured_content["permissions"] == ["read"]
+        assert first.structured_content["recursive"] is False
+        second = await client.call_tool(SHARE, {**payload, "permissions": ["discover", "delete", "share"]})
+        assert second.structured_content["permissions"] == ["delete", "discover", "read", "share"]
+        assert second.structured_content["recipient"] == recipient
+        tool_schemas.validate(second.structured_content, descriptors[SHARE].output_schema)
 
 
 @pytest.mark.asyncio
@@ -261,7 +293,7 @@ async def test_discovery_has_no_io_and_each_invocation_captures_and_calls_once(
     if tool == LIST:
         assert service.search_recipients.await_count == 2
         service.search_recipients.assert_awaited_with(snapshot, node_id, SharingRecipientSearchQuery(
-            query="writers", scope=SharingScope(recipient_types=frozenset({"group", "user"})),
+            query="writers", scope=SharingScope(recipient_types=frozenset({"group", "user", "managed"})),
         ))
         service.share.assert_not_awaited()
     else:
@@ -429,6 +461,9 @@ async def test_malformed_recipient_never_captures_or_invokes_core(
         {"type": "user", "user_id": " \n"}, {"type": "user", "user_id": None},
         {"type": "user", "user_id": 1},
         {"type": "group", "group_id": 1},
+        {"type": "managed", "target": {"kind": "service", "target_id": str(uuid4())}},
+        {"type": "managed", "target": {"kind": "service", "target_id": uuid4().hex, "issuer": "SECRET"}},
+        {"type": "managed", "target": {"kind": "service", "target_id": uuid4().hex}, "label": "SECRET"},
         {"type": "user", "user_id": "observed", "group_id": "writers"},
         *[{"type": "user", "user_id": "observed", field: "SECRET"}
           for field in ("issuer", "subject", "recursive", "owner", "label")],
@@ -482,6 +517,7 @@ async def test_canonical_request_rejects_mixed_legacy_fields_and_authority(
         {"group_id": "writers"}, {"user_id": "observed"}, {"issuer": "SECRET"},
         {"subject": "SECRET"}, {"recursive": "invalid"}, {"permissions": []}, {"permissions": [True]},
         {"recipient": {"type": "group", "group_id": ""}},
+        {"recipient": {"type": "managed", "target": {"kind": "service", "target_id": uuid4().hex}}, "permissions": ["share"], "rights_version": "v2"},
         {"recipient": {"type": "group", "group_id": " \n"}},
     )
     async with Client(sharing_validation_mcp.server) as client:

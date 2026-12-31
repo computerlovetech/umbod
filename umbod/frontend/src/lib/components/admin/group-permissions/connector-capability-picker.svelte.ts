@@ -1,11 +1,18 @@
 import type { ConnectorCapability, ConnectorPermissionTarget } from '#lib/admin/group-permissions.js';
-import type { GroupPermissionsState } from './group-permissions-state.svelte';
+import type { ConnectorEditor } from './connector-editor.svelte';
 
 export class CapabilityPicker {
   constructor(
-    private readonly state: () => GroupPermissionsState,
+    private readonly state: () => ConnectorEditor,
     private readonly connector: () => ConnectorPermissionTarget
   ) {}
+
+  get managed(): boolean { return this.state().group === null; }
+
+  sources({ kind, key }: ConnectorCapability): string[] {
+    const state = this.state();
+    return state.sourceLabels({ connectorId: this.connector().id, kind, key });
+  }
 
   get saving(): boolean {
     return this.state().saving;

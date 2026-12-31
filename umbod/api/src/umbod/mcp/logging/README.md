@@ -8,6 +8,7 @@ description: Sanitized MCP protocol, transport, invocation and audit observation
 
 - [__init__.py](./__init__.py) — Public audit and invocation logging interfaces.
 - [audit/](./audit/) — Audit actors, outcomes, correlation and recording.
+- [audit/identity.py](./audit/identity.py) — Record verified recipient kind and ID separately from human identity and optional legacy client attribution.
 - [audit/discovery.py](./audit/discovery.py) — Sanitized client initialization and discovery facts and their debugging receiver.
 - [auth.py](./auth.py) — Safe OAuth events from FastMCP authentication messages.
 - [disconnect.py](./disconnect.py) — Interrupted MCP POST bodies and warning correlation without payloads or raw identifiers.

@@ -10,7 +10,8 @@ description: Connector-kind discovery, invocation and runtime adapters for MCP d
 
 # Shared delivery
 
-- [Approval](./approval.py) — Coordinates permission checks, human confirmation and recovery for invocations.
+- [Invocation route](./invocation_route.py) — Request-local dispatch mode shared by SDK and downstream admission.
+- [Approval](./approval.py) — Binds downstream grant evidence to approval continuations and reserves interactive confirmation for humans.
 - [Client notifications](./client_notifications.py) — Coalesces list-change notifications and manages delivery to open sessions.
 - [Public MCP composition](../public_app.py) — Composes public discovery, invocation and event listeners.
 

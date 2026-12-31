@@ -1,5 +1,6 @@
 from umbod.core.administrator.connector_configuration import ConfigurationRejected
 from umbod.core.responses import RetryAdvice, ToolArgumentIssue, ToolErrorDetails
+from umbod.mcp.responses.progress import operation_rejected_before_work
 from umbod.mcp.tools.errors import BuiltinToolRejected
 
 
@@ -45,19 +46,9 @@ _REJECTION_DETAILS: dict[str, ToolErrorDetails] = {
         message="Tool exposure changed. Inspect the connector and use the current exposure revision.",
         issues=(),
     ),
-    "deployment_default_required": ToolErrorDetails(
-        code="deployment_default_required",
-        message="Keep the deployment mode from read_connector_configuration and change only group overrides.",
-        issues=(),
-    ),
     "group_instance_changed": ToolErrorDetails(
         code="group_instance_changed",
-        message="The group registration changed. Read group grants again and use the current instance_id.",
-        issues=(),
-    ),
-    "unknown_group": ToolErrorDetails(
-        code="unknown_group",
-        message="Exposure overrides require registered groups. Use exact group IDs from list_groups.",
+        message="The group registration changed. Use read_group_grants and confirm the current instance_id before editing.",
         issues=(),
     ),
     "direct_tools_required": ToolErrorDetails(
@@ -97,6 +88,8 @@ def configuration_rejection_error(result: ConfigurationRejected) -> BuiltinToolR
 
 
 def request_rejection_error(result: ConfigurationRejected) -> BuiltinToolRejected:
+    if result.error.code == "group_instance_changed":
+        operation_rejected_before_work()
     rejection = configuration_rejection_error(result)
     issues = tuple(
         issue.model_copy(

@@ -7,7 +7,7 @@ from pydantic import PrivateAttr, TypeAdapter
 from umbod.core.filesystem.access import RestrictedVisibility
 from umbod.core.filesystem.authorization import PermissionDenied
 from umbod.core.filesystem.sharing import (
-    GroupSharingTarget, ShareNodePolicy, SharingRecipientSearchQuery,
+    ALL_RECIPIENT_TYPES, GroupSharingTarget, ShareNodePolicy, SharingRecipientSearchQuery,
     SharingRecipientSearchResult, SharingScope,
 )
 
@@ -15,6 +15,7 @@ from ..argument_errors import argument_json
 from umbod.mcp.responses.progress import operation_completed
 
 from ..errors import filesystem_operation
+from ..nodes.enrichment import current_projection
 from ..nodes.links import project_view_node
 from ..ports import FilesystemCallerCapture, FilesystemServiceFactory
 from .models import (
@@ -31,11 +32,11 @@ class FilesystemSearchSharingRecipientsTool(Tool):
         super().__init__(
             name="filesystem_search_sharing_recipients",
             description=(
-                "Search eligible registered groups and observed users for direct sharing of a file or directory. "
+                "Search eligible registered groups, managed recipients and observed users for direct sharing of a file or directory. "
                 "Requires current discover and share authority, direct or inherited from recursive directory grants. User discovery requires verified "
                 "authentication under the configured issuer. Query matches group IDs or labels and observed "
                 "user names as a case-insensitive literal substring, with normalized whitespace. "
-                "Query must be nonblank and at most 200 characters. Omit recipient_type to search both types. "
+                "Query must be nonblank and at most 200 characters. Omit recipient_type to search all types. "
                 "Returns at most 50 eligible recipients, groups first, with has_more. "
                 "Does not create recipients or grant access; the observed directory may be incomplete. "
                 "Namespace roots use separate administration and cannot be shared through this tool."
@@ -56,7 +57,7 @@ class FilesystemSearchSharingRecipientsTool(Tool):
             recipient_types = (
                 frozenset({command.recipient_type})
                 if isinstance(command, FilteredSearchSharingRecipientsCommand)
-                else frozenset({"group", "user"})
+                else ALL_RECIPIENT_TYPES
             )
             query = SharingRecipientSearchQuery(
                 query=command.query, scope=SharingScope(recipient_types=recipient_types),
@@ -77,7 +78,7 @@ class FilesystemShareTool(Tool):
         super().__init__(
             name="filesystem_share",
             description=(
-                "Add explicit permissions for one registered group or observed user on a file or directory. "
+                "Add explicit permissions for one registered group, managed recipient or observed user on a file or directory. "
                 "Unions permissions with the recipient's existing manageable direct grant; "
                 "preserves other permissions and recipients. Retrying is idempotent. "
                 "Requires current discover and share authority, direct or inherited, on every invocation. "
@@ -89,7 +90,9 @@ class FilesystemShareTool(Tool):
                 "Namespace roots cannot be shared through this tool. Sharing never changes directory inheritance. "
                 "Namespace rights and recursive grants do not cross independent directories. "
                 "Find recipients with filesystem_search_sharing_recipients. Use the returned type and "
-                "group_id or user_id in recipient, omitting the display label. "
+                "group_id, user_id or complete managed target in recipient, omitting the display label. "
+                "Share allows granting any right, including delete and share, even to yourself or your groups. "
+                "Combining permissions can extend recursive access. Sharing does not activate a recipient's access. "
                 "view_url opens the authenticated Umbod browser view, not a public share, download, or MCP resource read; null when current discovery is unavailable. "
                 "Legacy top-level group_id requests retain their existing fields."
             ),
@@ -118,7 +121,7 @@ class FilesystemShareTool(Tool):
             operation_completed()
             try:
                 node = await self._services.browsing().get_node(snapshot, command.node_id)
-                projected = (await self._services.access().enrich_nodes(snapshot, [node]))[0]
+                [projected] = await current_projection(self._services, snapshot, [node])
                 view_node = project_view_node(projected, self._services.view_url)
                 visible_to = view_node.visible_to
                 view_url = view_node.view_url

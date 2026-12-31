@@ -1,26 +1,55 @@
-from pydantic import ConfigDict, Field
+from typing import Annotated, Self
 
-from umbod.proxies import Model
-from umbod.core.agent_tokens import AgentCredentialStatus, IssuedAgentCredential
-from umbod.core.agent_tokens.models import NonblankText, UuidHex
+from pydantic import Field, ValidatorFunctionWrapHandler, WrapValidator
+
+from umbod.core.agent_tokens.models import (
+    AgentCredentialMetadata,
+    AgentTokenModel,
+    CreateAgent,
+    DisplayName,
+    IssuedAgentCredential,
+    Memberships,
+    Revision,
+)
 from umbod.core.credential_expiry import CredentialExpiry
+from umbod.core.groups.models import GroupInstance
+from umbod.proxies import Model
 
 
-class RotateAgentTokenRequest(Model):
-    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+def _wire_expiry(value: object, validate: ValidatorFunctionWrapHandler) -> CredentialExpiry:
+    if value is not None and (not isinstance(value, str) or "T" not in value):
+        raise ValueError("Expected a timestamp with timezone or null")
+    try:
+        return validate(value)
+    except OverflowError:
+        raise ValueError("Timestamp outside UTC range") from None
 
-    expires_at: CredentialExpiry
+
+WireExpiry = Annotated[CredentialExpiry, WrapValidator(_wire_expiry)]
 
 
-class AgentTokenMetadataResponse(Model):
-    model_config = ConfigDict(from_attributes=True, frozen=True)
+class CreateAgentTokenRequest(CreateAgent):
+    expires_at: WireExpiry
 
-    agent_id: UuidHex
-    display_name: NonblankText
-    group_id: NonblankText
-    credential_id: UuidHex
-    expires_at: CredentialExpiry
-    status: AgentCredentialStatus
+
+class RotateAgentTokenRequest(AgentTokenModel):
+    expires_at: WireExpiry
+
+
+class UpdateAgentRequest(AgentTokenModel):
+    display_name: DisplayName
+    memberships: Memberships
+    expected_revision: Revision
+
+
+class AgentTokenMetadataResponse(AgentCredentialMetadata):
+    stale_memberships: tuple[GroupInstance, ...]
+
+    @classmethod
+    def from_metadata(
+        cls, metadata: AgentCredentialMetadata, stale: tuple[GroupInstance, ...]
+    ) -> Self:
+        return cls(**dict(metadata), stale_memberships=stale)
 
 
 class IssuedAgentTokenResponse(Model):
@@ -28,8 +57,8 @@ class IssuedAgentTokenResponse(Model):
     token: str = Field(repr=False)
 
     @classmethod
-    def from_issued(cls, issued: IssuedAgentCredential) -> "IssuedAgentTokenResponse":
+    def from_issued(cls, issued: IssuedAgentCredential) -> Self:
         return cls(
-            metadata=AgentTokenMetadataResponse.model_validate(issued.metadata),
+            metadata=AgentTokenMetadataResponse.from_metadata(issued.metadata, ()),
             token=issued.token.get_secret_value(),
         )

@@ -16,6 +16,7 @@ from tests.umbod.mcp.administrator.application_support import (
     application_settings,
     transport,
 )
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.persistence import Database
 from umbod.core.skills.configuration import ConfiguredSkillSource
 from umbod.core.skills.github_app_ports import (
@@ -57,7 +58,7 @@ async def skill_source_client(
 
     async def provision(database: Database) -> None:
         initial = await configure_skill_source(database)
-        updated = await DatabaseSkillSourceConfigurationStore(database).replace(
+        updated = await DatabaseSkillSourceConfigurationStore(database, registry=DEFAULT_TARGET_REGISTRY).replace(
             initial.id, 1, skill_source_definition("release")
         )
         assert isinstance(updated, ConfiguredSkillSource)

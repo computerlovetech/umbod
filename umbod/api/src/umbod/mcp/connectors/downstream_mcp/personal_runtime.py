@@ -66,7 +66,7 @@ class McpPersonalCallerProvider:
     def resolve(self, token: AccessToken) -> PersonalCaller | UnavailablePersonalCaller:
         authentication = authentication_provenance_for_token(self._server.auth, token)
         if authentication in {
-            AuthenticationProvenance.AGENT_CREDENTIAL, AuthenticationProvenance.UNAVAILABLE,
+            AuthenticationProvenance.MANAGED_CREDENTIAL, AuthenticationProvenance.UNAVAILABLE,
         } or not isinstance(token.claims, Mapping):
             return UnavailablePersonalCaller(kind="unavailable")
         claims = token.claims

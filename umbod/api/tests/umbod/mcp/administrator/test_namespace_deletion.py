@@ -9,10 +9,15 @@ from mcp.shared.exceptions import MCPError
 from mcp.types import CallToolResult, ElicitRequest, ElicitResult, InputRequiredResult
 from pydantic import ValidationError
 
-from umbod.core.filesystem.namespaces import SharedNamespaceView
-from umbod.mcp.administrator.deletion_targets import DeleteNamespace
+from umbod.core.administrator.action_reviews import create_action_reviews
+from umbod.core.filesystem.namespaces import PreparedNamespaceDeletion, SharedNamespaceView
+from umbod.core.filesystem.target_grants import FilesystemGrantManagementService, NamespaceAssignment
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
+from umbod.core.persistence import PersistenceRuntime
+from umbod.mcp.administrator.deletion_targets import DeleteNamespace, binding
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
+from tests.support.filesystem.managed_grants import ACCESS, ADMIN, ISSUER, issue_target, shared_namespace
 from tests.umbod.mcp.administrator.application_support import (
     application,
     application_settings,
@@ -45,9 +50,36 @@ def test_delete_rejects_invalid_revisions_and_agent_approval(invalid: dict[str, 
         DeleteNamespace.model_validate({**_request(_TARGET).model_dump(), **invalid})
 
 
+@pytest.mark.asyncio
+async def test_confirmation_binds_recipient_changes_without_exposing_identity(shared_persistence: PersistenceRuntime) -> None:
+    database = shared_persistence.database
+    namespace = await shared_namespace(database, "Team")
+    service = FilesystemGrantManagementService(database, ACCESS, ISSUER, registry=DEFAULT_TARGET_REGISTRY)
+    reviews = create_action_reviews(database, namespace_issuer=ISSUER, registry=DEFAULT_TARGET_REGISTRY)
+    direct = (NamespaceAssignment(namespace_id=namespace.id, access="read"),)
+    approvals = []
+    for _ in range(2):
+        target = await issue_target(database)
+        current = await service.read(ADMIN, target)
+        saved = await service.replace(
+            ADMIN, target, expected_etag=current.etag,
+            enabled=False, node_shares_enabled=False, direct=direct,
+        )
+        prepared = await reviews.prepare_namespace(namespace.id, namespace.revision, namespace.root_revision)
+        assert isinstance(prepared, PreparedNamespaceDeletion)
+        approval = binding(prepared)
+        assert target.target_id not in approval.model_dump_json()
+        approvals.append(approval)
+        await service.replace(
+            ADMIN, target, expected_etag=saved.etag,
+            enabled=False, node_shares_enabled=False, direct=(),
+        )
+    assert approvals[0] != approvals[1]
+
+
 async def _create(client: Client[Any], name: str) -> SharedNamespaceView:
     created = await client.call_tool("admin_apply", {"request": {
-        "operation": "create_namespace", "namespace": {"name": name, "groups": []},
+        "operation": "create_namespace", "namespace": {"name": name, "access_changes": []},
     }})
     assert created.structured_content is not None
     return SharedNamespaceView.model_validate(created.structured_content["result"]["result"])
@@ -149,7 +181,7 @@ async def test_policy_change_during_confirmation_returns_the_terminal_refusal(te
         assert isinstance(pending, InputRequiredResult)
         await client.call_tool("admin_apply", {"request": {
             "operation": "update_namespace", "namespace_id": str(target.id),
-            "namespace": {"name": "Changed", "groups": [], "expected_revision": target.revision},
+            "namespace": {"name": "Changed", "access_changes": [], "expected_revision": target.revision},
         }})
         refused = await client.session.call_tool(
             "admin_apply", request, request_state=pending.request_state, input_responses={_KEY: APPROVE},

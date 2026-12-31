@@ -18,21 +18,27 @@ from .user_models import (
 )
 
 
+def verified_subject(caller: CallerContext, issuer: str) -> str:
+    subject = caller.subject
+    if (
+        caller.authentication == AuthenticationProvenance.UPSTREAM_VERIFIED
+        and isinstance(subject, SubjectIdentity)
+        and isinstance(subject.issuer, DeclaredIssuer)
+        and issuer.strip()
+        and subject.issuer.value == issuer
+        and subject.subject.strip()
+    ):
+        return subject.subject
+    return ""
+
+
 class ObservedUserService:
     def __init__(self, directory: ObservedUserDirectory, issuer: str) -> None:
         self._directory = directory
         self._issuer = issuer
 
     def _is_authorized(self, caller: CallerContext) -> bool:
-        subject = caller.subject
-        return (
-            caller.authentication == AuthenticationProvenance.UPSTREAM_VERIFIED
-            and isinstance(subject, SubjectIdentity)
-            and isinstance(subject.issuer, DeclaredIssuer)
-            and bool(self._issuer.strip())
-            and subject.issuer.value == self._issuer
-            and bool(subject.subject.strip())
-        )
+        return bool(verified_subject(caller, self._issuer))
 
     async def search(
         self, caller: CallerContext, query: UserSearchQuery

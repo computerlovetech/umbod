@@ -11,9 +11,9 @@ from tests.support.fastmcp_applications import CheckedToolSchemas
 from umbod.core.administrator.action_reviews import NamespaceReview, ReviewActor, ReviewDecision, create_action_reviews
 from umbod.core.callers import AuthenticationProvenance
 from umbod.core.filesystem.namespace import ROOT_ID
-from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceGroupAccess, SaveSharedNamespace
-from umbod.core.groups import RegisterGroup
-from umbod.core.groups.stores.composition import create_group_management
+from tests.support.explicit_group_grants import register_group_instance
+from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceAccessChange, SaveSharedNamespace
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.infrastructure import create_filesystem_namespace_management
 
 from .conftest import FilesystemMcp, caller_snapshot
@@ -98,10 +98,10 @@ async def test_namespace_revocation_removes_outsider_access_without_removing_cre
     filesystem_invocation_mcp: FilesystemMcp,
 ) -> None:
     filesystem = filesystem_invocation_mcp
-    await create_group_management(filesystem.database).register_group(RegisterGroup(group_id="writers"))
+    group = await register_group_instance(filesystem.database, "writers")
     management = create_filesystem_namespace_management(database=filesystem.database, issuer="https://issuer")
     shared = await management.create(CreateSharedNamespace(
-        name="Shared reference", description='Équipe "shared"\nreference', groups=[NamespaceGroupAccess(group_id="writers", access="read_write")],
+        name="Shared reference", description='Équipe "shared"\nreference', access_changes=[NamespaceAccessChange(**group.model_dump(), access="read_write")],
     ))
     async with Client(filesystem.server) as client:
         listed = await client.call_tool("filesystem_browse", {"operation": "namespaces"})
@@ -122,7 +122,7 @@ async def test_namespace_revocation_removes_outsider_access_without_removing_cre
         assert set(created.structured_content["permissions"]) == {"can_discover", "can_read", "can_write", "can_delete", "can_share"}
         read_only = await management.save(shared.id, SaveSharedNamespace(
             expected_revision=shared.revision, name=shared.name,
-            groups=[NamespaceGroupAccess(group_id="writers", access="read")],
+            access_changes=[NamespaceAccessChange(**group.model_dump(), access="read")],
         ))
         inspected = await client.call_tool("get_filesystem_node", {"node_id": node_id})
         assert inspected.structured_content["permissions"]["can_write"] is False
@@ -131,7 +131,7 @@ async def test_namespace_revocation_removes_outsider_access_without_removing_cre
         }, raise_on_error=False)
         assert denied_write.is_error
         await management.save(shared.id, SaveSharedNamespace(
-            expected_revision=read_only.revision, name=read_only.name, groups=[],
+            expected_revision=read_only.revision, name=read_only.name, access_changes=[NamespaceAccessChange(**group.model_dump(), access="none")],
         ))
         denied_read = await client.call_tool("get_filesystem_node", {"node_id": node_id}, raise_on_error=False)
         visible = await client.call_tool("filesystem_browse", {"operation": "namespaces"})
@@ -150,17 +150,17 @@ async def test_mcp_discovery_drops_only_the_deleted_shared_namespace(
 ) -> None:
     filesystem = filesystem_invocation_mcp
     select_caller(filesystem, "alice", ("writers",))
-    await create_group_management(filesystem.database).register_group(RegisterGroup(group_id="writers"))
+    group = await register_group_instance(filesystem.database, "writers")
     management = create_filesystem_namespace_management(database=filesystem.database, issuer="https://issuer")
-    groups = [NamespaceGroupAccess(group_id="writers", access="read_write")]
-    target = await management.create(CreateSharedNamespace(name="Remove", groups=groups))
-    other = await management.create(CreateSharedNamespace(name="Keep", groups=groups))
+    groups = [NamespaceAccessChange(**group.model_dump(), access="read_write")]
+    target = await management.create(CreateSharedNamespace(name="Remove", access_changes=groups))
+    other = await management.create(CreateSharedNamespace(name="Keep", access_changes=groups))
     async with Client(filesystem.server) as client:
         before = await client.call_tool("filesystem_browse", {"operation": "namespaces"})
         before_ids = {entry["id"] for entry in before.structured_content["result"]["namespaces"]}
         assert {str(target.id), str(other.id)} <= before_ids
 
-        reviews = create_action_reviews(filesystem.database, namespace_issuer="https://issuer")
+        reviews = create_action_reviews(filesystem.database, namespace_issuer="https://issuer", registry=DEFAULT_TARGET_REGISTRY)
         actor = ReviewActor(subject="admin", issuer="https://issuer")
         review = await reviews.prepare_workspace_namespace(target.id, target.revision, target.root_revision, actor)
         assert isinstance(review, NamespaceReview)

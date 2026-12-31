@@ -4,22 +4,20 @@ import pytest
 import pytest_asyncio
 
 from tests.persistence_runtime import prepared_inmemory_runtime
-from tests.support.connector_permissions import permission_grants
+from tests.support.connector_permissions import patch_group_permissions
+from tests.support.explicit_group_grants import register_group_instance
 from umbod.core.callers import GroupMembership
-from umbod.core.groups import RegisterGroup
-from umbod.core.groups.stores.composition import create_group_management
 from umbod.core.permissions import (
     CapabilityPermissionUpdate,
     ConnectorPermissionUpdate,
     ConnectorToolPermission,
     ConnectorToolRef,
     InMemoryGroupConnectorToolPermissions,
-    UpdateGroupPermissionsRequest,
+    ConnectorPermissionPatch,
 )
 from umbod.core.permissions.factories import create_group_permission_store
 from umbod.core.persistence import Database
 from umbod.mcp.live_permission_updates import (
-    DatabaseGroupPermissionReader,
     GroupPermissionStateReloader,
     PermissionRuntimeSyncResult,
     RuntimeGroupPermissionSynchronizer,
@@ -68,11 +66,11 @@ async def test_sync_applies_tool_and_connector_grants_then_revokes_them_for_an_i
     database: Database,
 ) -> None:
     group_id = "engineering"
-    await create_group_management(database).register_group(RegisterGroup(group_id=group_id))
+    group = await register_group_instance(database, group_id)
     store = await create_group_permission_store(database)
     permissions = InMemoryGroupConnectorToolPermissions(group_claim_fields=("groups",))
     reloader = GroupPermissionStateReloader(
-        permission_reader=DatabaseGroupPermissionReader(database), runtime_permissions=permissions,
+        permission_reader=store, runtime_permissions=permissions,
     )
     notifier = RecordingToolListChangeNotifier(notifications=0, notify_result=True)
     synchronizer = RuntimeGroupPermissionSynchronizer(reloader, notifier)
@@ -84,21 +82,20 @@ async def test_sync_applies_tool_and_connector_grants_then_revokes_them_for_an_i
     assert permissions.allowed_connector_ids(membership) == set()
     assert permissions.allowed_tools(membership) == set()
 
-    await store.update_group_permissions(permission_grants(group_id, (), (tool,)))
+    await patch_group_permissions(database, group, ConnectorPermissionPatch((), (CapabilityPermissionUpdate(tool, "enabled"),)))
     await synchronizer.sync_group_permissions()
     assert permissions.explicitly_granted_connector_ids(membership) == set()
     assert permissions.allowed_connector_ids(membership) == {"github"}
     assert permissions.allowed_tools(membership) == expected
 
-    await store.update_group_permissions(permission_grants(group_id, ("github",), ()))
+    await patch_group_permissions(database, group, ConnectorPermissionPatch((ConnectorPermissionUpdate("github", "enabled"),), ()))
     await synchronizer.sync_group_permissions()
     assert permissions.explicitly_granted_connector_ids(membership) == {"github"}
     assert permissions.allowed_connector_ids(membership) == {"github"}
     assert permissions.allowed_tools(membership) == expected
 
-    await store.update_group_permissions(
-        UpdateGroupPermissionsRequest(
-            group_id,
+    await patch_group_permissions(
+        database, group, ConnectorPermissionPatch(
             (ConnectorPermissionUpdate("github", "disabled"),),
             (CapabilityPermissionUpdate(tool, "disabled"),),
         )

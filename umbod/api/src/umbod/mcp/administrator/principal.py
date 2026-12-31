@@ -50,7 +50,7 @@ def current_administrator_claims() -> Mapping[str, object]:
     except RuntimeError:
         return {}
     authentication = authentication_provenance_for_token(provider, token)
-    if authentication in {AuthenticationProvenance.AGENT_CREDENTIAL, AuthenticationProvenance.UNAVAILABLE}:
+    if authentication in {AuthenticationProvenance.MANAGED_CREDENTIAL, AuthenticationProvenance.UNAVAILABLE}:
         return {}
     claims = getattr(token, "claims", {})
     return claims if isinstance(claims, Mapping) else {}

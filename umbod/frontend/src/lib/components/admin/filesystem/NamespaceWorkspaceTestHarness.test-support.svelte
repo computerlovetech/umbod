@@ -1,23 +1,16 @@
 <script lang="ts">
   import AddNamespaceButton from './AddNamespaceButton.svelte';
+  import { groupPicker } from '../group-permissions/permission-catalogue.test-support.js';
   import GroupPermissionsPage from '../group-permissions/GroupPermissionsPage.svelte';
-  import GroupPermissionsWorkspace from '../group-permissions/GroupPermissionsWorkspace.svelte';
-  import type { GroupPermissionsWorkspaceState } from '../group-permissions/group-permissions-workspace-state.svelte';
   import NamespaceManagement from './NamespaceManagement.svelte';
-  import NamespacePermissions from './NamespacePermissions.svelte';
+
   import type { NamespaceManagementState } from './namespace-management-state.svelte';
 
-  let { workspace, state }: { workspace?: GroupPermissionsWorkspaceState; state: NamespaceManagementState } = $props();
+  let { state }: { state: NamespaceManagementState } = $props();
 </script>
 
-<GroupPermissionsPage activeTab="filesystem" description="">
+<GroupPermissionsPage picker={groupPicker} activeTab="filesystem" targetId={null} description="">
   {#snippet actions()}<AddNamespaceButton {state} />{/snippet}
-  {#if workspace}
-    <GroupPermissionsWorkspace state={workspace}>
-      <NamespacePermissions {state} />
-    </GroupPermissionsWorkspace>
-  {:else}
-    <NamespaceManagement {state} />
-    <NamespacePermissions {state} />
-  {/if}
+  <NamespaceManagement {state} />
+
 </GroupPermissionsPage>

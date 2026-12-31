@@ -1,54 +1,47 @@
-from typing import cast
+from uuid import UUID
 
-from umbod.core.persistence import (
-    AllOf,
-    DatabaseSession,
-    DeleteQuery,
-    Equals,
-    Field,
-    Fields,
-    Query,
-    Unordered,
-)
-from umbod.proxies import Model
+from umbod.core.group_grants.registry import GrantTargetRegistry
+from umbod.core.group_grants.store import DatabaseGrantReader, DatabaseGrantStore
+from umbod.core.persistence import DatabaseSession, PersistenceOperationError, ReadSession
 
-from .grant_schema import (
-    GRANT_SKILL_NAME,
-    GRANT_SOURCE_ID,
-    SKILL_GROUP_GRANT_TABLE,
-    SkillGroupGrantRow,
-)
+from .grant_reader import SkillGrant
 from .models import SkillName
 
 
-class _GrantedName(Model):
-    skill_name: SkillName
+async def source_grants(
+    session: ReadSession, source_id: UUID, *, registry: GrantTargetRegistry
+) -> tuple[SkillGrant, ...]:
+    reader = DatabaseGrantReader(session, "skill", SkillGrant, registry=registry)
+    return await reader.list_for_scope(str(source_id))
 
 
-_GRANTED_NAME = Fields(
-    _GrantedName, (cast(Field[SkillGroupGrantRow, object], GRANT_SKILL_NAME),)
-)
-
-
-async def discard_skill_grants(session: DatabaseSession, source_id: str) -> None:
-    await session.delete(
-        SKILL_GROUP_GRANT_TABLE, DeleteQuery(Equals(GRANT_SOURCE_ID, source_id))
-    )
+async def discard_reviewed_grants(
+    session: DatabaseSession,
+    source_id: UUID,
+    expected_count: int,
+    *, registry: GrantTargetRegistry,
+) -> None:
+    store = DatabaseGrantStore(session, "skill", SkillGrant, registry=registry)
+    if await store.revoke_scope(str(source_id)) != expected_count:
+        raise PersistenceOperationError("Skill grant count changed during deletion")
 
 
 async def prune_skill_grants(
-    session: DatabaseSession, source_id: str, retained_names: frozenset[SkillName]
+    session: DatabaseSession,
+    source_id: str,
+    retained_names: frozenset[SkillName],
+    *, registry: GrantTargetRegistry,
 ) -> None:
-    if not retained_names:
-        await discard_skill_grants(session, source_id)
-        return
-    source = Equals(GRANT_SOURCE_ID, source_id)
-    rows = await session.find_many(
-        SKILL_GROUP_GRANT_TABLE, Query(source, _GRANTED_NAME, Unordered())
+    scope = str(UUID(source_id))
+    store = DatabaseGrantStore(session, "skill", SkillGrant, registry=registry)
+    grants = await store.list_for_scope(scope)
+    obsolete = tuple(
+        grant.resource for grant in grants if grant.resource.name not in retained_names
     )
-    obsolete_names = {row.skill_name for row in rows} - retained_names
-    for name in sorted(obsolete_names):
-        await session.delete(
-            SKILL_GROUP_GRANT_TABLE,
-            DeleteQuery(AllOf((source, Equals(GRANT_SKILL_NAME, name)))),
-        )
+    removed = (
+        await store.revoke_resources(scope, set(obsolete))
+        if retained_names
+        else await store.revoke_scope(scope)
+    )
+    if removed != len(obsolete):
+        raise PersistenceOperationError("Skill grant count changed during pruning")

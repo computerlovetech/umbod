@@ -11,6 +11,11 @@ from pydantic import (
 )
 
 
+class SystemCredentialClock:
+    def now(self) -> datetime:
+        return datetime.now(timezone.utc)
+
+
 def _utc(value: datetime) -> datetime:
     return value.astimezone(timezone.utc)
 

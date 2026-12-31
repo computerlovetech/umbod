@@ -8,7 +8,9 @@ from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.explicit_group_grants import register_group_instance
 from tests.support.sdk_revision_application import AUTHOR, BASELINE_SOURCE, RevisionApplyScenario, RevisionTestRuntime, prepare_apply_scenario
 from umbod.core.activation import create_capability_activation_store
-from umbod.core.administrator.connector_configuration import ConfigurationRejected, SetCapabilityActivation
+from umbod.core.administrator.access import AdministratorAccess
+from umbod.core.administrator.connector_configuration.managed import ManagedConfiguration, ManagedConfigurationState
+from umbod.core.administrator.connector_configuration import AdministratorPrincipal, ConfigurationRejected, SetCapabilityActivation
 from umbod.core.capabilities.domain import CapabilityKind
 from umbod.core.connectors.sdk.managed import ManagedConnectorReceipt
 from umbod.core.connectors.sdk.managed.administration import ManagedSdkAdministration
@@ -21,7 +23,7 @@ from umbod.core.administrator.connector_configuration.capabilities import (
 from umbod.core.administrator.connector_configuration.capability_catalog import CapabilityCatalog
 from umbod.core.administrator.connector_configuration.capability_mutation import CapabilityMutation
 from umbod.core.administrator.connector_configuration.models import (
-    CapabilityPatch, SetCapabilityDescription, SetToolExposure, SystemDescriptionState, UseSystemCapabilityDescription,
+    CapabilityPatch, ConnectorDesiredState, SetCapabilityDescription, SystemDescriptionState, UseSystemCapabilityDescription,
 )
 from umbod.core.capabilities.descriptions.factories import ConfiguredConnectorCapabilityDescriptionOverrideStoreFactory
 from umbod.core.connectors.sdk.managed.capability_descriptions import DatabaseManagedCapabilityDescriptionReader
@@ -33,7 +35,9 @@ from umbod.core.invocation import DatabaseConnectorInvocationPolicyStore
 from umbod.core.persistence import Database, DeleteQuery, Equals, TransactionMode
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.core.system_settings.provider_exposure import ExposureStore
-from umbod.core.tool_exposure import Exposure, ExposureDefaults, ProviderExposure
+from umbod.core.permissions import NoopPermissionChangeNotifier
+from umbod.core.permissions.factories import create_group_permission_store
+from umbod.core.tool_exposure import ExposureDefaults
 
 
 def _unused() -> Never:
@@ -59,7 +63,8 @@ async def test_override_projection_skips_missing_authored_description_only_for_u
     runtime = await prepared_inmemory_runtime()
     try:
         database = runtime.database
-        receipt, _, _ = await prepare_apply_scenario(RevisionApplyScenario(database, RevisionTestRuntime()))
+        scenario = RevisionApplyScenario(database, RevisionTestRuntime())
+        receipt, _, _ = await prepare_apply_scenario(scenario)
         selection = SdkConfigurationSelection(receipt.connector_id)
         async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
             await session.delete(
@@ -71,12 +76,24 @@ async def test_override_projection_skips_missing_authored_description_only_for_u
         assert isinstance(current, SdkConfigurationCapabilities)
         assert current.override == SystemDescriptionState(state="system", revision=0)
         assert current.description is None
-        await register_group_instance(database, "team")
-        exposure = SetToolExposure(
-            operation="set_tool_exposure", expected_revision=0,
-            policy=ProviderExposure(groups={"team": Exposure(mode="deferred")}),
+        group = await register_group_instance(database, "team")
+
+        async def administration() -> ManagedSdkAdministration:
+            return await create_managed_sdk_administration(database, scenario.runtime, scenario.http, supported_deployment=True)
+
+        service = ManagedConfiguration(
+            database, replace(management, sdk=administration), await create_group_permission_store(database),
+            NoopPermissionChangeNotifier(), AdministratorAccess("admins"), lambda: AdministratorPrincipal(memberships=("admins",)),
         )
-        result = await management.patch(selection, CapabilityPatch(operations=(exposure,)))
+        desired = ConnectorDesiredState.model_validate({"operations": [{
+            "operation": "patch_group_grant", **group.model_dump(),
+            "patch": {"operation": "patch_connectors", "exposures": [{
+                "connector_id": sdk_permission_id(receipt.connector_id), "mode": "deferred", "expected_revision": 0,
+            }]},
+        }]})
+        updated = await service.update(receipt.connector_id, desired)
+        assert isinstance(updated, ManagedConfigurationState)
+        result = updated.capabilities
         assert isinstance(result, SdkConfigurationCapabilities)
         assert result.override == current.override
         assert result.exposure is not None and result.exposure.revision == 1

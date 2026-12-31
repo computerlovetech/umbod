@@ -4,12 +4,10 @@ from enum import StrEnum
 from typing import Literal
 
 from umbod.core.identity.sdk import managed_id_from_permission_id
-from umbod.core.tool_exposure import Exposure, ExposureMode, ProviderExposure
-from umbod.proxies import Model
+from umbod.core.tool_exposure import ExposureMode
 from umbod.core.capabilities.domain import CapabilityKind, ReadOnlyHint
 
 
-PermissionChangeStatus = Literal["applied", "rejected"]
 PermissionStatus = Literal["enabled", "disabled"]
 
 
@@ -74,10 +72,6 @@ class AssignablePermissionTargets:
         )
 
 
-class GroupPermissionSummary(Model):
-    group_id: str
-
-
 @dataclass(frozen=True)
 class GroupPermissionSet:
     group_id: str
@@ -130,14 +124,6 @@ class GroupExposureUpdate:
     def provider_key(self) -> str:
         return f"connector:{self.connector_id}"
 
-    def apply(self, group_id: str, policy: ProviderExposure) -> ProviderExposure:
-        groups = policy.groups.copy()
-        if self.mode == "inherit":
-            groups.pop(group_id, None)
-        else:
-            groups[group_id] = Exposure(mode=self.mode)
-        return ProviderExposure(mode=policy.mode, groups=groups)
-
 
 @dataclass(frozen=True, slots=True)
 class ConnectorPermissionPatch:
@@ -158,7 +144,6 @@ class ConnectorPermissionPatchFailure(StrEnum):
     INVALID_PROVIDER_KEY = "invalid_provider_key"
     DIRECT_TOOLS_REQUIRED = "direct_tools_required"
     EXPOSURE_REVISION_CONFLICT = "tool_exposure_revision_conflict"
-    UNKNOWN_GROUP = "unknown_group"
     DUPLICATE_TARGET = "duplicate_target"
     GROUP_INSTANCE_CHANGED = "group_instance_changed"
     CONNECTOR_NOT_FOUND = "connector_not_found"
@@ -167,33 +152,6 @@ class ConnectorPermissionPatchFailure(StrEnum):
 
 
 type ConnectorPermissionPatchResult = Literal["applied"] | ConnectorPermissionPatchFailure
-
-
-@dataclass(frozen=True)
-class ToolPermissionUpdate:
-    tool: ConnectorToolRef
-    permission_status: PermissionStatus
-
-    def as_capability_update(self) -> CapabilityPermissionUpdate:
-        return CapabilityPermissionUpdate(
-            capability=self.tool.as_capability(),
-            permission_status=self.permission_status,
-        )
-
-
-@dataclass(frozen=True)
-class UpdateGroupPermissionsRequest:
-    group_id: str
-    connectors: tuple[ConnectorPermissionUpdate, ...]
-    capabilities: tuple[CapabilityPermissionUpdate, ...]
-
-
-@dataclass(frozen=True)
-class PermissionChangeResult:
-    status: PermissionChangeStatus
-    group_id: str
-    message: str | None = None
-    clients_notified: bool = False
 
 
 def _capability_sort_key(capability: ConnectorCapabilityRef) -> tuple[str, str, str]:

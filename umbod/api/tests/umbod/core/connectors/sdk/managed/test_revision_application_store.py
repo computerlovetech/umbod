@@ -34,7 +34,7 @@ from umbod.core.identity.sdk import sdk_permission_id
 from umbod.core.invocation.policy import ConnectorInvocationPolicyKey, ConnectorInvocationPolicyUpdate
 from umbod.core.invocation.policy_store import DatabaseConnectorInvocationPolicyStore
 from umbod.core.permissions.stores.schema import (
-    CAPABILITY_PERMISSION_CONNECTOR_ID, CAPABILITY_PERMISSION_TABLE, CONNECTOR_CAPABILITY_PROJECTION, GroupCapabilityPermissionRecord,
+    CAPABILITY_PERMISSION_CONNECTOR_ID, CAPABILITY_PERMISSION_TABLE, CONNECTOR_CAPABILITY_PROJECTION, CapabilityPermissionRecord,
 )
 from umbod.core.persistence import (
     Database, DatabaseSession, Equals, InsertCommand, PersistenceOperationError, Query, TransactionMode, Unordered,
@@ -141,8 +141,8 @@ async def test_only_retained_identities_keep_activation_and_grants(
     for ref in (retained, *additions):
         await activation.set_status(ref, ActivationStatus.ENABLED)
         async with scenario.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-            await session.insert(CAPABILITY_PERMISSION_TABLE, InsertCommand(row=GroupCapabilityPermissionRecord(
-                grant_id=uuid4().hex, group_id="members", connector_id=identifier, capability_kind=ref.capability_kind,
+            await session.insert(CAPABILITY_PERMISSION_TABLE, InsertCommand(row=CapabilityPermissionRecord(
+                grant_id=uuid4().hex, target_kind="group", target_id="members", connector_id=identifier, capability_kind=ref.capability_kind,
                 capability_key=ref.capability_key,
             )))
 

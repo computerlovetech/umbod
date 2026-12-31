@@ -16,7 +16,7 @@ from umbod.core.callers import (
     UnavailableIssuer,
     UnavailableSubject,
 )
-from umbod.mcp.auth.agent_tokens import effective_oauth_provider, is_agent_access_token
+from umbod.mcp.auth.agent_tokens import effective_oauth_provider, is_managed_access_token
 from umbod.mcp.auth.local_test_auth import SingleTestUserOAuthProvider
 from umbod.mcp.auth.scoped_oauth import ScopedAuth0Provider, ScopedAzureProvider, ScopedGoogleProvider
 
@@ -26,7 +26,7 @@ def caller_context_from_access_token(
 ) -> CallerContext:
     if token is None:
         authentication = AuthenticationProvenance.UNAVAILABLE
-    if authentication in {AuthenticationProvenance.AGENT_CREDENTIAL, AuthenticationProvenance.UNAVAILABLE}:
+    if authentication in {AuthenticationProvenance.MANAGED_CREDENTIAL, AuthenticationProvenance.UNAVAILABLE}:
         return CallerContext(authentication=authentication, subject=UnavailableSubject(kind="unavailable"))
     observed_claims = getattr(token, "claims", {})
     claims = observed_claims if isinstance(observed_claims, Mapping) else {}
@@ -56,8 +56,8 @@ def authentication_provenance(provider: object) -> AuthenticationProvenance:
 def authentication_provenance_for_token(provider: object, token: object) -> AuthenticationProvenance:
     if token is None:
         return AuthenticationProvenance.UNAVAILABLE
-    if is_agent_access_token(provider, token):
-        return AuthenticationProvenance.AGENT_CREDENTIAL
+    if is_managed_access_token(provider, token):
+        return AuthenticationProvenance.MANAGED_CREDENTIAL
     effective_provider = effective_oauth_provider(provider, token)
     if effective_provider is None and provider is not None:
         return AuthenticationProvenance.UNAVAILABLE

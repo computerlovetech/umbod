@@ -1,20 +1,22 @@
 <script lang="ts">
   import { isSdkGrant, type ConnectorPermissionTarget } from '#lib/admin/group-permissions.js';
+  import Checkbox from '#lib/components/shared/Checkbox.svelte';
   import AdminToggle from '#lib/components/admin/shared/AdminToggle.svelte';
   import ConnectorIcon from '#lib/components/domains/connectors/ConnectorIcon.svelte';
   import Button from '#lib/components/primitives/buttons/Button.svelte';
   import AdminRecordList from '../shared/AdminRecordList.svelte';
   import ConnectorCapabilityPicker from './ConnectorCapabilityPicker.svelte';
-  import type { GroupPermissionsState } from './group-permissions-state.svelte';
+  import type { ConnectorEditor } from './connector-editor.svelte';
 
-  let { state }: { state: GroupPermissionsState } = $props();
+  let { state }: { state: ConnectorEditor } = $props();
+  const group = $derived(state.group);
   const id = $props.id();
   const panelId = (connector: ConnectorPermissionTarget): string => `${id}-details-${encodeURIComponent(connector.id)}`;
 </script>
 
 <AdminRecordList --record-actions-width="7rem" items={state.connectors} keyOf={(connector: ConnectorPermissionTarget): string => connector.id}
   label="Connectors" recordHeading="Connector" detailHeading="Capabilities"
-  actionsHeading="Access" emptyMessage="No connectors available" busy={state.saving} striped>
+  actionsHeading={group ? 'Access' : 'Direct access'} emptyMessage="No connectors available" busy={state.saving} striped>
   {#snippet identity(connector: ConnectorPermissionTarget)}
     <Button variant="unstyled" class="connector-trigger" type="button" aria-label={`Capabilities for ${connector.displayName}`}
       aria-expanded={state.expandedConnectorId === connector.id} aria-controls={panelId(connector)}
@@ -25,17 +27,23 @@
     </Button>
   {/snippet}
   {#snippet detail(connector: ConnectorPermissionTarget)}
-    {@const inactiveCount = state.inactiveCapabilityGrants(connector).length}
-    <span class="value">{state.grantedCapabilityCount(connector.id)}/{connector.capabilities.length + inactiveCount} granted</span>
+    {@const inactiveCount = group?.inactiveCapabilityGrants(connector).length ?? 0}
+    <span class="value">{state.grantedCapabilityCount(connector.id)}/{connector.capabilities.length + inactiveCount} {group ? 'granted' : 'effective'}</span>
   {/snippet}
   {#snippet actions(connector: ConnectorPermissionTarget)}
-    {#if isSdkGrant(connector.id)}
+    {#if !group}
+      {@const count = connector.capabilities.filter(({ kind, key }) => state.capabilityIsGranted({ connectorId: connector.id, kind, key })).length}
+      <Checkbox inline id={panelId(connector) + '-direct'} label={`${count}/${connector.capabilities.length} direct`}
+        aria-label={`All direct capabilities for ${connector.displayName}`} disabled={state.saving || state.conflict}
+        checked={count === connector.capabilities.length} indeterminate={count > 0 && count < connector.capabilities.length}
+        onchange={(event: Event) => state.setCapabilityPermissions(connector.id, connector.capabilities, (event.currentTarget as HTMLInputElement).checked)} />
+    {:else if isSdkGrant(connector.id)}
       <span class="value">Per capability</span>
     {:else}
       {@const granted = state.connectorIsGranted(connector.id)}
       <div class="access">
         <AdminToggle checked={granted} ariaLabel={`Access to ${connector.displayName}`} disabled={state.saving}
-          onchange={(event: Event) => state.setConnectorPermission(connector.id, (event.currentTarget as HTMLInputElement).checked)} />
+          onchange={(event: Event) => group.setConnectorPermission(connector.id, (event.currentTarget as HTMLInputElement).checked)} />
         <span>{granted ? 'Granted' : 'No access'}</span>
       </div>
     {/if}
@@ -45,17 +53,16 @@
       {#if state.expandedConnectorId === connector.id}
         {@const granted = state.connectorIsGranted(connector.id)}
         {@const sdk = isSdkGrant(connector.id)}
-        {@const editable = granted || connector.personal || sdk}
-        {@const inactive = state.inactiveCapabilityGrants(connector)}
+        {@const editable = !group || granted || connector.personal || sdk}
+        {@const inactive = group?.inactiveCapabilityGrants(connector) ?? []}
         <div class="detail">
-          {#if connector.description}<p>{connector.description}</p>{/if}
-          {#if sdk && state.selectedConnectorIds.has(connector.id)}
+          {#if group && sdk && group.selectedConnectorIds.has(connector.id)}
             <div class="heading">
               <span>Inactive connector-wide grant</span>
               <Button variant="secondary" disabled={state.saving} aria-label={`Revoke legacy grant for ${connector.displayName}`}
-                onclick={(): void => state.setConnectorPermission(connector.id, false)}>Revoke</Button>
+                onclick={(): void => group.setConnectorPermission(connector.id, false)}>Revoke</Button>
             </div>
-          {:else if !sdk && !granted}
+          {:else if group && !sdk && !granted}
             <p>{connector.personal ? 'Tool permissions do not grant connector access. Users need both to use active tools.' : 'Grant connector access to assign capabilities.'}</p>
           {/if}
           {#if editable && connector.capabilities.length}
@@ -63,7 +70,7 @@
           {:else if editable && !inactive.length}
             <p>No capabilities available</p>
           {/if}
-          {#if inactive.length}
+          {#if group && inactive.length}
             <h4>Inactive {sdk ? 'capabilities' : 'tools'} with saved permissions</h4>
             {#each inactive as grant (`${grant.kind}:${grant.key}`)}
               <div class="heading">

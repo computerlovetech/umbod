@@ -20,7 +20,7 @@ from live_runtime_tests.support.sdk import (
     CATALOG, CREATE, INVENTORY, LIST, SAVE, SUBMIT, VALIDATE, configuration_changes,
     authoring, prepare_configuration,
 )
-from tests.support.connector_grant_http import patch_connector_grants
+from live_runtime_tests.support.group_target import GroupTarget, group_target
 from umbod.core.identity.sdk import managed_id_from_permission_id
 
 
@@ -63,15 +63,15 @@ def _save(api: httpx2.Client, identifier: str, values: dict[str, object]) -> Non
     assert saved["revision"] != form["revision"]
 
 
-def _grant(api: httpx2.Client, identifier: str, keys: tuple[tuple[str, str], ...], status: str) -> None:
-    patch_connector_grants(api, "admin", {"capabilities": [
+def _grant(api: httpx2.Client, target: GroupTarget, identifier: str, keys: tuple[tuple[str, str], ...], status: str) -> None:
+    target.patch_connectors(api, {"capabilities": [
         {"connector_id": f"sdk:{identifier}", "capability_kind": kind,
          "capability_key": key, "permission_status": status}
         for kind, key in keys
     ]})
 
 
-def _inactive_catalog(api: httpx2.Client, identifier: str) -> dict[str, Any]:
+def _inactive_catalog(api: httpx2.Client, target: GroupTarget, identifier: str) -> dict[str, Any]:
     url = f"{CATALOG}/{identifier}/capabilities"
     catalog = checked(api.get(f"{url}?{_SECTIONS}"))
     states = {
@@ -82,16 +82,16 @@ def _inactive_catalog(api: httpx2.Client, identifier: str) -> dict[str, Any]:
     assert states == dict.fromkeys(_KEYS, "disabled")
     exposure = f"{url}?include=exposure"
     before = checked(api.get(exposure))
-    rejected = api.patch(exposure, json={"operations": [{
-        "operation": "set_tool_exposure", "expected_revision": before["exposure"]["revision"],
-        "policy": {"mode": "direct", "groups": {"admin": {"mode": "deferred"}}},
+    rejected = target.request_connectors(api, {"exposures": [{
+        "connector_id": f"sdk:{identifier}", "expected_revision": before["exposure"]["revision"],
+        "mode": "deferred",
     }]})
     assert checked(rejected, 422)["detail"]["code"] == "direct_tools_required"
     assert checked(api.get(exposure)) == before
     return {section: catalog[section] for section in ("tools", "prompts", "resources")}
 
 
-async def _publish(api: httpx2.Client, access: MixedAccess, events: ListChanges, workspace: str) -> None:
+async def _publish(api: httpx2.Client, target: GroupTarget, access: MixedAccess, events: ListChanges, workspace: str) -> None:
     endpoint = f"{CATALOG}/{access.identifier}"
     _save(api, access.identifier, _values(workspace))
     assert checked(api.post(f"{endpoint}/publish"))["publication_status"] == "published"
@@ -101,7 +101,7 @@ async def _publish(api: httpx2.Client, access: MixedAccess, events: ListChanges,
          "capability_key": key, "activation_status": "enabled"}
         for kind, key in _KEYS
     ]}))
-    _grant(api, access.identifier, _KEYS[:1], "enabled")
+    _grant(api, target, access.identifier, _KEYS[:1], "enabled")
     async with asyncio.timeout(15):
         while not (await access.listing())[0]:
             await asyncio.sleep(0.25)
@@ -109,7 +109,7 @@ async def _publish(api: httpx2.Client, access: MixedAccess, events: ListChanges,
     await access.assert_tool("Hello A " + workspace)
     await access.assert_reads_denied()
     events.clear()
-    _grant(api, access.identifier, _KEYS[1:], "enabled")
+    _grant(api, target, access.identifier, _KEYS[1:], "enabled")
     await events.wait()
     picker = await access.exercise("A", _values(workspace))
     events.clear()
@@ -118,13 +118,13 @@ async def _publish(api: httpx2.Client, access: MixedAccess, events: ListChanges,
     await events.wait()
     picker = await access.exercise("A", _values(workspace + "-updated"))
     events.clear()
-    _grant(api, access.identifier, _KEYS[1:], "disabled")
+    _grant(api, target, access.identifier, _KEYS[1:], "disabled")
     await picker.assert_stale(access.client)
     await access.assert_reads_denied()
     await events.wait()
     assert await access.listing() == (True, False, False, False, False)
     await access.assert_tool("Hello A " + workspace + "-updated")
-    _grant(api, access.identifier, _KEYS[1:], "enabled")
+    _grant(api, target, access.identifier, _KEYS[1:], "enabled")
     await access.wait_for_all()
     await picker.assert_stale(access.client)
 
@@ -145,11 +145,12 @@ async def _create_pair(
         assert submitted is not None and submitted["status"] == "inactive"
     authored_id = str(managed_id_from_permission_id(submitted["connector_id"]))
     assert authored_id != installed["id"]
-    assert _inactive_catalog(api, installed["id"]) == _inactive_catalog(api, authored_id)
+    target = group_target(api, "admin")
+    assert _inactive_catalog(api, target, installed["id"]) == _inactive_catalog(api, target, authored_id)
     package = MixedAccess(consumer, installed["id"])
     authored = MixedAccess(consumer, authored_id)
-    await _publish(api, package, events, "installed")
-    await _publish(api, authored, events, "authored")
+    await _publish(api, target, package, events, "installed")
+    await _publish(api, target, authored, events, "authored")
     first = await package.open_picker()
     second = await authored.open_picker()
     assert first.uri != second.uri and first.submit != second.submit

@@ -1,9 +1,10 @@
 import asyncio
-from umbod.core.permissions.factories import create_group_permission_store
+from tests.support.connector_permissions import patch_group_permissions
+from umbod.core.groups import GroupInstance
 from umbod.core.permissions.domain import (
     CapabilityPermissionUpdate,
     ConnectorCapabilityRef,
-    UpdateGroupPermissionsRequest,
+    ConnectorPermissionPatch,
 )
 from umbod.rest.factories import ConnectorApiDependencyFactories
 from contextlib import AsyncExitStack
@@ -28,6 +29,7 @@ from umbod.core.callers import AuthenticationProvenance
 from umbod.mcp.filesystem import CurrentFilesystemCallerCapture
 from tests.umbod.mcp.filesystem.conftest import caller_snapshot
 from tests.support.capability_operations import activate, invocation_policy
+from tests.support.connector_grant_http import connector_grants_path
 from umbod.core.activation import (
     create_capability_activation_store,
     ActivationStatus,
@@ -77,7 +79,7 @@ def _http_transport(app: Starlette, token: Optional[str], request_hook: Optional
 async def test_agent_without_valid_authentication_is_rejected_during_http_initialization(
     runtime_resources: AsyncExitStack, subtests: pytest.Subtests,
 ) -> None:
-    app, _token, _context, _echo = await build_public_app(runtime_resources)
+    app, _token, _context, _echo, _ = await build_public_app(runtime_resources)
     async with app.router.lifespan_context(app):
         for label, presented_token in (('missing', None), ('invalid', 'invalid-token')):
             with subtests.test(bearer=label):
@@ -91,7 +93,7 @@ async def test_agent_without_valid_authentication_is_rejected_during_http_initia
 
 @pytest.mark.asyncio
 async def test_public_application_wires_configured_filesystem_resource_limit(runtime_resources: AsyncExitStack) -> None:
-    _app, _token, context, _echo = await build_public_app(runtime_resources)
+    _app, _token, context, _echo, _ = await build_public_app(runtime_resources)
     templates = await context.mcp.list_resource_templates(run_middleware=False)
     filesystem_template = next(template for template in templates if template.name == "filesystem_file")
     assert context.settings.filesystem.preview_max_bytes == 37
@@ -105,7 +107,7 @@ async def test_public_http_session_exposes_filesystem_and_connector_tools(
     runtime_resources: AsyncExitStack, monkeypatch: pytest.MonkeyPatch,
     exposure_mode: Literal["direct", "deferred", "codemode"],
 ) -> None:
-    app, token, context, echo = await build_public_app(runtime_resources, exposure_mode)
+    app, token, context, echo, _ = await build_public_app(runtime_resources, exposure_mode)
     caller = caller_snapshot(
         "alice", filesystem_managed_issuer(context.settings), (), AuthenticationProvenance.UPSTREAM_VERIFIED,
     )
@@ -137,7 +139,7 @@ async def test_granting_group_can_compose_filesystem_and_connector_without_direc
             }),
         }
 
-    app, token, context, echo = await build_public_app(runtime_resources, policies)
+    app, token, context, echo, _ = await build_public_app(runtime_resources, policies)
     caller = caller_snapshot(
         "alice", filesystem_managed_issuer(context.settings), ("agents",), AuthenticationProvenance.UPSTREAM_VERIFIED,
     )
@@ -164,7 +166,7 @@ async def test_granting_group_can_compose_filesystem_and_connector_without_direc
 
 @pytest.mark.asyncio
 async def test_modern_client_handles_sequential_requests_without_session_id(runtime_resources: AsyncExitStack) -> None:
-    (app, token, _context, echo) = await build_public_app(runtime_resources)
+    (app, token, _context, echo, _) = await build_public_app(runtime_resources)
     observed_session_ids: list[Optional[str]] = []
 
     async def record_session_id(request: httpx2.Request) -> None:
@@ -184,7 +186,7 @@ async def test_modern_client_handles_sequential_requests_without_session_id(runt
 @pytest.mark.parametrize('exposure_mode', ['direct', 'deferred', 'codemode'])
 @pytest.mark.asyncio
 async def test_authenticated_agent_discovers_and_invokes_tool_in_exposure_mode(runtime_resources: AsyncExitStack, exposure_mode: Literal['direct', 'deferred', 'codemode']) -> None:
-    (app, token, _context, echo) = await build_public_app(runtime_resources, exposure_mode)
+    (app, token, _context, echo, _) = await build_public_app(runtime_resources, exposure_mode)
     async with app.router.lifespan_context(app):
         async with Client(_http_transport(app, token)) as client:
             tools = {tool.name: tool for tool in await client.list_tools()}
@@ -217,7 +219,7 @@ async def test_authenticated_agent_discovers_and_invokes_tool_in_exposure_mode(r
 
 @pytest.mark.asyncio
 async def test_agent_receives_validation_error_for_missing_required_tool_argument(runtime_resources: AsyncExitStack) -> None:
-    (app, token, _context, echo) = await build_public_app(runtime_resources)
+    (app, token, _context, echo, _) = await build_public_app(runtime_resources)
     async with app.router.lifespan_context(app):
         async with Client(_http_transport(app, token)) as client:
             with pytest.raises(ToolError) as rejection:
@@ -226,7 +228,7 @@ async def test_agent_receives_validation_error_for_missing_required_tool_argumen
 
 @pytest.mark.asyncio
 async def test_agent_cannot_distinguish_unknown_tool_from_unauthorized_tool(runtime_resources: AsyncExitStack) -> None:
-    (app, token, _context, _echo) = await build_public_app(runtime_resources)
+    (app, token, _context, _echo, _) = await build_public_app(runtime_resources)
     async with app.router.lifespan_context(app):
         async with Client(_http_transport(app, token)) as client:
             with pytest.raises(ToolError) as rejection:
@@ -237,17 +239,22 @@ async def test_agent_cannot_distinguish_unknown_tool_from_unauthorized_tool(runt
 async def test_admin_changes_routes_for_an_open_client(
     runtime_resources: AsyncExitStack,
 ) -> None:
-    app, token, context, echo = await build_public_app(runtime_resources)
+    app, token, context, echo, _ = await build_public_app(runtime_resources)
     admin = await _admin_client(runtime_resources, context)
+    catalogue = (await admin.get("/api/admin/groups")).raise_for_status().json()
+    instance, = (row["instance_id"] for row in catalogue["groups"] if row["group_id"] == "agents")
+    grants = connector_grants_path(instance)
     url = f"/api/admin/connectors/sdk/{echo.identifier}/capabilities?include=exposure"
+    exposure = (await admin.get(url)).raise_for_status().json()["exposure"]
+    assert exposure == {"revision": 0, "policy": {"mode": "direct", "groups": {}}}
     name = echo.route("echo_message")
     direct = {"message": "live"}
     deferred = {"tool_name": name, "arguments": direct}
     code = {"code": f'{echo.code("echo_message")}(message="live")'}
     transitions = (
-        ({"mode": "direct", "groups": {"agents": {"mode": "deferred"}}}, "execute_tool", deferred),
-        ({"mode": "direct", "groups": {"agents": {"mode": "code_mode"}}}, "execute_code", code),
-        ({"mode": "direct", "groups": {}}, name, direct),
+        ("deferred", "execute_tool", deferred),
+        ("code_mode", "execute_code", code),
+        ("inherit", name, direct),
     )
     async with (
         streaming_transport(app, token) as transport,
@@ -256,12 +263,17 @@ async def test_admin_changes_routes_for_an_open_client(
     ):
         previous, arguments = name, direct
         assert name in {tool.name for tool in await client.list_tools()}
-        for revision, (policy, active, payload) in enumerate(transitions):
-            response = await admin.patch(url, json={"operations": [{
-                "operation": "set_tool_exposure", "expected_revision": revision, "policy": policy,
-            }]})
-            assert response.status_code == 200
-            assert response.json()["exposure"] == {"revision": revision + 1, "policy": policy}
+        for mode, active, payload in transitions:
+            revision = exposure["revision"]
+            response = await admin.patch(grants, json={
+                "operation": "patch_connectors",
+                "exposures": [{"connector_id": echo.identity, "expected_revision": revision, "mode": mode}],
+            })
+            assert response.status_code == 204, response.text
+            assert response.content == b""
+            exposure = (await admin.get(url)).raise_for_status().json()["exposure"]
+            groups = {} if mode == "inherit" else {"agents": {"mode": mode}}
+            assert exposure == {"revision": revision + 1, "policy": {"mode": "direct", "groups": groups}}
             async with asyncio.timeout(5):
                 assert isinstance(await anext(changes), ToolsListChanged)
             names = {tool.name for tool in await client.list_tools()}
@@ -277,7 +289,7 @@ async def test_admin_changes_routes_for_an_open_client(
 
 @pytest.mark.asyncio
 async def test_admin_activation_changes_public_tool_discovery_and_stale_invocation(runtime_resources: AsyncExitStack) -> None:
-    app, token, context, echo = await build_public_app(
+    app, token, context, echo, _ = await build_public_app(
         runtime_resources, tool_status=ActivationStatus.DISABLED,
     )
     admin = await _admin_client(runtime_resources, context)
@@ -299,10 +311,8 @@ async def test_admin_activation_changes_public_tool_discovery_and_stale_invocati
     assert echo.route("echo_message") not in names_when_disabled
     assert str(rejection.value) == f"Authorization failed for tool '{echo.route('echo_message')}': not found or not authorized"
 
-async def _revoke_echo_permission(context: PublicAppRuntimeContext, identity: str) -> None:
-    permission_store = await create_group_permission_store(context.persistence_runtime.database)
-    await permission_store.update_group_permissions(UpdateGroupPermissionsRequest(
-        group_id='agents',
+async def _revoke_echo_permission(context: PublicAppRuntimeContext, group: GroupInstance, identity: str) -> None:
+    await patch_group_permissions(context.persistence_runtime.database, group, ConnectorPermissionPatch(
         connectors=(),
         capabilities=(CapabilityPermissionUpdate(
             ConnectorCapabilityRef(identity, 'tool', 'echo_message'), 'disabled',
@@ -317,7 +327,7 @@ async def _revoke_echo_permission(context: PublicAppRuntimeContext, identity: st
 async def test_stale_discovery_cannot_authorize_execution(
     runtime_resources: AsyncExitStack, change: str, mode: Literal['direct', 'deferred', 'codemode'],
 ) -> None:
-    app, token, context, echo = await build_public_app(runtime_resources, mode)
+    app, token, context, echo, group = await build_public_app(runtime_resources, mode)
     name = echo.route("echo_message")
     tool, arguments = {
         "direct": (name, {"message": "echo"}),
@@ -336,7 +346,7 @@ async def test_stale_discovery_cannot_authorize_execution(
                 CapabilityRef('sdk', echo.identity, 'tool', 'echo_message'), ActivationStatus.DISABLED,
             )
         else:
-            await _revoke_echo_permission(context, echo.identity)
+            await _revoke_echo_permission(context, group, echo.identity)
         if mode == 'direct':
             assert echo.route("echo_message") in {entry.name for entry in await client.list_tools()}
         else:
@@ -357,7 +367,7 @@ async def test_stale_discovery_cannot_authorize_execution(
 async def test_permission_revoked_during_approval_blocks_execution(
     runtime_resources: AsyncExitStack,
 ) -> None:
-    app, token, context, echo = await build_public_app(runtime_resources)
+    app, token, context, echo, group = await build_public_app(runtime_resources)
     admin = await _admin_client(runtime_resources, context)
     response = await admin.patch(f'/api/admin/connectors/sdk/{echo.identifier}/capabilities?include=tools', json={
         "operations": [invocation_policy("echo_message", "ask", 0)],
@@ -366,7 +376,7 @@ async def test_permission_revoked_during_approval_blocks_execution(
     approved = asyncio.Event()
 
     async def confirm(_message: str, *_args: object) -> dict[str, bool]:
-        await _revoke_echo_permission(context, echo.identity)
+        await _revoke_echo_permission(context, group, echo.identity)
         approved.set()
         return {'value': True}
 
@@ -382,7 +392,7 @@ async def test_permission_revoked_during_approval_blocks_execution(
 @pytest.mark.parametrize('approved', [True, False], ids=['accepted', 'rejected'])
 @pytest.mark.asyncio
 async def test_admin_ask_policy_requires_agent_confirmation_before_http_invocation(runtime_resources: AsyncExitStack, approved: bool) -> None:
-    (app, token, context, echo) = await build_public_app(runtime_resources)
+    (app, token, context, echo, _) = await build_public_app(runtime_resources)
     admin = await _admin_client(runtime_resources, context)
     policy_response = await admin.patch(f'/api/admin/connectors/sdk/{echo.identifier}/capabilities?include=tools', json={"operations": [invocation_policy("echo_message", "ask", 0)]})
     approval_requests: list[str] = []
@@ -403,7 +413,7 @@ async def test_admin_ask_policy_requires_agent_confirmation_before_http_invocati
 
 @pytest.mark.asyncio
 async def test_admin_changes_observed_ask_policy_to_direct_without_further_elicitation(runtime_resources: AsyncExitStack) -> None:
-    (app, token, context, echo) = await build_public_app(runtime_resources)
+    (app, token, context, echo, _) = await build_public_app(runtime_resources)
     admin = await _admin_client(runtime_resources, context)
     activation_path = f'/api/admin/connectors/sdk/{echo.identifier}/capabilities?include=tools'
     ask_response = await admin.patch(activation_path, json={"operations": [invocation_policy("echo_message", "ask", 0)]})
@@ -437,7 +447,7 @@ async def test_retained_managed_capabilities_recheck_access(
     runtime_resources: AsyncExitStack, change: str,
     kind: Literal['prompt', 'resource_template'], key: str,
 ) -> None:
-    app, token, context, echo = await build_public_app(runtime_resources)
+    app, token, context, echo, group = await build_public_app(runtime_resources)
     async with app.router.lifespan_context(app), Client(_http_transport(app, token)) as client:
         if change == 'activation':
             activation = await create_capability_activation_store(context.persistence_runtime.database)
@@ -445,9 +455,8 @@ async def test_retained_managed_capabilities_recheck_access(
                 CapabilityRef('sdk', echo.identity, kind, key), ActivationStatus.DISABLED,
             )
         else:
-            store = await create_group_permission_store(context.persistence_runtime.database)
-            await store.update_group_permissions(UpdateGroupPermissionsRequest(
-                group_id='agents', connectors=(),
+            await patch_group_permissions(context.persistence_runtime.database, group, ConnectorPermissionPatch(
+                connectors=(),
                 capabilities=(CapabilityPermissionUpdate(ConnectorCapabilityRef(echo.identity, kind, key), 'disabled'),),
             ))
         allowed = await client.call_tool(echo.route("echo_message"), {"message": "still allowed"})
@@ -464,7 +473,7 @@ async def test_retained_managed_capabilities_recheck_access(
 
 @pytest.mark.asyncio
 async def test_authenticated_agent_discovers_and_uses_prompt_and_resource_over_http(runtime_resources: AsyncExitStack) -> None:
-    (app, token, _context, echo) = await build_public_app(runtime_resources)
+    (app, token, _context, echo, _) = await build_public_app(runtime_resources)
     async with app.router.lifespan_context(app):
         async with Client(_http_transport(app, token)) as client:
             prompts = {prompt.name: prompt for prompt in await client.list_prompts()}
@@ -481,7 +490,7 @@ async def test_authenticated_agent_discovers_and_uses_prompt_and_resource_over_h
 
 @pytest.mark.asyncio
 async def test_agent_loses_discovery_and_execution_when_connector_is_unpublished(runtime_resources: AsyncExitStack) -> None:
-    (app, token, context, echo) = await build_public_app(runtime_resources)
+    (app, token, context, echo, _) = await build_public_app(runtime_resources)
     async with app.router.lifespan_context(app):
         async with Client(_http_transport(app, token)) as client:
             names_before = {tool.name for tool in await client.list_tools()}
@@ -496,11 +505,11 @@ async def test_agent_loses_discovery_and_execution_when_connector_is_unpublished
 
 @pytest.mark.asyncio
 async def test_agent_loses_discovery_and_execution_when_permission_is_revoked(runtime_resources: AsyncExitStack) -> None:
-    (app, token, context, echo) = await build_public_app(runtime_resources)
+    (app, token, context, echo, group) = await build_public_app(runtime_resources)
     async with app.router.lifespan_context(app):
         async with Client(_http_transport(app, token)) as client:
             names_before = {tool.name for tool in await client.list_tools()}
-            await _revoke_echo_permission(context, echo.identity)
+            await _revoke_echo_permission(context, group, echo.identity)
             prompt = await client.get_prompt(echo.route("repeat_message"), {"message": "independent"})
             assert prompt.messages[0].content.text == "Repeat this message exactly: independent"
             names_after = await _wait_for_echo_discovery(client, echo.route("echo_message"), visible=False)

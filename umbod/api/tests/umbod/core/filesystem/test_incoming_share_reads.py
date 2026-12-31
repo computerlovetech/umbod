@@ -2,6 +2,7 @@ from contextlib import AbstractAsyncContextManager
 
 import pytest
 
+from tests.support.explicit_group_grants import register_group_instance
 from umbod.core.filesystem import AccessGrant, NodeKind, NodeMetadata, Permission, Principal, PrincipalType
 from umbod.core.filesystem.authorization import VerifiedIdentityResolver
 from umbod.core.persistence import DatabaseSession, PersistenceRuntime, TransactionMode
@@ -51,6 +52,7 @@ async def test_recursive_grant_lists_only_explicit_targets(filesystem_runtime: P
     creation = create_filesystem_creation(database=database, resolver=resolver)
     folder = await creation.create_directory(owner, home.id, "shared", home.metadata)
     child = await creation.create_directory(owner, folder.id, "inherited", home.metadata)
+    await register_group_instance(database, "team")
     await create_access_control_driver(database=database).add_grant(AccessGrant(
         node_id=folder.id, principal=Principal(type=PrincipalType.GROUP, issuer="issuer", id="team"),
         permissions={Permission.DISCOVER, Permission.READ}, recursive=True,
@@ -74,6 +76,7 @@ async def test_matching_user_and_group_grants_deduplicate_and_exclude_owned_node
     creation = create_filesystem_creation(database=database, resolver=resolver)
     folder = await creation.create_directory(owner, home.id, "shared", home.metadata)
     policies = create_access_control_driver(database=database)
+    await register_group_instance(database, "team")
     for kind, subject in ((PrincipalType.USER, "bob"), (PrincipalType.GROUP, "team")):
         await policies.add_grant(AccessGrant(
             node_id=folder.id, principal=Principal(type=kind, issuer="issuer", id=subject),

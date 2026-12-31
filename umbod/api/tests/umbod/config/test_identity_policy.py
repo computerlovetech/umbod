@@ -2,11 +2,29 @@ import pytest
 
 from umbod.config import AppConfig, OidcConfig
 from umbod.config.identity_policy import (
+    application_identities,
     filesystem_managed_issuer,
     local_development_identity_enabled,
 )
 from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER
+from umbod.core.identity.user_target import user_target_issuer
 from umbod.rest.authentication.local import local_rest_identity_enabled
+
+
+@pytest.mark.parametrize(("admin", "mcp", "upstream"), [
+    ("simulation", "single_test_user", False),
+    ("disabled", "none", False),
+    ("jwt", "oidc", True),
+])
+def test_only_upstream_authentication_registers_observed_users(admin: str, mcp: str, upstream: bool) -> None:
+    issuer = "https://configured.example/exact/"
+    settings = AppConfig(
+        oidc=OidcConfig(issuer_url=issuer), admin_authentication={"mode": admin}, mcp={"auth_mode": mcp},
+    )
+
+    registry = application_identities(settings).registry
+
+    assert user_target_issuer(registry) == (issuer if upstream else "")
 
 
 @pytest.mark.parametrize("issuer", ["", "https://configured.example/exact/"])

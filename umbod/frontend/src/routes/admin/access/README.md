@@ -1,7 +1,7 @@
 ---
 type: Software Module
 title: Administration Access routes
-description: Administration sections for group management, shared namespaces, permissions, and agent tokens.
+description: Administration sections for group management, shared namespaces, permissions, and agents.
 ---
 
 # Layout
@@ -16,5 +16,5 @@ description: Administration sections for group management, shared namespaces, pe
 - [page.test.ts](./page.test.ts) — Group catalogue loading, authorization, and section presentation.
 - [Shared namespaces](./namespaces/+page.svelte) — Administration inventory for creating, editing, and deleting shared namespaces.
 - [Permissions](./permissions/README.md) — Persistent permission workspace and lazy editors.
-- [Agent tokens view](./agent-tokens/+page.svelte) — Inventory for issuing, updating, and revoking agent tokens.
-- [Agent tokens loader](./agent-tokens/+page.ts) — Protected token inventory and group catalogue loading.
+- [Agents view](./agent-tokens/+page.svelte) — Identity inventory, membership editing and token management.
+- [Agents loader](./agent-tokens/+page.ts) — Protected identity inventory and current group instances.

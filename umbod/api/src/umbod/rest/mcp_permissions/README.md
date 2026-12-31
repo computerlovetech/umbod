@@ -1,21 +1,21 @@
 ---
 type: Software Module
-title: Group permission administration
-description: HTTP routes and request-scoped composition for group permission reads and mutations.
+title: Permission target administration
+description: HTTP routes and request-scoped composition for group-instance updates, recipient policies and grant replacements.
 ---
 
 # Files
 
 - [__init__.py](./__init__.py) — Public HTTP permission exports.
+- [Identity directory](../identity_directory/README.md) — Search profiles with GET /identity-directory/users or select an exact recipient with GET /identity-directory/users/{user_id}.
+- [target_grant_routes.py](./target_grant_routes.py) — Shared domain reads, group patches and recipient replacements under the registered target policy.
+- [target_grant_models.py](./target_grant_models.py) — Group and replacement views, strict write contracts and response-only access evidence.
+- [target_grant_policy.py](./target_grant_policy.py) — Administrator boundary, no-store responses and sanitized permission errors.
 - [assignable_reads.py](./assignable_reads.py) — Catalogue preparation and deferred state reads for assignable targets.
-- [dependencies.py](./dependencies.py) — Separate read and mutation composition.
-- [grant_routes.py](./grant_routes.py) — Canonical admin grant catalogue with the group instance token from the same snapshot.
-- [grant_patch_routes.py](./grant_patch_routes.py) — Shared PATCH for skill grants, atomic connector grants and group exposure overrides, and shared namespace access.
+- [dependencies.py](./dependencies.py) — Scope the target catalogue and recipient selection to the administrator and compose grant services.
 - [Shared grant commands](../../core/administrator/grants/patches.py) — Exact assignment, connector batch, and revision-checked namespace commands.
-- [grant_patch_dependencies.py](./grant_patch_dependencies.py) — Group grant authorization and request-scoped domain composition.
-- [grant_headers.py](./grant_headers.py) — Opaque group instance token used to reject writes to replaced groups.
-- [routes.py](./routes.py) — Assignable connector and capability targets with optional exposure revisions, policies and direct-only restrictions.
-- [schemas.py](./schemas.py) — Assignable permission targets with connector icon metadata.
+- [routes.py](./routes.py) — Assignable connector and capability inventory independent of recipient policies.
+- [schemas.py](./schemas.py) — Required exposure defaults, revisions and Direct-only restrictions for connectors, plus capability descriptions.
 - [mappers.py](./mappers.py) — HTTP and domain permission conversion.
 
 # Related links

@@ -67,8 +67,8 @@ from umbod.core.invocation.diagnostics import (
 from umbod.core.permissions.stores.schema import (
     CAPABILITY_PERMISSION_TABLE,
     CONNECTOR_PERMISSION_TABLE,
-    GroupCapabilityPermissionKey,
-    GroupCapabilityPermissionRecord,
+    CapabilityPermissionKey,
+    CapabilityPermissionRecord,
 )
 from umbod.core.persistence import (
     DeleteQuery,
@@ -447,14 +447,14 @@ async def test_capability_grant_does_not_substitute_for_connector_grant(
         await session.upsert(
             CAPABILITY_PERMISSION_TABLE,
             UpsertCommand(
-                key=GroupCapabilityPermissionKey(
-                    group_id="team",
+                key=CapabilityPermissionKey(
+                    target_kind="group", target_id="team",
                     connector_id="personal",
                     capability_kind="tool",
                     capability_key="read",
                 ),
-                row=GroupCapabilityPermissionRecord(
-                    grant_id=uuid4().hex, group_id="team",
+                row=CapabilityPermissionRecord(
+                    grant_id=uuid4().hex, target_kind="group", target_id="team",
                     connector_id="personal",
                     capability_kind="tool",
                     capability_key="read",

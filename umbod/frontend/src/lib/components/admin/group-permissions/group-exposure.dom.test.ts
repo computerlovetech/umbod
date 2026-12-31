@@ -1,44 +1,39 @@
-import { afterEach, expect, test, vi } from 'vitest';
-import { mount, tick, unmount } from 'svelte';
-import { ToolExposureConflictError, ToolExposureRejectedError, type InternalProvider, type ToolExposureAdapter } from '#lib/admin/tool-exposure.js';
-import { AuthenticationRequiredError } from '#lib/admin/infrastructure/transport.js';
-import WorkspaceTestHarness from './WorkspaceTestHarness.test-support.svelte';
+import { expect, test, vi } from 'vitest';
+import { tick } from 'svelte';
+import type { GroupExposureView } from '#lib/admin/permission-targets.js';
+import { HttpError } from '#lib/admin/infrastructure/transport.js';
+import { recipient } from './group-editor.test-support';
 import { createWorkspace } from './workspace.test-support';
 
-vi.mock('$app/state', () => ({ navigating: { to: null, from: null } }));
-
-const filesystem: InternalProvider = {
+const filesystem: GroupExposureView['providers'][number] = {
+  default_mode: 'deferred', mode: 'inherit', revision: 5,
   key: 'internal:filesystem', name: 'filesystem', display_name: 'Filesystem', modes: ['deferred', 'code_mode'], group_overrides: true
 };
 
-let cleanup: () => Promise<void>;
+function hasDraft(): boolean {
+  return [...document.querySelectorAll('button')].some((button) => button.textContent?.trim() === 'Discard');
+}
 
-afterEach(async (): Promise<void> => {
-  await cleanup();
-  document.body.replaceChildren();
-});
-
-function setup(beforeActivate?: (fixture: ReturnType<typeof createWorkspace>) => void): ReturnType<typeof createWorkspace> & { write: ReturnType<typeof vi.fn<ToolExposureAdapter['save']>> } {
-  const write = vi.fn<ToolExposureAdapter['save']>(({ policy }) => Promise.resolve({ revision: 6, policy }));
-  const fixture = createWorkspace(undefined, undefined, {
-    list: () => Promise.resolve([filesystem, { ...filesystem, group_overrides: false, name: 'fixed', key: 'internal:fixed', display_name: 'Fixed' }]),
-    exposure: () => ({
-      read: () => Promise.resolve({ revision: 5, policy: { mode: 'deferred', groups: { b: { mode: 'code_mode' } } } }), save: write
-    })
+function setup(beforeActivate?: (fixture: ReturnType<typeof createWorkspace>) => void): ReturnType<typeof createWorkspace> {
+  const fixture = createWorkspace();
+  let provider = filesystem;
+  fixture.exposure.mockImplementation((group) => Promise.resolve({
+    ...group, providers: [group.group_id === 'a' ? provider : { ...filesystem, mode: 'code_mode' }], overrides: []
+  }));
+  fixture.write.mockImplementation((_, { mode }) => {
+    provider = { ...provider, mode, revision: provider.revision + 1 };
+    return Promise.resolve();
   });
-  fixture.targets.mockResolvedValue([{
-    id: 'reports', displayName: 'Reports', description: '', iconUrl: 'data:image/png;base64,AAAA', exposure: { revision: 3, policy: { mode: 'direct', groups: {} } },
+  fixture.assignable.mockResolvedValue([{
+    id: 'reports', displayName: 'Reports', directOnly: false, iconUrl: 'data:image/png;base64,AAAA', exposure: { revision: 3, default_mode: 'direct' },
     capabilities: [{ kind: 'tool', key: 'read', label: 'Read', description: '' }]
   }, {
-    id: 'sdk:ffde2caa-90a0-4b14-a533-71eff5238487', displayName: 'Uploads', description: '', directOnly: true, exposure: { revision: 1, policy: { mode: 'deferred', groups: {} } },
+    id: 'sdk:ffde2caa-90a0-4b14-a533-71eff5238487', displayName: 'Uploads', iconUrl: '', directOnly: true, exposure: { revision: 1, default_mode: 'direct' },
     capabilities: [{ kind: 'tool', key: 'upload', label: 'Upload', description: '' }]
   }]);
   beforeActivate?.(fixture);
-  const { state } = fixture;
-  state.activate('tool-exposure', 'a');
-  const component = mount(WorkspaceTestHarness, { target: document.body, props: { state, tab: 'tool-exposure' } });
-  cleanup = async (): Promise<void> => { state.dispose(); await unmount(component); };
-  return { ...fixture, write };
+  fixture.render('tool-exposure');
+  return fixture;
 }
 
 function element(selector: string): HTMLElement {
@@ -67,35 +62,38 @@ function submit(): void {
 }
 
 test('shows area icons, supplied connector images and initials without a default editor', async (): Promise<void> => {
-  setup();
+  const { targets } = setup();
   await vi.waitFor(() => expect(element('[aria-label="Tool exposure for Filesystem"]')).toBeTruthy());
   expect(element('[aria-label="Built-in tools"] .identity svg')).toBeTruthy();
   expect(element('[aria-label="Connector tools"] .identity img').getAttribute('src')).toBe('data:image/png;base64,AAAA');
   expect(element('[aria-label="Connector tools"] li:last-child .connector-icon').textContent?.trim()).toBe('UP');
   expect(document.body.textContent).not.toContain('Built-in defaults');
+  expect(targets).not.toHaveBeenCalled();
 });
 
 test('saves only the selected group override and preserves the default and other groups', async (): Promise<void> => {
-  const { state, write, save } = setup();
+  const { confirm, write, save } = setup();
   await choose('Filesystem', 'code_mode');
   expect(document.body.textContent).not.toContain('Fixed');
-  state.requestSelection('b');
-  expect(state.pendingSelection).toBe('b');
-  state.resolveSelection('cancel');
+  element('aside li:nth-child(2) button').click();
+  expect(confirm).toHaveBeenCalledOnce();
+  expect(element('.group-header h3').textContent).toBe('Operators');
   submit();
-  await vi.waitFor(() => expect(state.dirty).toBe(false));
-  expect(write).toHaveBeenCalledExactlyOnceWith({ operation: 'set_tool_exposure', expected_revision: 5,
-    policy: { mode: 'deferred', groups: { a: { mode: 'code_mode' }, b: { mode: 'code_mode' } } } }, expect.any(AbortSignal), 'instance-a');
+  await vi.waitFor(() => expect(hasDraft()).toBe(false));
+  expect(write).toHaveBeenCalledExactlyOnceWith(recipient(), {
+    provider_key: filesystem.key, expected_revision: 5, mode: 'code_mode'
+  }, expect.any(AbortSignal));
   expect(save).not.toHaveBeenCalled();
   element('[aria-label="Use default for Filesystem"]').click();
   await tick();
   submit();
-  expect(write).toHaveBeenLastCalledWith({ operation: 'set_tool_exposure', expected_revision: 6,
-    policy: { mode: 'deferred', groups: { b: { mode: 'code_mode' } } } }, expect.any(AbortSignal), 'instance-a');
+  expect(write).toHaveBeenLastCalledWith(recipient(), {
+    provider_key: filesystem.key, expected_revision: 6, mode: 'inherit'
+  }, expect.any(AbortSignal));
 });
 
 test('restricts provider choices and upload modes and discards edits when switching groups', async (): Promise<void> => {
-  const { state, write } = setup();
+  const { confirm, write, exposure } = setup();
   await open('Filesystem');
   expect(document.querySelector('[role="option"][id$="-direct"]')).toBeNull();
   element('[role="option"][id$="-code_mode"]').click();
@@ -103,86 +101,114 @@ test('restricts provider choices and upload modes and discards edits when switch
   expect(element('[role="option"][id$="-inherit"]').textContent).toContain('Direct');
   expect(document.querySelectorAll('[role="option"]')).toHaveLength(2);
   expect(document.querySelector('[role="option"][id$="-deferred"]')).toBeNull();
-  state.requestSelection('b');
-  state.resolveSelection('discard');
+  confirm.mockReturnValue(true);
+  element('aside li:nth-child(2) button').click();
+  expect(confirm).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(element('.group-header h3').textContent).toBe('Readers'));
   await vi.waitFor(() => expect(element('[aria-label="Tool exposure for Filesystem"]').textContent).toContain('Code Mode'));
-  expect(state.selectedGroupId).toBe('b');
-  expect(state.dirty).toBe(false);
+  expect(exposure.mock.calls.map(([group]) => group.group_id)).toEqual(['a', 'b']);
+  expect(hasDraft()).toBe(false);
   expect(write).not.toHaveBeenCalled();
 });
 
-test('keeps built-ins read-only until a failed group lookup is retried and verified', async (): Promise<void> => {
-  const { state, detail, write } = setup(({ detail }): void => {
-    detail.mockRejectedValueOnce(new AuthenticationRequiredError());
+test('keeps connector overrides editable without disclosing any built-ins', async (): Promise<void> => {
+  const { save, write } = setup(({ exposure }): void => {
+    exposure.mockResolvedValue({ ...recipient(), providers: [], overrides: [{ provider_key: 'connector:reports', mode: 'deferred' }] });
   });
-  const control = (): HTMLElement => element('[aria-label="Tool exposure for Filesystem"]');
-  await vi.waitFor(() => expect(control().matches(':disabled')).toBe(true));
-  control().click();
+  await vi.waitFor(() => expect(element('[aria-label="Use default for Reports"]')).toBeTruthy());
+  expect(document.body.textContent).not.toContain('Built-in tools');
+  element('[aria-label="Use default for Reports"]').click();
   await tick();
-  expect(document.querySelector('[role="listbox"]')).toBeNull();
-  expect(state.dirty).toBe(false);
-  detail.mockResolvedValueOnce({ groupId: 'a', groupInstance: 'new-a', connectorIds: [], capabilities: [] });
-  const retry = [...document.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Retry');
+  submit();
+  await vi.waitFor(() => expect(save).toHaveBeenCalledOnce());
+  expect(write).not.toHaveBeenCalled();
+});
+
+test('connector overrides use the refreshed inventory revision after a 204', async (): Promise<void> => {
+  const { assignable, exposure, save, write } = setup();
+  await choose('Reports', 'deferred');
+  assignable.mockResolvedValueOnce([{
+    id: 'reports', displayName: 'Reports', iconUrl: '', directOnly: false, exposure: { revision: 7, default_mode: 'direct' },
+    capabilities: [{ kind: 'tool', key: 'read', label: 'Read', description: '' }]
+  }]);
+  exposure.mockResolvedValueOnce({ ...recipient(), providers: [], overrides: [{ provider_key: 'connector:reports', mode: 'deferred' }] });
+  submit();
+  await vi.waitFor(() => expect(hasDraft()).toBe(false));
+  element('[aria-label="Use default for Reports"]').click();
+  await tick();
+  submit();
+  expect(save).toHaveBeenLastCalledWith(recipient(), {
+    operation: 'patch_connectors', connectors: [], capabilities: [],
+    exposures: [{ connector_id: 'reports', mode: 'inherit', expected_revision: 7 }]
+  }, expect.any(AbortSignal));
+  expect(write).not.toHaveBeenCalled();
+});
+
+test('a failed refresh acknowledges a saved mode and retry never replays the write', async (): Promise<void> => {
+  const { write, exposure } = setup();
+  await choose('Filesystem', 'code_mode');
+  exposure.mockRejectedValueOnce(new Error('Unavailable'));
+  submit();
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Saved: Filesystem.'));
+  expect(hasDraft()).toBe(false);
+  const retry = [...document.querySelectorAll('button')].find((item) => item.textContent?.trim() === 'Retry');
   if (!retry) throw new Error('Retry unavailable');
   retry.click();
-  await vi.waitFor(() => expect(control().matches(':disabled')).toBe(false));
-  expect(state.dirty).toBe(false);
-  await choose('Filesystem', 'code_mode');
-  submit();
-  await vi.waitFor(() => expect(state.dirty).toBe(false));
-  expect(write).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.any(AbortSignal), 'new-a');
+  await vi.waitFor(() => expect(element('[aria-label="Use default for Filesystem"]')).toBeTruthy());
+  expect(write).toHaveBeenCalledOnce();
 });
 
 test('clears connector conflict feedback when retrying only the retained built-in edits', async (): Promise<void> => {
-  const { state, save, write } = setup();
-  save.mockResolvedValueOnce('tool_exposure_revision_conflict');
+  const { save, write } = setup();
+  save.mockRejectedValueOnce(new HttpError(409, 'Conflict', { detail: { code: 'tool_exposure_revision_conflict' } }));
   await choose('Reports', 'deferred');
   await choose('Filesystem', 'code_mode');
   submit();
-  await vi.waitFor(() => expect(element('[role="alert"]').textContent).toContain('Nothing saved'));
+  await vi.waitFor(() => expect(element('[role="alert"]').textContent).toContain('Changed elsewhere'));
   expect(write).not.toHaveBeenCalled();
   submit();
-  await vi.waitFor(() => expect(state.dirty).toBe(false));
+  await vi.waitFor(() => expect(hasDraft()).toBe(false));
   expect(save).toHaveBeenCalledOnce();
   expect(write).toHaveBeenCalledOnce();
   expect(document.querySelector('[role="alert"]')).toBeNull();
 });
 
-test('refreshes group identity if a built-in-only save detects a replacement', async (): Promise<void> => {
-  const { state, detail, write } = setup();
+test('requires explicit reselection after a stale built-in patch', async (): Promise<void> => {
+  const { exposure, write } = setup();
   await choose('Filesystem', 'code_mode');
-  detail.mockResolvedValueOnce({ groupId: 'a', groupInstance: 'new-a', connectorIds: [], capabilities: [] });
-  write.mockRejectedValueOnce(new ToolExposureRejectedError('group_instance_changed'));
+  write.mockRejectedValueOnce(new HttpError(409, 'Conflict', { detail: { code: 'group_instance_changed' } }));
   submit();
-  await vi.waitFor(() => expect(state.exposure?.connectors.groupInstance).toBe('new-a'));
-  expect(state.dirty).toBe(false);
-  expect(document.body.textContent).toContain('Group identity changed');
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Group identity changed'));
+  expect(hasDraft()).toBe(false);
+  expect(exposure).toHaveBeenCalledOnce();
+  expect(document.querySelector('[aria-label="Tool exposure for Filesystem"]')).toBeNull();
 });
 
 test('discards built-in drafts when a connector save detects a replacement group', async (): Promise<void> => {
-  const { state, save, write } = setup();
-  save.mockResolvedValueOnce('group_instance_changed');
+  const { save, write } = setup();
+  save.mockRejectedValueOnce(new HttpError(409, 'Conflict', { detail: { code: 'group_instance_changed' } }));
   await choose('Reports', 'deferred');
   await choose('Filesystem', 'code_mode');
   submit();
-  await vi.waitFor(() => expect(document.body.textContent).toContain('Built-in changes were discarded'));
-  expect(state.dirty).toBe(false);
-  expect(state.exposure?.canSave).toBe(false);
+  await vi.waitFor(() => expect(document.body.textContent).toContain('Group identity changed'));
+  expect(hasDraft()).toBe(false);
+  expect([...document.querySelectorAll('button')].find((item) => item.textContent?.trim() === 'Save changes')?.disabled).toBe(true);
   expect(write).not.toHaveBeenCalled();
 });
 
 test('saves connectors without grants and reports a later built-in conflict without replaying writes', async (): Promise<void> => {
-  const { state, write, save } = setup();
-  write.mockRejectedValueOnce(new ToolExposureConflictError({ revision: 8, policy: { mode: 'code_mode', groups: {} } }));
+  const { write, save, exposure } = setup();
+  write.mockRejectedValueOnce(new HttpError(409, 'Conflict', { detail: { code: 'tool_exposure_revision_conflict' } }));
   await choose('Reports', 'deferred');
+  exposure.mockResolvedValueOnce({ ...recipient(), providers: [{ ...filesystem, default_mode: 'code_mode', revision: 8 }], overrides: [] });
   await choose('Filesystem', 'code_mode');
   submit();
   await vi.waitFor(() => expect(element('[role="alert"]').textContent).toContain('Saved: Connectors. Filesystem: Changed elsewhere'));
-  expect(save).toHaveBeenCalledExactlyOnceWith('a', 'instance-a', {
+  expect(save).toHaveBeenCalledExactlyOnceWith(recipient(), { operation: 'patch_connectors',
     connectors: [], capabilities: [], exposures: [{ connector_id: 'reports', expected_revision: 3, mode: 'deferred' }]
-  });
+  }, expect.any(AbortSignal));
   expect(write).toHaveBeenCalledOnce();
   expect(element('[aria-label="Tool exposure for Filesystem"]').textContent).toContain('Code Mode');
   expect(document.querySelector('[aria-label="Use default for Filesystem"]')).toBeNull();
-  expect(state.dirty).toBe(false);
+  expect(hasDraft()).toBe(false);
 });

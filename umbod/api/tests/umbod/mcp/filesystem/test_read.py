@@ -10,6 +10,7 @@ from fastmcp.exceptions import ResourceError
 from mcp.shared.exceptions import MCPError
 from mcp.types import BlobResourceContents, ResourceLink, TextResourceContents
 
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.filesystem.authorization import VerifiedIdentityResolver
 from umbod.core.callers import AuthenticationProvenance, CallerContext, CallerSnapshot, GroupMembership, UnavailableSubject
 from umbod.core.filesystem import AccessGrant, Permission, Principal, PrincipalType
@@ -271,7 +272,7 @@ async def test_concurrent_callers_remain_isolated(filesystem_invocation_mcp: Fil
 
 
 @pytest.mark.asyncio
-async def test_read_keeps_captured_revision_and_bytes_during_namespace_update(
+async def test_read_discards_buffer_during_namespace_update_and_retry_returns_current_bytes(
     filesystem_invocation_mcp: FilesystemMcp, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     namespace = create_namespace_driver(database=filesystem_invocation_mcp.database)
@@ -290,9 +291,13 @@ async def test_read_keeps_captured_revision_and_bytes_during_namespace_update(
                 yield chunk
 
         monkeypatch.setattr(filesystem_invocation_mcp.content, "get", update_then_stream)
+        with pytest.raises(MCPError, match="filesystem_revision_conflict") as error:
+            await client.read_resource(file_resource_uri(node_id))
+        assert "original" not in str(error.value)
+        monkeypatch.setattr(filesystem_invocation_mcp.content, "get", original_get)
         result = await client.read_resource(file_resource_uri(node_id))
-    assert result[0].text == "original"
-    assert result[0].meta == {"revision": published["revision"], "size_bytes": 8}
+    assert result[0].text == "replacement"
+    assert result[0].meta == {"revision": published["revision"] + 1, "size_bytes": 11}
     assert (await namespace.get_node(node_id)).revision == published["revision"] + 1
 
 
@@ -304,6 +309,7 @@ async def test_resource_read_cap_is_independent_of_upload_limit(filesystem_invoc
         filesystem_invocation_mcp.database, filesystem_invocation_mcp.content, 0, "https://issuer", "https://api.example",
         max_read_bytes=1_048_576, site_base_url="https://admin.example",
         resolver=VerifiedIdentityResolver(), download_issuer=filesystem_invocation_mcp.services.download_issuer(),
+        registry=DEFAULT_TARGET_REGISTRY,
     )
     result = await FilesystemFileResource(
         UUID(published["id"]), filesystem_invocation_mcp.callers, factory, filesystem_invocation_mcp.application_failures,
@@ -328,6 +334,7 @@ async def test_nondefault_read_limit_controls_descriptions_links_and_complete_re
         filesystem.database, filesystem.content, 1024, "https://issuer", "https://api.example",
         max_read_bytes=37, site_base_url="https://admin.example",
         resolver=VerifiedIdentityResolver(), download_issuer=filesystem.services.download_issuer(),
+        registry=DEFAULT_TARGET_REGISTRY,
     )
     server = server_for(filesystem, services)
     register_filesystem_resources(server, filesystem.callers, services, create_application_failure_signal())

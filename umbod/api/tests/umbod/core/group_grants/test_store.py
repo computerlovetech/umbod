@@ -1,13 +1,10 @@
 import asyncio
 import json
-from collections.abc import AsyncIterator
 from typing import Literal, cast
 
 import pytest
-import pytest_asyncio
 from pydantic import JsonValue, ValidationError
 
-from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.explicit_group_grants import (
     ArtifactGrant,
     ArtifactResource,
@@ -17,11 +14,17 @@ from tests.support.explicit_group_grants import (
     register_group_instance,
 )
 from tests.support.groups import delete_group
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.groups import GroupDeleted
-from umbod.core.group_grants import GrantAddition, GrantResource, GroupGrant
+from umbod.core.group_grants import (
+    Grant,
+    GrantAddition,
+    GrantResource,
+    GroupGrantTarget,
+)
 from umbod.core.group_grants.store import (
-    DatabaseGroupGrantReader,
-    DatabaseGroupGrantStore,
+    DatabaseGrantReader,
+    DatabaseGrantStore,
 )
 from umbod.core.groups import GroupInUse
 
@@ -60,7 +63,7 @@ class ReportResource(GrantResource):
         }
 
 
-ReportGrant = GroupGrant[ReportResource, Literal["read"]]
+ReportGrant = Grant[ReportResource, Literal["read"]]
 
 
 _ARTIFACT_IDENTITY = TableIdentity("test_artifacts")
@@ -116,50 +119,38 @@ async def rollback_resource_removal(
         raise CancelResourceRemoval
 
 
-@pytest_asyncio.fixture
-async def database() -> AsyncIterator[Database]:
-    runtime = await prepared_inmemory_runtime()
-    try:
-        yield runtime.database
-    finally:
-        await runtime.shutdown()
-
-
 @pytest.mark.asyncio
 async def test_exact_identity_preserves_other_groups_resources_actions_and_kinds(
     database: Database,
 ) -> None:
     group = await register_group_instance(database, "Reviewers")
     other_group = await register_group_instance(database, "reviewers")
-    instance_id = group.instance_id
+    target = GroupGrantTarget(kind="group", instance_id=group.instance_id)
+    other_target = GroupGrantTarget(kind="group", instance_id=other_group.instance_id)
     resource = ArtifactResource(kind="artifact", collection="a/b", name="c")
-    read = ArtifactGrant(
-        group_instance_id=instance_id, resource=resource, action="read"
-    )
+    read = ArtifactGrant(target=target, resource=resource, action="read")
     reordered = ArtifactGrant.model_validate_json(
         json.dumps(
             {
                 "action": "read",
                 "resource": {"name": "c", "kind": "artifact", "collection": "a/b"},
-                "group_instance_id": instance_id,
+                "target": target.model_dump(),
             }
         )
     )
-    write = ArtifactGrant(
-        group_instance_id=instance_id, resource=resource, action="write"
-    )
+    write = ArtifactGrant(target=target, resource=resource, action="write")
     other_artifact = ArtifactGrant(
-        group_instance_id=instance_id,
+        target=target,
         action="read",
         resource=ArtifactResource(kind="artifact", collection="a", name="b/c"),
     )
     other_assignment = ArtifactGrant(
-        group_instance_id=other_group.instance_id,
+        target=other_target,
         resource=resource,
         action="read",
     )
     report = ReportGrant(
-        group_instance_id=instance_id,
+        target=target,
         action="read",
         resource=ReportResource(
             kind="report",
@@ -171,28 +162,33 @@ async def test_exact_identity_preserves_other_groups_resources_actions_and_kinds
 
     async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
         artifacts = artifact_store(session)
-        reports = DatabaseGroupGrantStore(session, "report", ReportGrant)
+        reports = DatabaseGrantStore(session, "report", ReportGrant, registry=DEFAULT_TARGET_REGISTRY)
         for grant in (read, reordered, write, other_artifact, other_assignment):
             assert await artifacts.add(grant) is GrantAddition.STORED
         assert await reports.add(report) is GrantAddition.STORED
-        assert set(await artifacts.list_for_group(instance_id)) == {
+        assert set(await artifacts.list_for_scope("")) == {
+            read,
+            write,
+            other_artifact,
+            other_assignment,
+        }
+        assert set(await artifacts.list_for_target(target)) == {
             read,
             write,
             other_artifact,
         }
-        assert len(await artifacts.list_for_group(instance_id)) == 3
+        assert len(await artifacts.list_for_target(target)) == 3
         assert await artifacts.revoke(read)
         assert not await artifacts.revoke(read)
 
     async with database.read_session() as session:
         reader = artifact_reader(session)
-        assert set(await reader.list_for_group(instance_id)) == {write, other_artifact}
-        assert await reader.list_for_group(other_group.instance_id) == (
-            other_assignment,
-        )
-        assert await DatabaseGroupGrantReader(
-            session, "report", ReportGrant
-        ).list_for_group(instance_id) == (report,)
+        assert set(await reader.list_for_target(target)) == {write, other_artifact}
+        assert await reader.list_for_target(other_target) == (other_assignment,)
+        assert await DatabaseGrantReader(
+            session, "report", ReportGrant,
+            registry=DEFAULT_TARGET_REGISTRY,
+        ).list_for_target(target) == (report,)
 
 
 @pytest.mark.parametrize(
@@ -201,14 +197,20 @@ async def test_exact_identity_preserves_other_groups_resources_actions_and_kinds
         {"action": "invoke"},
         {"resource": {"kind": "report", "number": 1}},
         {"resource": {"kind": "artifact", "collection": "alpha"}},
-        {"group_instance_id": "public-group-id"},
+        {"target": {"kind": "group", "instance_id": "public-group-id"}},
+        {"target": {"instance_id": "a" * 32}},
+        {"target": {"kind": "unknown", "instance_id": "a" * 32}},
+        {"target": {"kind": "group", "agent_id": "a" * 32}},
+        {"target": {"kind": "agent", "agent_id": "a" * 32, "instance_id": "a" * 32}},
+        {"target": {"kind": "agent", "target_id": "A" * 32}},
+        {"target": {"kind": " Agent", "target_id": "a" * 32}},
     ],
 )
 def test_contract_rejects_invalid_domain_shape(override: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
         ArtifactGrant.model_validate(
             {
-                "group_instance_id": "a" * 32,
+                "target": {"kind": "group", "target_id": "a" * 32},
                 "resource": {"kind": "artifact", "collection": "alpha", "name": "beta"},
                 "action": "read",
                 **override,
@@ -223,18 +225,24 @@ async def test_resource_kind_can_distinguish_its_own_scope(database: Database) -
     single = ReportResource(kind="report", number=42, scope="single", tags=tags)
     related = ReportResource(kind="report", number=42, scope="related", tags=tags)
     single_grant = ReportGrant(
-        group_instance_id=group.instance_id, resource=single, action="read"
+        target=GroupGrantTarget(kind="group", instance_id=group.instance_id),
+        resource=single,
+        action="read",
     )
     related_grant = ReportGrant(
-        group_instance_id=group.instance_id, resource=related, action="read"
+        target=GroupGrantTarget(kind="group", instance_id=group.instance_id),
+        resource=related,
+        action="read",
     )
 
     async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
-        store = DatabaseGroupGrantStore(session, "report", ReportGrant)
+        store = DatabaseGrantStore(session, "report", ReportGrant, registry=DEFAULT_TARGET_REGISTRY)
         assert await store.add(single_grant) is GrantAddition.STORED
         assert await store.add(related_grant) is GrantAddition.STORED
         assert await store.revoke_resource(single) == 1
-        assert await store.list_for_group(group.instance_id) == (related_grant,)
+        assert await store.list_for_target(
+            GroupGrantTarget(kind="group", instance_id=group.instance_id)
+        ) == (related_grant,)
 
 
 @pytest.mark.asyncio
@@ -254,7 +262,9 @@ async def test_resource_cleanup_is_atomic_and_releases_groups(
                 assert (
                     await store.add(
                         ArtifactGrant(
-                            group_instance_id=instance_id,
+                            target=GroupGrantTarget(
+                                kind="group", instance_id=instance_id
+                            ),
                             resource=resource,
                             action=action,
                         )
@@ -263,7 +273,7 @@ async def test_resource_cleanup_is_atomic_and_releases_groups(
                 )
         await store.add(
             ArtifactGrant(
-                group_instance_id=second.instance_id,
+                target=GroupGrantTarget(kind="group", instance_id=second.instance_id),
                 resource=remaining_resource,
                 action="read",
             )
@@ -281,7 +291,10 @@ async def test_resource_cleanup_is_atomic_and_releases_groups(
         assert await remove_artifact(session, resource) == 4
         assert await store.revoke_resource(resource) == 0
         assert tuple(
-            grant.resource for grant in await store.list_for_group(second.instance_id)
+            grant.resource
+            for grant in await store.list_for_target(
+                GroupGrantTarget(kind="group", instance_id=second.instance_id)
+            )
         ) == (remaining_resource,)
     async with database.read_session() as session:
         assert not await artifact_exists(session, resource)
@@ -297,17 +310,22 @@ async def test_recreated_group_does_not_inherit_grants_or_accept_a_stale_id(
     assert await delete_group(database, old.group_id) == GroupDeleted()
     current = await register_group_instance(database, old.group_id)
     grant = ArtifactGrant(
-        group_instance_id=old.instance_id,
+        target=GroupGrantTarget(kind="group", instance_id=old.instance_id),
         action="read",
         resource=ArtifactResource(kind="artifact", collection="alpha", name="beta"),
     )
 
     assert current.instance_id != old.instance_id
-    assert await add_artifact_grant(database, grant) is GrantAddition.GROUP_NOT_FOUND
+    assert await add_artifact_grant(database, grant) is GrantAddition.TARGET_NOT_FOUND
     async with database.read_session() as session:
         reader = artifact_reader(session)
-        assert await reader.list_for_group(current.instance_id) == ()
-        assert await reader.list_for_group(old.instance_id) == ()
+        assert (
+            await reader.list_for_target(
+                GroupGrantTarget(kind="group", instance_id=current.instance_id)
+            )
+            == ()
+        )
+        assert await reader.list_for_target(grant.target) == ()
 
 
 @pytest.mark.asyncio
@@ -316,7 +334,7 @@ async def test_concurrent_add_and_group_delete_cannot_leave_an_orphan(
 ) -> None:
     group = await register_group_instance(database, "team")
     grant = ArtifactGrant(
-        group_instance_id=group.instance_id,
+        target=GroupGrantTarget(kind="group", instance_id=group.instance_id),
         action="read",
         resource=ArtifactResource(kind="artifact", collection="alpha", name="beta"),
     )
@@ -327,11 +345,11 @@ async def test_concurrent_add_and_group_delete_cannot_leave_an_orphan(
     )
 
     async with database.read_session() as session:
-        listed = await artifact_reader(session).list_for_group(group.instance_id)
+        listed = await artifact_reader(session).list_for_target(grant.target)
     if addition is GrantAddition.STORED:
         assert deletion == GroupInUse()
         assert listed == (grant,)
     else:
-        assert addition is GrantAddition.GROUP_NOT_FOUND
+        assert addition is GrantAddition.TARGET_NOT_FOUND
         assert deletion == GroupDeleted()
         assert listed == ()

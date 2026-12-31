@@ -2,7 +2,8 @@ from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, cast
 
 from fastmcp import FastMCP
-from fastmcp.server.auth import AuthCheck, AuthContext
+from fastmcp.server.auth import AuthContext
+from fastmcp.tools import Tool
 
 from umbod.core.callers import LegacyGroupClaimPolicy
 from umbod.core.capabilities.domain import CapabilityKind
@@ -11,8 +12,12 @@ from umbod.core.permissions import (
     ConnectorCapabilityRef,
     InMemoryGroupConnectorToolPermissions,
 )
-from umbod.mcp.auth.agent_tokens import PublicAgentMultiAuth
-from umbod.mcp.auth.membership import McpAccessTokenAvailability, capture_mcp_caller, restricted_mcp_grants
+from umbod.mcp.skills import PublishedSkillCatalogProvider
+from umbod.mcp.auth.agent_tokens import PublicManagedMultiAuth
+from umbod.mcp.auth.membership import (
+    McpAccessTokenAvailability, capture_mcp_caller, discovery_capabilities, restricted_mcp_grants, verified_grant_context,
+)
+from umbod.mcp.tools.registration import ObservedFunctionTool
 from umbod.mcp.connectors.sdk.provider import ManagedSdkTool
 from umbod.mcp.connectors.sdk.reads import ManagedReadComponent
 from umbod.mcp.connectors.sdk.uploads import ManagedUploadResource, ManagedUploadTool
@@ -23,52 +28,63 @@ class SharedDownstreamCapabilityComponent:
         return _capability_ref_from_context(context)
 
 
-class _AgentCapabilityComponentCheck:
-    def __init__(self, server: FastMCP) -> None:
+class _ManagedPlatformToolCheck:
+    def __init__(self, server: FastMCP, tool: ObservedFunctionTool) -> None:
         self._server = server
+        self._tool = tool
+        self._name = tool.name
 
     def __call__(self, context: AuthContext) -> bool:
         grants = restricted_mcp_grants(self._server, context.token or McpAccessTokenAvailability.UNAVAILABLE)
-        if grants is None:
-            return True
-        ref = _capability_ref_from_context(context)
-        return ref is not None and ref in grants.capabilities
+        return grants is None or (
+            context.token is not None and verified_grant_context(self._server, context.token) is not None
+            and self.registered(self._server, context.component)
+        )
+
+    def registered(self, server: FastMCP, component: object) -> bool:
+        return server is self._server and component is self._tool and self._tool.name == self._name
+
+    def bind_descriptor(self, original: Tool, descriptor: ObservedFunctionTool) -> None:
+        if self.registered(self._server, original):
+            bind_platform_tool(self._server, descriptor)
 
 
-class _AgentPlatformToolCheck:
-    def __init__(self, server: FastMCP) -> None:
-        self._server = server
-
-    def __call__(self, context: AuthContext) -> bool:
-        grants = restricted_mcp_grants(self._server, context.token or McpAccessTokenAvailability.UNAVAILABLE)
-        return grants is None or bool(grants.group_id)
+def bind_platform_tool(server: FastMCP, tool: ObservedFunctionTool) -> None:
+    if isinstance(server.auth, PublicManagedMultiAuth):
+        tool.auth = _ManagedPlatformToolCheck(server, tool)
 
 
-def agent_capability_component_auth(server: FastMCP) -> AuthCheck | None:
-    return _AgentCapabilityComponentCheck(server) if isinstance(getattr(server, "auth", None), PublicAgentMultiAuth) else None
+def platform_tool_descriptor(tool: Tool, *, description: str, tags: set[str]) -> Tool:
+    descriptor = tool.model_copy(update={"description": description, "tags": tags})
+    auth = tool.auth
+    if type(auth) is _ManagedPlatformToolCheck and type(descriptor) is ObservedFunctionTool:
+        auth.bind_descriptor(tool, descriptor)
+    return descriptor
 
 
-def agent_platform_tool_auth(server: FastMCP) -> AuthCheck | None:
-    return _AgentPlatformToolCheck(server) if isinstance(server.auth, PublicAgentMultiAuth) else None
-
-
-def agent_aware_capability_permission_check(
-    server: FastMCP, legacy: Callable[[AuthContext], Awaitable[bool]],
+def managed_capability_permission_check(
+    server: FastMCP, legacy: Callable[[AuthContext], Awaitable[bool]], skills: PublishedSkillCatalogProvider,
+    filesystem_admits: Callable[[FastMCP, AuthContext], Awaitable[bool]],
 ) -> Callable[[AuthContext], Awaitable[bool]]:
     async def check(context: AuthContext) -> bool:
         if isinstance(context.component, (ManagedSdkTool, ManagedReadComponent, ManagedUploadResource, ManagedUploadTool)):
             return context.component.is_visible()
         grants = restricted_mcp_grants(server, context.token or McpAccessTokenAvailability.UNAVAILABLE)
         if grants is None:
+            if isinstance(context.component, SharedDownstreamCapabilityComponent) and context.token is not None:
+                capabilities = discovery_capabilities(server, context.token)
+                if capabilities is not None:
+                    return context.component.group_permission_ref(context) in capabilities
             return await legacy(context)
+        if context.token is None or verified_grant_context(server, context.token) is None:
+            return False
+        if await skills.admits(context.token, context.component) or await filesystem_admits(server, context):
+            return True
         component_auth = getattr(context.component, "auth", None)
-        if isinstance(component_auth, _AgentPlatformToolCheck):
-            return bool(grants.group_id)
+        if type(component_auth) is _ManagedPlatformToolCheck:
+            return component_auth.registered(server, context.component)
         if isinstance(context.component, SharedDownstreamCapabilityComponent):
             ref = context.component.group_permission_ref(context)
-            return ref is not None and ref in grants.capabilities
-        if isinstance(component_auth, _AgentCapabilityComponentCheck):
-            ref = _capability_ref_from_context(context)
             return ref is not None and ref in grants.capabilities
         return False
 
