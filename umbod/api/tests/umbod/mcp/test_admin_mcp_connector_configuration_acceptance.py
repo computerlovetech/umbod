@@ -4,6 +4,7 @@ from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.logging import create_application_failure_signal
 from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory
 import asyncio
+import json
 from collections.abc import AsyncIterator
 from contextlib import AsyncExitStack
 from dataclasses import asdict, dataclass, field, replace
@@ -22,7 +23,7 @@ from umbod.core.connectors.downstream_mcp.probe import (
     ScriptedDownstreamMcpProbe,
 )
 from fastmcp.client.transports import StreamableHttpTransport
-from fastmcp.tools import ToolResult
+from fastmcp.client.client import CallToolResult
 from starlette.applications import Starlette
 
 from umbod.core.activation import ActivationStatus, CapabilityRef
@@ -57,7 +58,7 @@ UPDATE_OPERATION = "update_connector_configuration"
 READY_TO_PUBLISH = {"publication_state": "unpublished", "can_publish": True, "diagnostic": "ready"}
 
 
-def _connector_state(result: ToolResult) -> dict[str, Any]:
+def _connector_state(result: CallToolResult) -> dict[str, Any]:
     assert not result.is_error, result.content
     envelope = result.structured_content
     assert set(envelope) == {"result"}
@@ -141,7 +142,7 @@ class AdminConnectorConfigurationDsl:
     async def available_tools(self) -> set[str]:
         return {tool.name for tool in await self._journey.client.list_tools()}
 
-    async def read(self) -> ToolResult:
+    async def read(self) -> CallToolResult:
         return await self._journey.client.call_tool(
             READ_TOOL,
             {
@@ -161,7 +162,7 @@ class AdminConnectorConfigurationDsl:
         assert group["group_id"] == group_id
         return GroupEdits(group_id, group["instance_id"], self._connector.connector_id)
 
-    async def upsert_raw(self, desired_state: object) -> ToolResult:
+    async def upsert_raw(self, desired_state: object) -> CallToolResult:
         return await self._journey.client.call_tool(
             UPSERT_TOOL,
             {
@@ -1058,56 +1059,85 @@ async def test_unauthorized_caller_cannot_discover_administration_tools(
     assert ADMIN_TOOLS.isdisjoint(await configuration.available_tools())
 
 
+async def _administration_schemas(observer: Client) -> dict[str, str]:
+    return {
+        tool.name: json.dumps((tool.input_schema, tool.output_schema), sort_keys=True)
+        for tool in await observer.list_tools()
+        if tool.name in {READ_TOOL, UPSERT_TOOL} and tool.input_schema and tool.output_schema
+    }
+
+
+async def _read_or_empty_update(configuration: AdminConnectorConfigurationDsl, tool: str) -> CallToolResult:
+    if tool == READ_TOOL:
+        return await configuration.read()
+    return await configuration.upsert_raw({"operations": []})
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tool", [READ_TOOL, UPSERT_TOOL])
 async def test_builtin_administration_success_metadata_preserves_declared_schemas(
-    create_journey: AdminConnectorConfigurationJourneyFactory, tool: str,
+    create_journey: AdminConnectorConfigurationJourneyFactory, subtests: pytest.Subtests,
 ) -> None:
     journey = await create_journey(administrator())
-    async with journey.fresh_client() as client:
-        before = next(item for item in await client.list_tools() if item.name == tool)
-        configuration = AdminConnectorConfigurationDsl(journey)
-        result = await (configuration.read() if tool == READ_TOOL else configuration.upsert_raw({"operations": []}))
-        after = next(item for item in await client.list_tools() if item.name == tool)
-    assert result.structured_content["result"]["operation"] == (
-        READ_OPERATION if tool == READ_TOOL else UPDATE_OPERATION
-    )
-    metadata = result.meta["computerlove.tech/umbod"]
-    assert metadata["schema_version"] == 1
-    assert metadata["guidance"]["outcome"] == "success"
-    assert metadata["guidance"]["operation_state"] == "completed"
-    assert metadata["guidance"]["recovery"]["retry"] == "not_needed"
-    assert metadata["guidance"]["error"] is None
-    assert metadata["guidance"]["recovery"]["instructions"] == []
-    assert metadata["guidance"]["notices"] == []
-    assert metadata["guidance"]["extensions"] == {}
-    assert metadata["extensions"] == {}
-    assert _connector_state(result)["connector"]["connector_id"] == journey.connector.connector_id
-    assert before.input_schema == after.input_schema
-    assert before.output_schema == after.output_schema
+    configuration = AdminConnectorConfigurationDsl(journey)
+    async with journey.fresh_client() as observer:
+        before = await _administration_schemas(observer)
+        assert set(before) == {READ_TOOL, UPSERT_TOOL}
+        for tool, operation in ((READ_TOOL, READ_OPERATION), (UPSERT_TOOL, UPDATE_OPERATION)):
+            with subtests.test(tool=tool):
+                result = await _read_or_empty_update(configuration, tool)
+                assert result.structured_content is not None
+                assert _connector_state(result)["connector"]["connector_id"] == journey.connector.connector_id
+                assert result.structured_content["result"]["operation"] == operation
+                assert result.meta is not None
+                metadata = result.meta["computerlove.tech/umbod"]
+                guidance = metadata["guidance"]
+                assert metadata["schema_version"] == 1
+                assert guidance["outcome"] == "success"
+                assert guidance["operation_state"] == "completed"
+                assert guidance["recovery"]["retry"] == "not_needed"
+                assert guidance["error"] is None
+                assert guidance["recovery"]["instructions"] == []
+                assert guidance["notices"] == []
+                assert guidance["extensions"] == {}
+                assert metadata["extensions"] == {}
+                assert await _administration_schemas(observer) == before
+
+
+def _public_response_json(result: CallToolResult) -> str:
+    return json.dumps({
+        "content": [block.model_dump(mode="json", by_alias=True) for block in result.content],
+        "_meta": result.meta,
+        "structuredContent": result.structured_content,
+    })
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tool", [READ_TOOL, UPSERT_TOOL])
-@pytest.mark.parametrize("connector_id,connector_kind,field", [
-    ("", "downstream_mcp", "connector_id"),
-    ("SECRET_ID", "SECRET_KIND", "connector_kind"),
-])
 async def test_builtin_administration_invalid_arguments_have_safe_field_diagnostics(
-    create_journey: AdminConnectorConfigurationJourneyFactory, tool: str,
-    connector_id: str, connector_kind: str, field: str,
+    create_journey: AdminConnectorConfigurationJourneyFactory, subtests: pytest.Subtests,
 ) -> None:
     journey = await create_journey(administrator())
-    configuration = AdminConnectorConfigurationDsl(journey, ConnectorReference(connector_kind, connector_id))
-    result = await (configuration.read() if tool == READ_TOOL else configuration.upsert_raw({"operations": []}))
-    metadata = result.meta["computerlove.tech/umbod"]
-    assert result.is_error
-    assert metadata["guidance"]["outcome"] == "failure"
-    assert metadata["guidance"]["operation_state"] == "not_started"
-    assert metadata["guidance"]["recovery"]["retry"] == "after_correction"
-    assert metadata["guidance"]["error"]["code"] == "invalid_arguments"
-    assert f"request.connector.{field}" in {issue["field"] for issue in metadata["guidance"]["error"]["issues"]}
-    assert "SECRET" not in repr(result)
+    for connector_id, connector_kind, field_name, reason in (
+        ("", "downstream_mcp", "connector_id", "invalid_length"),
+        ("SECRET_ID", "SECRET_KIND", "connector_kind", "invalid_option"),
+    ):
+        for tool in (READ_TOOL, UPSERT_TOOL):
+            with subtests.test(tool=tool, field=field_name):
+                connector = ConnectorReference(connector_kind, connector_id)
+                configuration = AdminConnectorConfigurationDsl(journey, connector)
+                result = await _read_or_empty_update(configuration, tool)
+                if "SECRET" in _public_response_json(result):
+                    pytest.fail("Public response exposed sensitive connector input")
+                assert result.is_error is True
+                assert result.structured_content is None
+                assert result.meta is not None
+                guidance = result.meta["computerlove.tech/umbod"]["guidance"]
+                assert guidance["outcome"] == "failure"
+                assert guidance["operation_state"] == "not_started"
+                assert guidance["recovery"]["retry"] == "after_correction"
+                assert guidance["error"]["code"] == "invalid_arguments"
+                assert (f"request.connector.{field_name}", reason) in {
+                    (issue["field"], issue["reason"]) for issue in guidance["error"]["issues"]
+                }
 
 
 @pytest.mark.asyncio
