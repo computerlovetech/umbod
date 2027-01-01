@@ -326,6 +326,16 @@ _CATALOG: tuple[ConfigurationCatalogEntry, ...] = (
         "string",
     ),
     ConfigurationCatalogEntry(
+        "permissions",
+        "Permissions",
+        "permissions",
+        "user_grants_enabled",
+        "UMBOD_PERMISSIONS_USER_GRANTS_ENABLED",
+        "User grants enabled",
+        "Allow administrators to manage grants for eligible users. Disabling does not revoke existing grants.",
+        "boolean",
+    ),
+    ConfigurationCatalogEntry(
         "features",
         "Features",
         "feature_toggles",

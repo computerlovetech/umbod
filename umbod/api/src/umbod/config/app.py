@@ -45,6 +45,10 @@ class FeatureTogglesConfig(ConfigModel):
     mcp_administrator_enabled: bool = True
 
 
+class PermissionsConfig(ConfigModel):
+    user_grants_enabled: bool = True
+
+
 class AppConfig(ConfigModel):
     model_config = ConfigDict(hide_input_in_errors=True)
 
@@ -76,6 +80,7 @@ class AppConfig(ConfigModel):
     filesystem: FilesystemRuntimeConfig = Field(default_factory=FilesystemRuntimeConfig)
     cors: CorsConfig = Field(default_factory=CorsConfig)
     feature_toggles: FeatureTogglesConfig = Field(default_factory=FeatureTogglesConfig)
+    permissions: PermissionsConfig = Field(default_factory=PermissionsConfig)
     admin_authentication: AdminAuthConfig = Field(default_factory=AdminAuthConfig)
     user_profile: UserProfileConfig = Field(default_factory=UserProfileConfig)
     personal_connections: PersonalConnectionsConfig = Field(

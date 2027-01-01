@@ -1,10 +1,13 @@
 from uuid import uuid4
 
 import pytest
+from fastapi.testclient import TestClient
 
+from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.observed_grant_users import observe_grant_user
-from tests.support.user_target_http import ISSUER as _ISSUER, user_http as user_http
+from tests.support.user_target_http import ISSUER as _ISSUER, user_app, user_http as user_http
 from tests.umbod.rest.mcp_permissions.assignable_support import AdminPermissionHttp
+from umbod.config import PermissionsConfig
 from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY, GrantTargetRegistry
 from umbod.core.identity_directory import store
 from umbod.core.identity_directory.models import IdentityObservation, StoredUser, new_user
@@ -12,6 +15,37 @@ from umbod.core.identity_directory.schema import USER_TABLE
 from umbod.rest.mcp_permissions.dependencies import get_target_registry
 
 _USERS = "/api/admin/identity-directory/users"
+
+
+def _assert_picker_authorization(client: TestClient, path: str) -> None:
+    for token, status in (("ordinary", 403), ("foreign", 401)):
+        denied = client.get(path, headers={"Authorization": f"Bearer {token}"})
+        assert denied.status_code == status
+        assert denied.json() == {"detail": "Forbidden" if status == 403 else "Unauthorized"}
+        assert denied.headers["cache-control"] == "no-store"
+    anonymous = client.build_request("GET", path)
+    del anonymous.headers["Authorization"]
+    response = client.send(anonymous)
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Unauthorized"}
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_disabled_picker_checks_authorization_before_hiding_observed_users(monkeypatch: pytest.MonkeyPatch) -> None:
+    disabled = PermissionsConfig(user_grants_enabled=False)
+    with user_app(monkeypatch, create_inmemory_runtime(), disabled) as (client, _, factories, counts):
+        assert client.portal is not None
+        database = factories.persistence_runtime.database
+        user_id = client.portal.call(observe_grant_user, database, _ISSUER, "reader", "Reader")
+        counts.reset()
+        for path in (f"{_USERS}?query=Reader", f"{_USERS}/{user_id}"):
+            response = client.get(path)
+            assert response.status_code == 404
+            assert response.json() == {"detail": "Permission target not found"}
+            assert response.headers["cache-control"] == "no-store"
+            _assert_picker_authorization(client, path)
+        assert counts.reads[USER_TABLE.name] == 0
+        assert not counts.writes
 
 
 def test_picker_bounds_profile_search_and_loads_exact_user_outside_page(user_http: AdminPermissionHttp) -> None:
@@ -76,11 +110,7 @@ def test_picker_rejects_unauthorized_or_unregistered_users_before_directory_acce
 
     counts.reset()
     for path in (_USERS, f"{_USERS}/{uuid4().hex}"):
-        for token, status in (("ordinary", 403), ("foreign", 401)):
-            response = client.get(path, headers={"Authorization": f"Bearer {token}"})
-            assert response.status_code == status
-            assert response.headers["cache-control"] == "no-store"
-            assert response.json() == {"detail": "Forbidden" if status == 403 else "Unauthorized"}
+        _assert_picker_authorization(client, path)
     app.dependency_overrides[get_target_registry] = without_user
     for path in (_USERS, f"{_USERS}/{uuid4().hex}"):
         response = client.get(path)

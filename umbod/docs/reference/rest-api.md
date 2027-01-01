@@ -94,7 +94,9 @@ Inventory contains no group overrides. Read the selected target’s `/tool-expos
 
 ### User lookup
 
-With an upstream issuer configured, verified upstream administrators can look up users observed for that issuer. Both endpoints use `Cache-Control: no-store`.
+When `UMBOD_PERMISSIONS_USER_GRANTS_ENABLED=false`, the target catalogue omits `user`. For otherwise authorized administrators, both lookup endpoints and valid GET and PUT requests for all four user permission domains return 404 with `Cache-Control: no-store`. Existing grants and exposure overrides remain effective. See [user grant administration](../../README.md#user-grant-administration) for defaults and rollout.
+
+When administration is enabled, verified upstream administrators can look up users observed for their exact issuer. Both endpoints use `Cache-Control: no-store`.
 
 - `GET /api/admin/identity-directory/users` searches for a case-insensitive substring in profile fields, never the subject. Omit the query to list observed users. Optional `query` accepts up to 1,000 characters; `limit` defaults to 50 (1–100). The response contains `users` entries with `user_id` and `name`, plus `has_more`. Narrow the query when more matches exist.
 - `GET /api/admin/identity-directory/users/{user_id}` returns only `user_id` and `name`, even when the user is outside the current page. Use the 32-character hexadecimal ID as returned. Unknown users return 404. Invalid IDs or search parameters return 422.

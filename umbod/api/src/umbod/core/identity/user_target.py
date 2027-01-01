@@ -64,9 +64,9 @@ def user_target_issuer(registry: GrantTargetRegistry) -> str:
 
 
 def administrator_targets(
-    caller: CallerContext, issuer: str, *, registry: GrantTargetRegistry,
+    caller: CallerContext, issuer: str, *, registry: GrantTargetRegistry, user_grants_enabled: bool,
 ) -> GrantTargetRegistry:
-    if verified_subject(caller, issuer) and user_target_issuer(registry) == issuer:
+    if user_grants_enabled and verified_subject(caller, issuer) and user_target_issuer(registry) == issuer:
         return registry
     visible = tuple(adapter for adapter in registry.adapters if adapter.kind != "user")
     return registry if len(visible) == len(registry.adapters) else GrantTargetRegistry(visible)

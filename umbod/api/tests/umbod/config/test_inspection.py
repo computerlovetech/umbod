@@ -98,6 +98,7 @@ def test_inspector_returns_effective_typed_values() -> None:
     assert entries["UMBOD_MCP_CODE_EXECUTION_TIMEOUT_SECONDS"].value == 12.5
     assert entries["UMBOD_MCP_DOWNSTREAM_DISCOVERY_CONCURRENCY"].value == 7
     assert entries["UMBOD_MCP_DOWNSTREAM_DISCOVERY_ENABLED"].value is True
+    assert entries["UMBOD_PERMISSIONS_USER_GRANTS_ENABLED"].value is True
     assert entries["UMBOD_FEATURE_MCP_ADMINISTRATOR_ENABLED"].value is True
     assert entries["UMBOD_OIDC_REQUIRED_SCOPES"].value == ["openid", "profile"]
     assert entries["UMBOD_AUTH"].value == "auth0"
@@ -123,6 +124,7 @@ def test_catalog_order_is_deterministic_and_canonical_variables_are_unique() -> 
         "telemetry",
         "runtime",
         "endpoints",
+        "permissions",
         "features",
         "mcp",
         "identity",

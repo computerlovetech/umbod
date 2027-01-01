@@ -57,7 +57,10 @@ def get_administrator_targets(
     config: Config,
     registry: TargetRegistryDependency,
 ) -> GrantTargetRegistry:
-    return administrator_targets(caller, config.oidc.issuer_url, registry=registry)
+    return administrator_targets(
+        caller, config.oidc.issuer_url, registry=registry,
+        user_grants_enabled=config.permissions.user_grants_enabled,
+    )
 
 
 AdministratorTargets = Annotated[GrantTargetRegistry, Depends(get_administrator_targets)]

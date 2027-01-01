@@ -24,7 +24,7 @@ from umbod.core.group_grants.registry import (
     configured_identities,
 )
 from umbod.core.group_grants.sources import resolve_caller_sources, resolve_grant_sources, validate_sources
-from umbod.core.identity.user_target import find_observed_user, user_target_issuer
+from umbod.core.identity.user_target import administrator_targets, find_observed_user, user_target_issuer
 from umbod.core.identity_directory.models import DirectoryScope, IdentityObservation, new_user
 from umbod.core.identity_directory.schema import USER_TABLE, DirectoryKey, UserRecord
 from umbod.core.identity_directory.store import DatabaseIdentityDirectory, identity_key
@@ -70,6 +70,16 @@ def test_user_registration_requires_an_issuer_and_has_no_login_or_directory() ->
     assert user.target.policy.domains == {"connectors", "skills", "filesystem", "tool_exposure"}
     assert not user.target.policy.opt_in
     assert user.target.verify is user.target.directory is user.bearer is None
+
+
+def test_administrator_gate_filters_only_registered_users_without_changing_caller_sources() -> None:
+    caller = _snapshot().caller
+    baseline = DEFAULT_IDENTITIES.registry
+    assert administrator_targets(caller, _ISSUER, registry=baseline, user_grants_enabled=True) is baseline
+    hidden = administrator_targets(caller, _ISSUER, registry=_REGISTRY, user_grants_enabled=False)
+    assert hidden.adapters == baseline.adapters
+    assert user_target_issuer(_REGISTRY) == _ISSUER
+    assert administrator_targets(caller, _ISSUER, registry=_REGISTRY, user_grants_enabled=True) is _REGISTRY
 
 
 def test_snapshot_transfers_default_to_group_only_without_coercing_scope() -> None:

@@ -155,6 +155,26 @@ uv run umbod config show            # summary
 uv run umbod config show --advanced # full resolved config
 ```
 
+### User grant administration
+
+Set `UMBOD_PERMISSIONS_USER_GRANTS_ENABLED=false` to remove Users from the permission editors
+and block administrators from looking up users or reading, changing or removing their grants.
+Groups and Agents remain available.
+
+**Disabling administration does not revoke access.** Existing direct grants and tool exposure
+overrides still apply. Remove unwanted assignments before disabling, or re-enable administration
+to inspect and revoke them later. Sign-in, personal connections and filesystem sharing are unchanged.
+
+By default, administrators can manage users with upstream authentication (Admin JWT or MCP OIDC)
+and a configured issuer. The administrator's verified issuer must match exactly. Setting `true`
+does not bypass these requirements. Single-user development and packaged local mode have no
+Users picker, even with `true`.
+
+Set the same value for API and MCP in the environment or Compose `.env`. For Helm, set it as
+a string in both `core.api.env` and `core.mcp.env`. Recreate both Compose services with
+`docker compose up -d api mcp` or roll out the change to every replica. Until the rollout
+finishes, old replicas still enforce the previous policy.
+
 ## Client architecture
 
 The administration frontend is a static SvelteKit SPA served by nginx, without a Node application server. Browser requests use the same-origin `/api` backend API; local static hosting proxies this prefix, while production Ingress routes it directly to Python. Public runtime addresses are delivered through `/app-config.json`.

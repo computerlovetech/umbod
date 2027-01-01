@@ -1,8 +1,10 @@
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 from pytest import MonkeyPatch
 
-from umbod.config import OperatorSettings, load_app_config_without_env_file
+from umbod.config import OperatorSettings, load_app_config_without_env_file, load_server_app_config
 
 
 def _operator(monkeypatch: MonkeyPatch, **env: str) -> OperatorSettings:
@@ -41,6 +43,28 @@ def test_invalid_deletion_approval_default_fails_config_loading(monkeypatch: Mon
     monkeypatch.setenv("UMBOD_REQUIRE_MCP_FILE_DELETION_APPROVAL", "sometimes")
 
     with pytest.raises(ValidationError, match="require_mcp_file_deletion_approval"):
+        load_app_config_without_env_file()
+
+
+@pytest.mark.usefixtures("isolated_operator_environment")
+def test_server_user_grants_override_dotenv_with_process_setting(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    env_file = tmp_path / ".env"
+    env_file.write_text(
+        "UMBOD_ROOT_SECRET=server-root-secret-with-sufficient-entropy\n"
+        "UMBOD_AUTH=dev\n"
+        "UMBOD_PERMISSIONS_USER_GRANTS_ENABLED=true\n"
+    )
+
+    assert load_server_app_config(str(env_file)).permissions.user_grants_enabled is True
+
+    monkeypatch.setenv("UMBOD_PERMISSIONS_USER_GRANTS_ENABLED", "false")
+    assert load_server_app_config(str(env_file)).permissions.user_grants_enabled is False
+
+
+def test_invalid_user_grants_setting_fails_config_loading(monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setenv("UMBOD_PERMISSIONS_USER_GRANTS_ENABLED", "sometimes")
+
+    with pytest.raises(ValidationError, match="permissions_user_grants_enabled"):
         load_app_config_without_env_file()
 
 

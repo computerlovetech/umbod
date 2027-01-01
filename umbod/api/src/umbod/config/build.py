@@ -21,6 +21,7 @@ from umbod.config.app import (
     OAuthStorageConfig,
     OidcConfig,
     OtlpReceiverConfig,
+    PermissionsConfig,
     PersonalConnectionsConfig,
     CleanupConfig,
     RestConfig,
@@ -307,6 +308,13 @@ def assemble_app_config(operator: OperatorSettings, auth_recipe: str) -> AppConf
         cors=CorsConfig(origins=_cors_origins(operator)),
         feature_toggles=FeatureTogglesConfig(
             mcp_administrator_enabled=operator.feature_mcp_administrator_enabled,
+        ),
+        permissions=PermissionsConfig(
+            user_grants_enabled=(
+                auth_recipe in _OIDC_AUTH_RECIPES
+                if operator.permissions_user_grants_enabled is None
+                else operator.permissions_user_grants_enabled
+            ),
         ),
         admin_authentication=_build_admin_auth(operator, auth_recipe),
         user_profile=UserProfileConfig(

@@ -1,14 +1,21 @@
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
+from fastapi.testclient import TestClient
+from httpx2 import Response
 from starlette.routing import Mount
 
+from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.connector_permissions import register_group_with_grants
 from tests.support.downstream_mcp_stores import create_downstream_mcp_stores_for_test
+from tests.support.explicit_group_grants import register_group_instance
 from tests.support.observed_grant_users import observe_grant_user
 from tests.support.skill_grant_persistence import publish_skills
 from tests.support.skill_snapshot_persistence import configure_skill_source
-from tests.support.user_target_http import ISSUER as _ISSUER, user_http as user_http
+from tests.support.user_target_http import ISSUER as _ISSUER, user_app, user_http as user_http
 from tests.umbod.rest.mcp_permissions.assignable_support import AdminPermissionHttp
 from tests.umbod.rest.user_catalogue.managed_inventory import publish_colliding_tools, publish_managed_inventory
+from umbod.config import PermissionsConfig
 from umbod.core.callers import AuthenticationProvenance, CallerContext, CallerSnapshot, GroupMembership
 from umbod.core.filesystem.namespaces import CreateSharedNamespace, SharedNamespaceView
 from umbod.core.filesystem.stores.namespaces import DatabaseNamespaceRegistry
@@ -23,6 +30,72 @@ from umbod.rest.authentication.membership import get_verified_caller_snapshot
 
 _TARGETS = "/api/admin/permissions/targets"
 _USERS = "/api/admin/identity-directory/users"
+
+
+def test_disabled_catalogue_omits_only_the_user_policy(monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime = create_inmemory_runtime()
+    with user_app(monkeypatch, runtime, PermissionsConfig()) as (client, _, _, _):
+        targets = client.get(_TARGETS).raise_for_status().json()["targets"]
+        assert [entry["kind"] for entry in targets] == ["agent", "group", "user"]
+        assert targets[-1] == {
+            "kind": "user", "administration": "replacement",
+            "domains": [
+                {"domain": name, "requires_opt_in": False}
+                for name in ("connectors", "filesystem", "skills", "tool_exposure")
+            ],
+        }
+    disabled = PermissionsConfig(user_grants_enabled=False)
+    with user_app(monkeypatch, runtime, disabled) as (client, _, _, _):
+        catalogue = client.get(_TARGETS)
+        assert catalogue.status_code == 200
+        assert catalogue.headers["cache-control"] == "no-store"
+        assert catalogue.json() == {"targets": targets[:-1]}
+
+
+def test_disabled_user_grants_reject_known_targets_before_lookup(monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime = create_inmemory_runtime()
+    with user_app(monkeypatch, runtime, PermissionsConfig()) as (client, _, _, _):
+        assert client.portal is not None
+        user_id = client.portal.call(observe_grant_user, runtime.database, _ISSUER, "reader", "Reader")
+        base = f"{_TARGETS}/user/{user_id}"
+        snapshots = {
+            domain: client.get(f"{base}/{domain}").raise_for_status().json()
+            for domain in ("connector-grants", "filesystem-grants", "skill-grants", "tool-exposure")
+        }
+    replacements = {
+        "connector-grants": {"expected_revision": snapshots["connector-grants"]["revision"], "direct": []},
+        "filesystem-grants": {
+            "expected_etag": snapshots["filesystem-grants"]["etag"], "enabled": True,
+            "node_shares_enabled": True, "direct": [],
+        },
+        "skill-grants": {"expected_etag": snapshots["skill-grants"]["etag"], "enabled": True, "direct": []},
+        "tool-exposure": {"expected_etag": snapshots["tool-exposure"]["etag"], "enabled": True, "overrides": []},
+    }
+    disabled = PermissionsConfig(user_grants_enabled=False)
+    with user_app(monkeypatch, runtime, disabled) as (client, _, _, counts):
+        counts.reset()
+        for domain, body in replacements.items():
+            path = f"{base}/{domain}"
+            for response in (client.get(path), client.put(path, json=body)):
+                assert response.status_code == 404
+                assert response.json() == {"detail": "Permission target not found"}
+                assert response.headers["cache-control"] == "no-store"
+        assert counts.reads[USER_TABLE.name] == 0
+        assert not counts.writes
+
+
+def test_disabled_user_grants_preserve_group_and_agent_operations(monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime = create_inmemory_runtime()
+    disabled = PermissionsConfig(user_grants_enabled=False)
+    with user_app(monkeypatch, runtime, disabled) as (client, _, _, _):
+        assert client.portal is not None
+        group = client.portal.call(register_group_instance, runtime.database, "team")
+        assert client.get(f"{_TARGETS}/group/{group.instance_id}/connector-grants").status_code == 200
+        agent = client.post("/api/admin/tokens/agents", json={
+            "display_name": "Worker", "memberships": [], "expires_at": None,
+        }).raise_for_status().json()["metadata"]
+        path = f"{_TARGETS}/agent/{agent['agent_id']}/connector-grants"
+        assert client.put(path, json={"expected_revision": 0, "direct": []}).status_code == 200
 
 
 def test_foreign_user_grant_replacement_is_not_found(user_http: AdminPermissionHttp) -> None:
@@ -69,19 +142,14 @@ def test_ineligible_admin_cannot_see_or_use_user_grants_by_known_id(
 def test_simulated_admin_cannot_browse_observed_users(admin_permission_http: AdminPermissionHttp) -> None:
     client, _, _, counts = admin_permission_http
     counts.reset()
+    assert [entry["kind"] for entry in client.get(_TARGETS).json()["targets"]] == ["agent", "group"]
     response = client.get(_USERS)
     assert response.status_code == 401
     assert response.headers["cache-control"] == "no-store"
     assert counts.reads[USER_TABLE.name] == 0
 
 
-def test_user_connector_replacement_drives_catalogue_and_provider_choices(user_http: AdminPermissionHttp) -> None:
-    client, _, factories, _ = user_http
-    assert client.portal is not None
-    database = factories.persistence_runtime.database
-    user_id = client.portal.call(observe_grant_user, database, _ISSUER, "reader", "Reader")
-    connector_id = client.portal.call(publish_managed_inventory, database, False)
-    base = f"{_TARGETS}/user/{user_id}"
+def _save_connector_and_exposure(client: TestClient, base: str, connector_id: str) -> tuple[Response, Response]:
     capability = {"connector_id": connector_id, "capability_kind": "tool", "capability_key": "greet"}
     grants = client.put(f"{base}/connector-grants", json={"expected_revision": 0, "direct": [capability]})
     assert grants.status_code == 200, grants.text
@@ -95,16 +163,53 @@ def test_user_connector_replacement_drives_catalogue_and_provider_choices(user_h
     assert saved.json()["overrides"] == choices
     assert saved.json()["providers"][0]["operations"][0]["source"] == "target"
     assert client.get(path).json() == saved.json()
-    catalogue = client.get("/api/me/connectors")
-    assert catalogue.status_code == 200, catalogue.text
-    assert catalogue.headers["cache-control"] == "no-store"
-    [connector] = catalogue.json()["connectors"]
-    assert connector["connector_id"] == connector_id
-    assert [entry["key"] for entry in connector["capabilities"]] == ["greet"]
-    assert client.get("/api/me/connectors", headers={"Authorization": "Bearer ordinary"}).json()["connectors"] == []
-    revoked = client.put(f"{base}/connector-grants", json={"expected_revision": grants.json()["revision"], "direct": []})
-    assert revoked.status_code == 200
-    assert client.get("/api/me/connectors").json()["connectors"] == []
+    return grants, saved
+
+
+def _assert_concurrent_revocations_denied(client: TestClient, base: str, current_revision: int) -> None:
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        writes = [
+            pool.submit(client.put, f"{base}/connector-grants", json={"expected_revision": revision, "direct": []})
+            for revision in (0, current_revision)
+        ]
+        for write in writes:
+            denied = write.result()
+            assert denied.status_code == 404
+            assert denied.json() == {"detail": "Permission target not found"}
+            assert denied.headers["cache-control"] == "no-store"
+
+
+def test_connector_grants_and_exposure_survive_disabling_user_administration(monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime = create_inmemory_runtime()
+    database = runtime.database
+    with user_app(monkeypatch, runtime, PermissionsConfig()) as (client, _, _, _):
+        assert client.portal is not None
+        user_id = client.portal.call(observe_grant_user, database, _ISSUER, "reader", "Reader")
+        connector_id = client.portal.call(publish_managed_inventory, database, False)
+        base = f"{_TARGETS}/user/{user_id}"
+        grants, saved = _save_connector_and_exposure(client, base, connector_id)
+        catalogue = client.get("/api/me/connectors")
+        assert catalogue.status_code == 200, catalogue.text
+        assert catalogue.headers["cache-control"] == "no-store"
+        [connector] = catalogue.json()["connectors"]
+        assert connector["connector_id"] == connector_id
+        assert [entry["key"] for entry in connector["capabilities"]] == ["greet"]
+        assert client.get("/api/me/connectors", headers={"Authorization": "Bearer ordinary"}).json()["connectors"] == []
+    disabled = PermissionsConfig(user_grants_enabled=False)
+    with user_app(monkeypatch, runtime, disabled) as (restricted, _, _, counts):
+        counts.reset()
+        _assert_concurrent_revocations_denied(restricted, base, grants.json()["revision"])
+        assert not counts.writes
+        assert counts.reads[USER_TABLE.name] == 0
+        assert restricted.get("/api/me/connectors").json() == catalogue.json()
+        assert restricted.get("/api/me/connectors", headers={"Authorization": "Bearer ordinary"}).json()["connectors"] == []
+    restored = PermissionsConfig(user_grants_enabled=True)
+    with user_app(monkeypatch, runtime, restored) as (editor, _, _, _):
+        assert editor.get(f"{base}/tool-exposure").json() == saved.json()
+        assert editor.get(f"{base}/connector-grants").json() == grants.json()
+        revoked = editor.put(f"{base}/connector-grants", json={"expected_revision": grants.json()["revision"], "direct": []})
+        assert revoked.status_code == 200
+        assert editor.get("/api/me/connectors").json()["connectors"] == []
 
 
 def test_catalogue_isolates_scopes_and_honors_user_exposure_during_gateway_collision(

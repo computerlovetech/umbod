@@ -1,3 +1,4 @@
+import pytest
 from pytest import MonkeyPatch
 
 from umbod.config import FilesystemRuntimeConfig
@@ -26,10 +27,31 @@ def test_local_dev_preserves_explicit_directory_issuer_without_enabling_oidc(
         UMBOD_OIDC_ISSUER_URL="http://localhost:18010/dev-issuer",
     )
 
+    assert config.permissions.user_grants_enabled is False
     assert config.oidc.issuer_url == "http://localhost:18010/dev-issuer"
     assert config.oidc.config_url == ""
     assert config.admin_authentication.mode == "simulation"
     assert config.mcp.auth_mode == "single_test_user"
+
+
+@pytest.mark.parametrize(("overrides", "expected"), [
+    pytest.param({}, True, id="upstream-default"),
+    pytest.param({"UMBOD_PERMISSIONS_USER_GRANTS_ENABLED": "false"}, False, id="disabled"),
+])
+def test_local_profile_with_upstream_auth_resolves_user_grants(
+    monkeypatch: MonkeyPatch, overrides: dict[str, str], expected: bool,
+) -> None:
+    config = _config(
+        monkeypatch,
+        UMBOD_PROFILE="local",
+        UMBOD_AUTH="google",
+        UMBOD_OIDC_CLIENT_ID="client-id",
+        UMBOD_OIDC_AUDIENCE="audience",
+        UMBOD_OIDC_ISSUER_URL="https://accounts.google.com",
+        **overrides,
+    )
+
+    assert config.permissions.user_grants_enabled is expected
 
 
 def test_local_none_recipe_disables_admin_and_mcp_auth(monkeypatch: MonkeyPatch) -> None:
@@ -87,6 +109,7 @@ def test_auth0_recipe_derives_discovery_and_jwks(monkeypatch: MonkeyPatch) -> No
     assert config.oidc.config_url == "https://example.eu.auth0.com/.well-known/openid-configuration"
     assert config.oidc.issuer_url == "https://example.eu.auth0.com/"
     assert config.endpoints.mcp_base_url == "https://umbod.computerlove.tech"
+    assert config.permissions.user_grants_enabled is True
     assert config.admin_authentication.mode == "jwt"
     assert config.admin_authentication.environment == "production"
     assert (
