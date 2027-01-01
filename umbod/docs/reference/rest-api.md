@@ -94,7 +94,7 @@ Inventory contains no group overrides. Read the selected target’s `/tool-expos
 
 ### User lookup
 
-When `UMBOD_PERMISSIONS_USER_GRANTS_ENABLED=false`, the target catalogue omits `user`. For otherwise authorized administrators, both lookup endpoints and valid GET and PUT requests for all four user permission domains return 404 with `Cache-Control: no-store`. Existing grants and exposure overrides remain effective. See [user grant administration](../../README.md#user-grant-administration) for defaults and rollout.
+When `UMBOD_PERMISSIONS_USER_GRANTS_ENABLED=false`, the target catalogue omits `user`. For otherwise authorized administrators, both lookup endpoints and valid GET and PUT requests for all four user permission domains return 404 with `Cache-Control: no-store`. Existing grants and exposure overrides remain effective. See [user grant administration](https://github.com/computerlovetech/umbod/blob/main/umbod/README.md#user-grant-administration) for defaults and rollout.
 
 When administration is enabled, verified upstream administrators can look up users observed for their exact issuer. Both endpoints use `Cache-Control: no-store`.
 
