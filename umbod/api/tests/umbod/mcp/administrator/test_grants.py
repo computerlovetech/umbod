@@ -18,8 +18,6 @@ from umbod.core.skills.snapshot_store import DatabaseSkillSnapshotStore
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
 from .test_application import submit_connector, update_connector
-from .test_application import descriptor_snapshot as descriptor_snapshot
-from .test_application import descriptors as descriptors
 from .test_publication import DOWNSTREAM, configure_downstream, inspect, publication
 from tests.umbod.mcp.administrator.application_support import (
     application,

@@ -21,6 +21,7 @@ from umbod.mcp.telemetry import McpTelemetryDependencies
 
 from .test_grants import verified_identity as verified_identity
 from tests.umbod.mcp.administrator.application_support import (
+    administrator_client,
     application,
     application_settings,
     transport,
@@ -303,7 +304,7 @@ async def test_connection_inventory_projects_identity_without_loading_credential
     credentials = AsyncMock()
     monkeypatch.setattr(DatabaseGitHubAppConnections, "list_connections", AsyncMock(return_value=(item,)))
     monkeypatch.setattr(DatabaseGitHubAppConnections, "credentials", credentials)
-    async with skill_source_client(telemetry) as (client, _):
+    async with administrator_client(telemetry) as client:
         result = await client.call_tool("admin_discover", {"request": {"operation": "list_github_app_connections"}})
         assert result.structured_content["result"]["result"] == [{"id": str(item.id), "name": item.name, "repository_url": item.repository_url}]
         credentials.assert_not_awaited()
@@ -316,7 +317,9 @@ async def test_connection_inventory_storage_failure_allows_backoff(
 ) -> None:
     unavailable = AsyncMock(return_value=GitHubAppConnectionFailure.STORAGE_UNAVAILABLE)
     monkeypatch.setattr(DatabaseGitHubAppConnections, "list_connections", unavailable)
-    async with skill_source_client(telemetry) as (client, _):
+    async with administrator_client(telemetry) as client:
         result = await client.call_tool("admin_discover", {"request": {"operation": "list_github_app_connections"}}, raise_on_error=False)
         assert result.is_error
-        assert result.meta["computerlove.tech/umbod"]["guidance"]["recovery"]["retry"] == "after_backoff"
+        guidance = result.meta["computerlove.tech/umbod"]["guidance"]
+        assert guidance["error"]["code"] == "github_app_connection_storage_unavailable"
+        assert guidance["recovery"]["retry"] == "after_backoff"

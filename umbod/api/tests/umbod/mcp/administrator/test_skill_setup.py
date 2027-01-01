@@ -20,6 +20,7 @@ from umbod.mcp.telemetry import McpTelemetryDependencies
 
 from .test_grants import verified_identity as verified_identity
 from tests.umbod.mcp.administrator.application_support import (
+    administrator_client,
     application,
     application_settings,
     transport,
@@ -120,7 +121,7 @@ async def test_update_requires_saved_version_and_does_not_replace_configuration(
 async def test_setup_rejects_secrets_approval_and_ambiguous_recovery(telemetry: McpTelemetryDependencies) -> None:
     prepare = _prepare()
     prepare["proposal"]["source"]["config"]["access"]["private_key"] = "private-probe"
-    async with skill_source_client(telemetry) as (client, _):
+    async with administrator_client(telemetry) as client:
         for tool, request in (
             ("admin_apply", prepare), ("admin_apply", {**_prepare(), "approve": True}),
             ("admin_inspect", READ), ("admin_inspect", {**READ, "setup_id": str(uuid4()), "idempotency_key": str(uuid4())}),
@@ -128,6 +129,10 @@ async def test_setup_rejects_secrets_approval_and_ambiguous_recovery(telemetry: 
             result = await client.call_tool(tool, {"request": request}, raise_on_error=False)
             assert result.is_error and result.structured_content is None
             assert "private-probe" not in repr(result)
+            guidance = result.meta["computerlove.tech/umbod"]["guidance"]
+            assert guidance["error"]["code"] == "invalid_arguments"
+            assert guidance["operation_state"] == "not_started"
+            assert guidance["recovery"]["retry"] == "after_correction"
 
 
 @pytest.mark.asyncio
@@ -136,7 +141,7 @@ async def test_recovery_is_shared_between_verified_administrators_but_rejects_ag
     telemetry: McpTelemetryDependencies, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     request = _prepare()
-    async with skill_source_client(telemetry) as (client, _):
+    async with administrator_client(telemetry) as client:
         pending = await client.call_tool("admin_apply", {"request": request})
         setup_id = pending.structured_content["result"]["result"]["setup_id"]
         other = CallerContext(
@@ -155,6 +160,7 @@ async def test_recovery_is_shared_between_verified_administrators_but_rejects_ag
             assert setup_id not in repr(denied)
         denied = await client.call_tool("admin_apply", {"request": request}, raise_on_error=False)
         assert denied.is_error and denied.structured_content is None
+        assert denied.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "verified_administrator_required"
 
 
 @pytest.mark.asyncio
@@ -169,7 +175,7 @@ async def test_uncertain_prepare_recovers_saved_receipt_without_resubmitting(
     key = UUID(request["idempotency_key"])
     recovery = AsyncMock(return_value=SetupFailure.UNAVAILABLE)
     monkeypatch.setattr(SkillSourceSetup, "recover", recovery)
-    async with skill_source_client(telemetry) as (client, _):
+    async with administrator_client(telemetry) as client:
         failed = await client.call_tool("admin_apply", {"request": request}, raise_on_error=False)
         assert failed.meta["computerlove.tech/umbod"]["guidance"]["recovery"]["retry"] == "inspect_before_retry"
         assert "read_skill_source_setup" in repr(failed.content) and "idempotency_key" in repr(failed.content)

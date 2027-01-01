@@ -24,8 +24,6 @@ from umbod.core.system_settings.provider_group_mappings import (
 from umbod.mcp.administrator.operations import APPLY
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
-from .test_application import descriptor_snapshot as descriptor_snapshot
-from .test_application import descriptors as descriptors
 from tests.umbod.mcp.administrator.application_support import (
     application,
     application_settings,

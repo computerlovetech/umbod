@@ -13,8 +13,6 @@ from umbod.core.persistence import Database
 from umbod.core.skills.snapshot_store import DatabaseSkillSnapshotStore
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
-from .test_application import descriptor_snapshot as descriptor_snapshot
-from .test_application import descriptors as descriptors
 from .test_grants import verified_identity as verified_identity
 from tests.umbod.mcp.administrator.application_support import (
     application,

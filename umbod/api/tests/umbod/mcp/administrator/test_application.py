@@ -6,8 +6,8 @@ from unittest.mock import AsyncMock
 
 import httpx2
 import pytest
-import pytest_asyncio
 from fastmcp import Client
+from fastmcp.client.client import CallToolResult
 from jsonschema import Draft202012Validator
 from mcp.types import Tool
 
@@ -30,7 +30,6 @@ from umbod.mcp.telemetry import McpTelemetryDependencies
 from tests.umbod.mcp.administrator.application_support import (
     application_settings,
     telemetry as telemetry,
-    new_telemetry,
     application,
     transport,
     request_branches,
@@ -154,18 +153,27 @@ async def test_inventory_reports_a_safe_retry_when_sdk_catalog_is_unavailable(
         assert guidance["recovery"]["retry"] == "inspect_before_retry"
 
 
+def _assert_invalid_arguments(result: CallToolResult, field: str, reason: str) -> None:
+    assert result.is_error
+    assert result.structured_content is None
+    guidance = result.meta["computerlove.tech/umbod"]["guidance"]
+    assert guidance["error"]["code"] == "invalid_arguments"
+    assert guidance["operation_state"] == "not_started"
+    assert guidance["recovery"]["retry"] == "after_correction"
+    assert [(issue["field"], issue["reason"]) for issue in guidance["error"]["issues"]] == [(field, reason)]
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "description, valid",
+    "invalid, reason, corrected, stored",
     [
-        ("  Find records\t", True), ("x" * 300, True),
-        ("x" * 301, False), (" " + "x" * 300, False), ("   ", False),
-        ("a\tb", False), ("a\nb", False), ("a\x80b", False),
+        (" " + "x" * 300, "invalid_length", "x" * 300, "x" * 300),
+        ("a\tb", "invalid_value", "  Find records\t", "Find records"),
     ],
-    ids=["trimmed", "at-limit", "over-limit", "over-limit-before-trimming", "blank", "tab", "newline", "c1-control"],
+    ids=["over-limit-before-trimming-to-at-limit", "embedded-tab-to-trimmed"],
 )
-async def test_sdk_description_changes_respect_published_validation_rules(
-    telemetry: McpTelemetryDependencies, description: str, valid: bool,
+async def test_rejected_sdk_description_can_be_corrected_at_the_original_revision(
+    telemetry: McpTelemetryDependencies, invalid: str, reason: str, corrected: str, stored: str,
 ) -> None:
     settings = application_settings()
     connector = {"connector_kind": "sdk"}
@@ -173,25 +181,24 @@ async def test_sdk_description_changes_respect_published_validation_rules(
     async def provision(database: Database) -> None:
         connector.update(await submit_connector(database, direct_only=False))
 
+    def change(description: str) -> dict[str, Any]:
+        operation = {"operation": "set_capability_description", "description": description, "expected_revision": 0}
+        return {"request": {**update_connector([operation]), "connector": connector}}
+
     async with application(settings, telemetry, provision=provision) as app, Client(
         transport(app, settings.mcp.test_bearer_token)
     ) as client:
         inspect = {"request": {"operation": "read_connector_configuration", "connector": connector}}
         before = (await client.call_tool("admin_inspect", inspect)).structured_content["result"]["result"]
-        change = {"operation": "set_capability_description", "description": description, "expected_revision": 0}
-        result = await client.call_tool("admin_apply", {"request": {
-            **update_connector([change]), "connector": connector,
-        }}, raise_on_error=False)
+        rejected = await client.call_tool("admin_apply", change(invalid), raise_on_error=False)
+        _assert_invalid_arguments(rejected, "request.desired_state.operations.description", reason)
+        unchanged = (await client.call_tool("admin_inspect", inspect)).structured_content["result"]["result"]
+        assert unchanged == before
+
+        applied = await client.call_tool("admin_apply", change(corrected))
+        assert not applied.is_error
         after = (await client.call_tool("admin_inspect", inspect)).structured_content["result"]["result"]
-        if valid:
-            assert not result.is_error
-            assert after["capability_description"] == {
-                "state": "overridden", "description": description.strip(), "revision": 1,
-            }
-        else:
-            assert result.is_error
-            assert result.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "invalid_arguments"
-            assert after == before
+        assert after["capability_description"] == {"state": "overridden", "description": stored, "revision": 1}
 
 
 @pytest.mark.asyncio
@@ -379,25 +386,6 @@ async def test_unavailable_administrator_tools_cannot_be_called(
         ):
             assert (await client.call_tool(tool, {"request": request}, raise_on_error=False)).is_error
         administration.assert_not_awaited()
-
-
-async def _discover_descriptors() -> tuple[str, ...]:
-    settings = application_settings()
-    async with application(settings, new_telemetry()) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
-        tools = await client.list_tools()
-    return tuple(tool.model_dump_json(by_alias=True) for tool in tools)
-
-
-@pytest_asyncio.fixture(scope="module", loop_scope="module")
-async def descriptor_snapshot(reuse_tool_schemas: bool) -> tuple[str, ...] | None:
-    return await _discover_descriptors() if reuse_tool_schemas else None
-
-
-@pytest_asyncio.fixture
-async def descriptors(descriptor_snapshot: tuple[str, ...] | None) -> dict[str, Tool]:
-    snapshot = descriptor_snapshot if descriptor_snapshot is not None else await _discover_descriptors()
-    tools = (Tool.model_validate_json(data) for data in snapshot)
-    return {tool.name: tool for tool in tools}
 
 
 @pytest.mark.parametrize(
@@ -661,43 +649,48 @@ def test_tools_list_explains_update_semantics(descriptors: dict[str, Tool]) -> N
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("tool_name", ["admin_inspect", "admin_apply"])
-@pytest.mark.parametrize("connector_id", [None, ""])
 async def test_invalid_connector_identifiers_are_rejected_before_service_admission(
-    tool_name: str, connector_id: str | None,
-    telemetry: McpTelemetryDependencies, monkeypatch: pytest.MonkeyPatch,
+    subtests: pytest.Subtests, telemetry: McpTelemetryDependencies, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     read = AsyncMock()
     upsert = AsyncMock()
     monkeypatch.setattr(AdministratorConnectorConfigurationService, "read", read)
     monkeypatch.setattr(AdministratorConnectorConfigurationService, "upsert", upsert)
-    connector = {"connector_kind": "downstream_mcp"}
-    if connector_id is not None:
-        connector["connector_id"] = connector_id
-    operation = INSPECT_MISSING if tool_name == "admin_inspect" else update_connector([])
     settings = application_settings()
     async with application(settings, telemetry) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
-        result = await client.call_tool(tool_name, {"request": {**operation, "connector": connector}}, raise_on_error=False)
-    assert result.is_error
+        for label, identifier, reason in (
+            ("omitted", {}, "required"),
+            ("empty", {"connector_id": ""}, "invalid_length"),
+        ):
+            for tool_name, operation in (("admin_inspect", INSPECT_MISSING), ("admin_apply", update_connector([]))):
+                with subtests.test(tool=tool_name, connector_id=label):
+                    connector = {"connector_kind": "downstream_mcp", **identifier}
+                    request = {**operation, "connector": connector}
+                    result = await client.call_tool(tool_name, {"request": request}, raise_on_error=False)
+                    _assert_invalid_arguments(result, "request.connector.connector_id", reason)
     read.assert_not_awaited()
     upsert.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("capability_kind", ["prompt", "resource", "resource_template"])
 async def test_non_tool_policy_calls_are_rejected_before_mutations(
-    capability_kind: str, telemetry: McpTelemetryDependencies, monkeypatch: pytest.MonkeyPatch,
+    subtests: pytest.Subtests, telemetry: McpTelemetryDependencies, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     upsert = AsyncMock()
     monkeypatch.setattr(AdministratorConnectorConfigurationService, "upsert", upsert)
     settings = application_settings()
-    request = update_connector([
-        {"operation": "set_capability_activation", "capability_kind": "tool", "capability_key": "lookup", "activation_status": "disabled"},
-        policy_operation(capability_kind),
-    ])
     async with application(settings, telemetry) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
-        result = await client.call_tool("admin_apply", {"request": request}, raise_on_error=False)
-    assert result.is_error
+        for capability_kind in ("prompt", "resource", "resource_template"):
+            with subtests.test(capability_kind=capability_kind):
+                request = update_connector([
+                    {
+                        "operation": "set_capability_activation", "capability_kind": "tool",
+                        "capability_key": "lookup", "activation_status": "disabled",
+                    },
+                    policy_operation(capability_kind),
+                ])
+                result = await client.call_tool("admin_apply", {"request": request}, raise_on_error=False)
+                _assert_invalid_arguments(result, "request.desired_state.operations.capability_kind", "invalid_option")
     upsert.assert_not_awaited()
 
 

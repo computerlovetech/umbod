@@ -5,6 +5,7 @@ from typing import Any
 import httpx2
 import jwt
 import pytest
+from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 from starlette.applications import Starlette
 
@@ -123,6 +124,18 @@ def transport(app: Starlette, token: str) -> StreamableHttpTransport:
         headers={"Authorization": f"Bearer {token}"},
         httpx_client_factory=create_http_client,
     )
+
+
+@asynccontextmanager
+async def administrator_client(
+    telemetry: McpTelemetryDependencies,
+) -> AsyncIterator[Client[Any]]:
+    settings = application_settings()
+    async with (
+        application(settings, telemetry) as app,
+        Client(transport(app, settings.mcp.test_bearer_token)) as client,
+    ):
+        yield client
 
 
 def request_branches(schema: dict[str, Any]) -> list[dict[str, Any]]:

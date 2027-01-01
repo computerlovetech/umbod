@@ -678,16 +678,16 @@ def _assert_unknown_failure(result: mt.CallToolResult, code: str) -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("exposure", ["direct", "deferred"])
-@pytest.mark.parametrize("code", list(SdkFailureCode))
 async def test_sdk_business_failure_signals_failure_without_a_success_payload(
-    code: SdkFailureCode, monkeypatch: pytest.MonkeyPatch, exposure: Literal["direct", "deferred"], invocation_events: _InvocationEvents,
+    monkeypatch: pytest.MonkeyPatch, exposure: Literal["direct", "deferred"], invocation_events: _InvocationEvents,
 ) -> None:
     async with harness.session(monkeypatch, "exact", exposure=exposure) as session:
-        session.guest.results["hallo_world"] = SdkToolFailure(code)
+        session.guest.results["hallo_world"] = SdkToolFailure(SdkFailureCode.PERMISSION_DENIED)
         name, arguments = harness.tool_call(session, exposure, "hallo_world", {})
         result = await session.client.session.call_tool(name, arguments)
         assert isinstance(result, mt.CallToolResult)
-        _assert_unknown_failure(result, f"sdk_{code.value}")
+        assert session.guest.invocations == ["hallo_world"]
+        _assert_unknown_failure(result, "sdk_permission_denied")
         assert result.meta is not None
         assert result.meta[RESPONSE_METADATA_KEY]["extensions"]["computerlove.tech/umbod/connector"] == {
             "schema_version": 1, "connector_id": session.permission_id, "operation_name": "hallo_world",

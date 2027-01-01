@@ -1,6 +1,12 @@
 import asyncio
 from tests.support.connector_permissions import patch_group_permissions
 from umbod.core.groups import GroupInstance
+from umbod.core.invocation.policy import (
+    ConnectorInvocationPolicyKey,
+    ConnectorInvocationPolicyRecord,
+    ConnectorInvocationPolicyUpdate,
+)
+from umbod.core.invocation.policy_store import DatabaseConnectorInvocationPolicyStore
 from umbod.core.permissions.domain import (
     CapabilityPermissionUpdate,
     ConnectorCapabilityRef,
@@ -389,17 +395,20 @@ async def test_stale_discovery_cannot_authorize_execution(
             assert "sdk_unavailable: SDK tool is not available. Check access and configuration." in str(result.content)
 
 
+async def _require_echo_approval(context: PublicAppRuntimeContext, identity: str) -> None:
+    store = DatabaseConnectorInvocationPolicyStore(context.persistence_runtime.database)
+    key = ConnectorInvocationPolicyKey('sdk', identity, 'echo_message')
+    records = await store.compare_and_set_batch((ConnectorInvocationPolicyUpdate(key, 'ask', 0),))
+    assert records == (ConnectorInvocationPolicyRecord(key, 'ask', 1),)
+
+
 @pytest.mark.usefixtures('paused_event_delivery')
 @pytest.mark.asyncio
 async def test_permission_revoked_during_approval_blocks_execution(
     runtime_resources: AsyncExitStack,
 ) -> None:
     app, token, context, echo, group = await build_public_app(runtime_resources)
-    admin = await _admin_client(runtime_resources, context)
-    response = await admin.patch(f'/api/admin/connectors/sdk/{echo.identifier}/capabilities?include=tools', json={
-        "operations": [invocation_policy("echo_message", "ask", 0)],
-    })
-    assert response.status_code == 200
+    await _require_echo_approval(context, echo.identity)
     approved = asyncio.Event()
 
     async def confirm(_message: str, *_args: object) -> dict[str, bool]:
@@ -413,6 +422,11 @@ async def test_permission_revoked_during_approval_blocks_execution(
             assert approved.is_set()
             assert result.is_error
             assert result.structured_content is None
+            assert result.meta is not None
+            guidance = result.meta["computerlove.tech/umbod"]["guidance"]
+            assert guidance["error"]["code"] == "sdk_unavailable"
+            assert guidance["operation_state"] == "not_started"
+            assert guidance["recovery"]["retry"] == "never"
             assert "sdk_unavailable: SDK tool is not available. Check access and configuration." in str(result.content)
 
 
@@ -420,8 +434,7 @@ async def test_permission_revoked_during_approval_blocks_execution(
 @pytest.mark.asyncio
 async def test_admin_ask_policy_requires_agent_confirmation_before_http_invocation(runtime_resources: AsyncExitStack, approved: bool) -> None:
     (app, token, context, echo, _) = await build_public_app(runtime_resources)
-    admin = await _admin_client(runtime_resources, context)
-    policy_response = await admin.patch(f'/api/admin/connectors/sdk/{echo.identifier}/capabilities?include=tools', json={"operations": [invocation_policy("echo_message", "ask", 0)]})
+    await _require_echo_approval(context, echo.identity)
     approval_requests: list[str] = []
 
     async def confirmation_handler(message: str, *_args: object) -> dict[str, bool]:
@@ -430,13 +443,18 @@ async def test_admin_ask_policy_requires_agent_confirmation_before_http_invocati
     async with app.router.lifespan_context(app):
         async with Client(_http_transport(app, token), elicitation_handler=confirmation_handler) as client:
             result = await client.call_tool(echo.route("echo_message"), {'message': 'requires approval'}, raise_on_error=False)
-    assert policy_response.status_code == 200, policy_response.text
-    assert policy_response.json()['tools'][0]['invocation_mode'] == 'ask'
     assert len(approval_requests) == 1
     assert echo.route("echo_message") in approval_requests[0]
     assert result.is_error is not approved
     if approved:
         assert result.structured_content == {"result": {'message': 'requires approval'}}
+    else:
+        assert result.structured_content is None
+        assert result.meta is not None
+        guidance = result.meta["computerlove.tech/umbod"]["guidance"]
+        assert guidance["error"]["code"] == "sdk_invocation_denied"
+        assert guidance["operation_state"] == "not_started"
+        assert guidance["recovery"]["retry"] == "never"
 
 @pytest.mark.asyncio
 async def test_admin_changes_observed_ask_policy_to_direct_without_further_elicitation(runtime_resources: AsyncExitStack) -> None:
@@ -444,6 +462,10 @@ async def test_admin_changes_observed_ask_policy_to_direct_without_further_elici
     admin = await _admin_client(runtime_resources, context)
     activation_path = f'/api/admin/connectors/sdk/{echo.identifier}/capabilities?include=tools'
     ask_response = await admin.patch(activation_path, json={"operations": [invocation_policy("echo_message", "ask", 0)]})
+    assert ask_response.status_code == 200, ask_response.text
+    ask_tool = ask_response.json()['tools'][0]
+    assert ask_tool['invocation_mode'] == 'ask'
+    assert ask_tool['policy_revision'] == 1
     approval_requests: list[str] = []
 
     async def confirmation_handler(message: str, *_args: object) -> dict[str, bool]:
@@ -452,15 +474,17 @@ async def test_admin_changes_observed_ask_policy_to_direct_without_further_elici
     async with app.router.lifespan_context(app):
         async with Client(_http_transport(app, token), elicitation_handler=confirmation_handler) as client:
             ask_result = await client.call_tool(echo.route("echo_message"), {'message': 'ask first'})
+            assert ask_result.is_error is False
+            assert ask_result.structured_content == {"result": {'message': 'ask first'}}
+            assert len(approval_requests) == 1
+            assert echo.route("echo_message") in approval_requests[0]
             direct_response = await admin.patch(activation_path, json={"operations": [invocation_policy("echo_message", "direct", 1)]})
+            assert direct_response.status_code == 200, direct_response.text
+            direct_tool = direct_response.json()['tools'][0]
+            assert direct_tool['invocation_mode'] == 'direct'
+            assert direct_tool['policy_revision'] == 2
             direct_result = await client.call_tool(echo.route("echo_message"), {'message': 'direct next'})
-    assert ask_response.status_code == 200
-    assert ask_response.json()['tools'][0]['policy_revision'] == 1
-    assert ask_result.structured_content == {"result": {'message': 'ask first'}}
     assert len(approval_requests) == 1
-    assert direct_response.status_code == 200
-    assert direct_response.json()['tools'][0]['invocation_mode'] == 'direct'
-    assert direct_response.json()['tools'][0]['policy_revision'] == 2
     assert direct_result.is_error is False
     assert direct_result.structured_content == {"result": {'message': 'direct next'}}
 

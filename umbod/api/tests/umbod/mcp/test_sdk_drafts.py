@@ -983,26 +983,51 @@ async def test_submitting_a_sdk_http_revision_keeps_it_inactive(monkeypatch: pyt
         assert not await published.is_published(submitted["connector_id"])
 
 
+@dataclass(frozen=True)
+class _SdkSubmission:
+    draft_id: str
+    revision_id: str
+    connector_id: str
+    source: str
+
+    @property
+    def connector(self) -> dict[str, str]:
+        return {"connector_kind": "sdk", "connector_id": self.connector_id}
+
+    async def save_revision(self, client: Client, source: str) -> str:
+        saved = tool_payload(await client.call_tool(_SAVE, {
+            "draft_id": self.draft_id, "expected_revision_id": self.revision_id, "source": source,
+        }))
+        return saved["revision_id"]
+
+
+async def _submit_sdk(client: Client, source: str) -> _SdkSubmission:
+    created = tool_payload(await client.call_tool(CREATE, {"source": source}))
+    draft_id, revision_id = created["draft_id"], created["revision_id"]
+    submitted = tool_payload(await client.call_tool(SUBMIT, {"draft_id": draft_id, "revision_id": revision_id}))
+    return _SdkSubmission(draft_id, revision_id, submitted["connector_id"], source)
+
+
+async def _publish_sdk(database: Database, submission: _SdkSubmission) -> None:
+    publishing = await create_connector_publishing_store(database)
+    managed_id = managed_id_from_permission_id(submission.connector_id)
+    await save_settings(database, managed_id, {"workspace": "private-value", "mode": "preview"})
+    await mark_configuration_ready(database, managed_id)
+    await publishing.publish_connector(submission.connector_id)
+
+
 async def _published_revision_pair(
     harness: DraftHarness, client: Client, source: str, candidate: str,
 ) -> dict[str, Any]:
-    saved = tool_payload(await client.call_tool(CREATE, {"source": source}))
-    submitted = tool_payload(await client.call_tool(SUBMIT, {key: saved[key] for key in ("draft_id", "revision_id")}))
-    connector = {"connector_kind": "sdk", "connector_id": submitted["connector_id"]}
+    submission = await _submit_sdk(client, source)
+    connector = submission.connector
     query = {"request": {"operation": "read_sdk_revision_status", "connector": connector}}
-    updated = tool_payload(await client.call_tool(_SAVE, {
-        "draft_id": saved["draft_id"], "expected_revision_id": saved["revision_id"],
-        "source": candidate,
-    }))
+    candidate_id = await submission.save_revision(client, candidate)
     assert tool_payload(await client.call_tool(_INSPECT, query))["result"]["result"]["candidate_revision_id"] == "no_candidate"
-    publishing = await create_connector_publishing_store(harness.database)
-    managed_id = managed_id_from_permission_id(submitted["connector_id"])
-    await save_settings(harness.database, managed_id, {"workspace": "private-value", "mode": "preview"})
-    await mark_configuration_ready(harness.database, managed_id)
-    await publishing.publish_connector(submitted["connector_id"])
+    await _publish_sdk(harness.database, submission)
     status = tool_payload(await client.call_tool(_INSPECT, query))["result"]["result"]
-    assert status["active_revision_id"] == saved["revision_id"]
-    assert status["candidate_revision_id"] == updated["revision_id"]
+    assert status["active_revision_id"] == submission.revision_id
+    assert status["candidate_revision_id"] == candidate_id
     compare = {
         "operation": "inspect_sdk_revision", "connector": connector,
         "expected_active_revision_id": status["active_revision_id"], "candidate_revision_id": status["candidate_revision_id"],
@@ -1013,9 +1038,13 @@ async def _published_revision_pair(
 @dataclass(frozen=True)
 class _SdkConfiguration:
     client: Client
-    connector: dict[str, str]
+    submission: _SdkSubmission
     events: DatabaseEventStream
     database: Database
+
+    @property
+    def connector(self) -> dict[str, str]:
+        return self.submission.connector
 
     async def inspect(self) -> dict[str, Any]:
         result = await self.client.call_tool(_INSPECT, {"request": {
@@ -1038,8 +1067,9 @@ async def _sdk_configuration(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[_
     async with draft_harness(monkeypatch) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
         await register_group_instance(harness.database, "team")
-        pair = await _published_revision_pair(harness, client, source, source.replace("Workspace", "New workspace"))
-        yield _SdkConfiguration(client, pair["connector"], DatabaseEventStream(harness.database), harness.database)
+        submission = await _submit_sdk(client, source)
+        await _publish_sdk(harness.database, submission)
+        yield _SdkConfiguration(client, submission, DatabaseEventStream(harness.database), harness.database)
 
 
 _ENABLE = {
@@ -1086,12 +1116,8 @@ async def detail(*, configuration: dict[str, str], context: HttpContext, book: s
 """
     async with draft_harness(monkeypatch) as harness, harness.connect("admin") as client:
         await harness.set_enabled(True)
-        saved = tool_payload(await client.call_tool(CREATE, {"source": source}))
-        submitted = tool_payload(await client.call_tool(SUBMIT, {key: saved[key] for key in ("draft_id", "revision_id")}))
-        config = _SdkConfiguration(
-            client, {"connector_kind": "sdk", "connector_id": submitted["connector_id"]},
-            DatabaseEventStream(harness.database), harness.database,
-        )
+        submission = await _submit_sdk(client, source)
+        config = _SdkConfiguration(client, submission, DatabaseEventStream(harness.database), harness.database)
         template = "docs://library/{book}"
         result = await config.patch(
             {**_ENABLE, "capability_kind": "prompt"},
@@ -1163,7 +1189,15 @@ async def test_sdk_mixed_patch_reports_changes_and_stale_edit_recovery(
     monkeypatch: pytest.MonkeyPatch, subtests: pytest.Subtests,
 ) -> None:
     async with _sdk_configuration(monkeypatch) as config:
+        submission = config.submission
+        candidate = submission.source.replace('name="probe"', 'name="other"')
+        assert candidate != submission.source
+        head_id = await submission.save_revision(config.client, candidate)
+        assert head_id != submission.revision_id
         before = await config.inspect()
+        assert before["active_revision_id"] == submission.revision_id
+        tool, = before["capabilities"]
+        assert (tool["capability_kind"], tool["capability_key"]) == ("tool", "probe")
         prior_events = await config.events.list_after(0, 100)
         changed = await config.patch(_ENABLE, _ASK, _OVERRIDE, _exposure(before, 0, "deferred"))
         assert changed["capabilities"] == [{
@@ -1174,6 +1208,7 @@ async def test_sdk_mixed_patch_reports_changes_and_stale_edit_recovery(
         current = await config.inspect()
         assert current == {**before, **changed}
         assert current["publication_state"] == "published"
+        assert current["active_revision_id"] == submission.revision_id
         events = await config.events.list_after(0, 100)
         assert sorted(entry.event.event_type for entry in events[len(prior_events):]) == [
             "connector.capability_activation.changed",
@@ -1192,6 +1227,8 @@ async def test_sdk_mixed_patch_reports_changes_and_stale_edit_recovery(
                 guidance = _failure(await config.apply({"operations": operations}))
                 assert guidance["error"]["code"] == code
                 assert guidance["recovery"]["retry"] == "inspect_before_retry"
+                assert await config.inspect() == current
+                assert await config.events.list_after(0, 100) == events
 
 
 async def test_sdk_group_changes_share_one_commit_and_report_exact_assignments(

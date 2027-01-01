@@ -25,8 +25,6 @@ from umbod.mcp.telemetry import McpTelemetryDependencies
 
 from tests.support.fastmcp_applications import CheckedToolSchemas
 
-from .test_application import descriptor_snapshot as descriptor_snapshot
-from .test_application import descriptors as descriptors
 from tests.umbod.mcp.administrator.application_support import (
     application,
     application_settings,
