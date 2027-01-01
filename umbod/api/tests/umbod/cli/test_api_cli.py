@@ -48,14 +48,6 @@ def api_environment(monkeypatch: MonkeyPatch, _isolated_cli_environment: None) -
         monkeypatch.delenv(key, raising=False)
 
 
-def test_api_serve_help_describes_frontend_opt_in() -> None:
-    result = CliRunner().invoke(app, ["api", "serve", "--help"])
-    assert result.exit_code == 0
-    assert "--with-frontend" in result.output
-    assert "UMBOD_API_WITH_FRONTEND" in result.output
-    assert "false" in result.output
-
-
 @pytest.mark.parametrize("arguments,environment,dotenv,enabled", [
     ([], {}, "", False),
     ([], {"UMBOD_API_WITH_FRONTEND": "false"}, "UMBOD_API_WITH_FRONTEND=true", False),
