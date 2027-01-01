@@ -20,7 +20,7 @@ from opentelemetry.proto.resource.v1.resource_pb2 import Resource
 from live_runtime_tests.support.activity import activity_window, wait_for_operations
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 
-pytestmark = pytest.mark.live_development
+pytestmark = pytest.mark.live_local
 
 
 def _request(signal: str) -> Message:

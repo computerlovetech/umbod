@@ -10,7 +10,7 @@ from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
 from pydantic import Field
 from umbod.core.callers.groups import LegacyGroupClaimPolicy, resolve_legacy_group_membership
 from umbod.core.connectors.downstream_mcp.adapters.identity import simulated_user_claims
-from umbod.core.connectors.downstream_mcp.personal.connections.development_identity_models import SimulatedUserIdentity
+from umbod.core.connectors.downstream_mcp.personal.connections.simulation_identity_models import SimulatedUserIdentity
 from umbod.mcp.proxies import Model
 
 
@@ -79,6 +79,13 @@ class SingleTestUserOAuthProvider(InMemoryOAuthProvider):
 
     def is_test_bearer(self, token: AccessToken) -> bool:
         return token.token == self._test_bearer_token
+
+    def is_local_session(self, token: AccessToken, configured_bearer: str) -> bool:
+        return (
+            self._test_bearer_token == configured_bearer
+            and not self.is_test_bearer(token)
+            and token.token in self.access_tokens
+        )
 
     async def verify_token(self, token: str) -> AccessToken | None:
         verified = await super().verify_token(token)

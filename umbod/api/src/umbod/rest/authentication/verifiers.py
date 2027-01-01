@@ -9,7 +9,7 @@ from pydantic import ValidationError
 
 from umbod.rest.authentication.authorization import JwtClaims, JwtVerificationError, JwtVerificationUnavailable, JwtVerifier
 from umbod.core.connectors.downstream_mcp.adapters.identity import simulated_user_claims
-from umbod.core.connectors.downstream_mcp.personal.connections.development_identity_models import SimulatedUserIdentity
+from umbod.core.connectors.downstream_mcp.personal.connections.simulation_identity_models import SimulatedUserIdentity
 
 
 JWKS_REQUEST_TIMEOUT_SECONDS = 3.0

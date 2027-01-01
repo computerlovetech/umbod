@@ -109,11 +109,11 @@ def test_explicit_personal_modes_override_automatic_policy(
     [
         (" ", "UMBOD_PERSONAL_CONNECTIONS_IDENTITY_NAMESPACE is required"),
         (" test:local", "UMBOD_PERSONAL_CONNECTIONS_IDENTITY_NAMESPACE is required"),
-        ("test:", "Development personal connections require a test: identity namespace"),
-        ("authority", "Development personal connections require a test: identity namespace"),
+        ("test:", "Simulated personal connections require a test: identity namespace"),
+        ("authority", "Simulated personal connections require a test: identity namespace"),
     ],
 )
-def test_automatic_selection_rejects_supplied_invalid_development_namespace(
+def test_automatic_selection_rejects_supplied_invalid_simulation_namespace(
     namespace: str, message: str,
 ) -> None:
     operator = OperatorSettings(_env_file=None, personal_connections_identity_namespace=namespace)

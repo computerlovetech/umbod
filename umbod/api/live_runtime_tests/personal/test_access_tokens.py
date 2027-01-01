@@ -20,7 +20,7 @@ from umbod.core.personal_access_tokens.access import (
 TOKEN_API_PATH = "/api/me/personal-access-tokens"
 
 
-@pytest.mark.live_development
+@pytest.mark.live_local
 @pytest.mark.live_signed_identity
 def test_running_setup_advertises_configured_collector_not_forwarded_origin(
     runtime_endpoints: RuntimeEndpoints,
@@ -48,7 +48,7 @@ def test_running_setup_advertises_configured_collector_not_forwarded_origin(
             assert denied.headers["cache-control"] == "no-store"
 
 
-@pytest.mark.live_development
+@pytest.mark.live_local
 @pytest.mark.live_signed_identity
 @pytest.mark.parametrize("harness", ["codex", "claude-code"])
 def test_running_claim_redeems_once_and_authorizes_collector_ingestion(
@@ -80,10 +80,10 @@ def test_running_claim_redeems_once_and_authorizes_collector_ingestion(
             assert revoked.status_code == 204
 
 
-@pytest.mark.live_development
+@pytest.mark.live_local
 @pytest.mark.skipif(
     "UMBOD_TEST_MEMBER_BEARER_TOKEN" in os.environ,
-    reason="Requires the local development runtime stage",
+    reason="Requires the Local runtime stage",
 )
 @pytest.mark.parametrize("signal", ["logs", "metrics", "traces"])
 def test_running_local_user_token_revocation_is_immediate(

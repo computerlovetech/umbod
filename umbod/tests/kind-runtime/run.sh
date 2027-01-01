@@ -27,7 +27,7 @@ usage() {
         "Usage: $0 [--fast-readiness | --standard-readiness] [--prebuilt-images CORE_A_ID FRONTEND_ID CORE_B_ID]" \
         '       [--feature DIRECTORY | --test FILE[::NODE]] [--stage STAGE]' \
         'Paths are relative to umbod/api/live_runtime_tests. Targeted runs do not replace full verification.' \
-        'Stages: development, unmapped_identity, signed_identity, deferred, codemode, installed.' \
+        'Stages: local, unmapped_identity, signed_identity, deferred, codemode, installed.' \
         'Kind uses fast readiness by default. Use --standard-readiness for chart defaults.' \
         "By default, derives ${fixture_repository}:ci-a and :ci-b from ${core_repository}:ci and builds ${frontend_repository}:ci." \
         'To reuse tagged local builds, pass their full sha256 image IDs (shown by docker image ls --no-trunc).'
@@ -400,6 +400,7 @@ kind load docker-image --name "${cluster_name}" "${images[@]}"
 
 start_phase helm_install
 kubectl --context "${kube_context}" create secret generic umbod-ci \
+    --from-literal="UMBOD_OIDC_CLIENT_SECRET=kind-disposable-identity-client-secret" \
     --from-literal="UMBOD_MCP_TEST_BEARER_TOKEN=${UMBOD_TEST_BEARER_TOKEN}" \
     --from-literal="UMBOD_MCP_TEST_BEARER_TOKEN_B=${UMBOD_TEST_BEARER_TOKEN_B}" \
     --from-literal="UMBOD_ROOT_SECRET=${UMBOD_TEST_ROOT_SECRET}"
@@ -433,19 +434,19 @@ start_shared_forwards() {
     start_forward otlp service/umbod-telemetry "${otlp_port}:4318" "${UMBOD_TEST_OTLP_BASE_URL}/ready"
 }
 
-start_development_forwards() {
-    start_phase development_health
+start_local_forwards() {
+    start_phase local_health
     start_shared_forwards
     wait_for_forwards
 }
 
-if includes_stage development; then
-    start_development_forwards
-    start_phase development_bootstrap
+if includes_stage local; then
+    start_local_forwards
+    start_phase local_bootstrap
     python3 "${script_directory}/bootstrap.py"
-    start_phase pytest_development
-    run_pytest development
-    start_phase development_checks
+    start_phase pytest_local
+    run_pytest local
+    start_phase local_checks
     if [[ "${pytest_target}" == live_runtime_tests ]]; then
         kubectl --context "${kube_context}" logs deployment/umbod-core --container api \
             | python3 "${script_directory}/check_telemetry_logs.py"
@@ -455,7 +456,7 @@ if includes_stage development; then
     kubectl --context "${kube_context}" logs deployment/umbod-core --container mcp \
         | python3 "${script_directory}/check_secret_logs.py"
     stop_forwards
-    if [[ "${selected_stages}" == development ]]; then exit 0; fi
+    if [[ "${selected_stages}" == local ]]; then exit 0; fi
 fi
 
 start_phase signed_identity_setup

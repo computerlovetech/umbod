@@ -2,10 +2,10 @@ from typing import Annotated
 
 from fastapi import Depends
 
-from umbod.config.identity_policy import local_development_identity_enabled
+from umbod.config.identity_policy import local_simulation_identity_enabled
 from umbod.core.persistence import Database
 from umbod.core.personal_access_tokens.ownership import (
-    LocalDevelopmentPersonalAccessTokenOwnerResolver,
+    LocalSimulationPersonalAccessTokenOwnerResolver,
     VerifiedPersonalAccessTokenOwnerResolver,
 )
 from umbod.core.personal_access_tokens.ports import PersonalAccessTokenOwnerResolver
@@ -35,8 +35,8 @@ def get_personal_access_token_owner_resolver(
         ConnectorApiDependencyFactories, Depends(get_connector_api_dependency_factories)
     ],
 ) -> PersonalAccessTokenOwnerResolver:
-    if local_development_identity_enabled(factories.settings):
-        return LocalDevelopmentPersonalAccessTokenOwnerResolver(
+    if local_simulation_identity_enabled(factories.settings):
+        return LocalSimulationPersonalAccessTokenOwnerResolver(
             factories.settings.admin_authentication.simulated_user_id
         )
     return VerifiedPersonalAccessTokenOwnerResolver()

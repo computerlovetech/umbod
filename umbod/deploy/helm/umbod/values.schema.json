@@ -441,10 +441,18 @@
         "publicOrigins",
         "features"
       ],
+      "if": { "properties": { "profile": { "const": "production" } } },
+      "then": {
+        "properties": {
+          "authentication": {
+            "properties": { "mode": { "enum": ["auth0", "entra", "google"] } }
+          }
+        }
+      },
       "properties": {
         "profile": {
           "type": "string",
-          "minLength": 1
+          "enum": ["local", "production"]
         },
         "logLevel": {
           "type": "string",
@@ -581,7 +589,7 @@
           "properties": {
             "mode": {
               "type": "string",
-              "minLength": 1
+              "enum": ["auto", "none", "auth0", "entra", "google"]
             },
             "oidc": {
               "type": "object",
@@ -739,6 +747,8 @@
               "enum": [
                 "UMBOD_INSTALLED_CONNECTORS",
                 "PYTHONPATH",
+                "UMBOD_AUTH",
+                "UMBOD_PROFILE",
                 "UMBOD_MCP_REQUIRE_PUBLIC_IP",
                 "UMBOD_TOOL_EXPOSURE_DEFAULT_MODE",
                 "UMBOD_DEPLOYMENT_MODE",

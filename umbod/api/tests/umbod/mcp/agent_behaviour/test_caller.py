@@ -7,7 +7,7 @@ from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from umbod.config import AppConfig
 from umbod.config.defaults import MCP_TEST_BEARER_TOKEN
 from umbod.core.agent_behaviour import CallerNotAuthorized
-from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER, AuthenticationProvenance, DeclaredIssuer, SubjectIdentity, UnavailableIssuer
+from umbod.core.callers import LOCAL_SIMULATION_ISSUER, AuthenticationProvenance, DeclaredIssuer, SubjectIdentity, UnavailableIssuer
 from umbod.mcp.agent_behaviour.authorization import DiagnosticCallerPolicy
 from umbod.mcp.agent_behaviour.caller import CurrentDiagnosticCallerCapture
 from umbod.mcp.auth.factory import MCPAuthProviderFactory
@@ -15,7 +15,7 @@ from umbod.mcp.auth.local_test_auth import SingleTestUserOAuthProvider
 
 
 @pytest.mark.parametrize("allow_local", [True, False])
-def test_configured_local_test_provider_uses_reserved_development_issuer_only_when_allowed(allow_local: bool) -> None:
+def test_configured_local_test_provider_uses_reserved_local_issuer_only_when_allowed(allow_local: bool) -> None:
     provider = SingleTestUserOAuthProvider(MCP_TEST_BEARER_TOKEN, "http://localhost", verified_claims=dict)
     capture = CurrentDiagnosticCallerCapture(FastMCP("diagnostic-caller", auth=provider))
     token = AccessToken(token="diagnostic-test-token", client_id="test", scopes=[], claims={"sub": "local-user"})
@@ -23,7 +23,7 @@ def test_configured_local_test_provider_uses_reserved_development_issuer_only_wh
     try:
         caller = capture.capture()
         assert caller.authentication == AuthenticationProvenance.LOCAL_TEST
-        assert caller.subject == SubjectIdentity(issuer=DeclaredIssuer(value=LOCAL_DEVELOPMENT_ISSUER), subject="local-user")
+        assert caller.subject == SubjectIdentity(issuer=DeclaredIssuer(value=LOCAL_SIMULATION_ISSUER), subject="local-user")
         policy = DiagnosticCallerPolicy(capture, allow_local)
         if allow_local:
             assert policy.require() == caller
@@ -45,7 +45,7 @@ async def test_default_mcp_diagnostic_reporter_matches_simulated_rest_identity()
     try:
         caller = DiagnosticCallerPolicy(capture, True).require()
         assert caller.subject == SubjectIdentity(
-            issuer=DeclaredIssuer(value=LOCAL_DEVELOPMENT_ISSUER),
+            issuer=DeclaredIssuer(value=LOCAL_SIMULATION_ISSUER),
             subject=AppConfig().admin_authentication.simulated_user_id,
         )
     finally:

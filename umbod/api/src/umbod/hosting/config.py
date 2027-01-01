@@ -11,6 +11,7 @@ from umbod.config.base import ConfigModel
 
 
 type DeploymentMode = Literal["standalone", "cluster"]
+OIDC_AUTH_RECIPES = ("auth0", "entra", "google")
 
 
 class RuntimeConfig(ConfigModel):
@@ -19,7 +20,7 @@ class RuntimeConfig(ConfigModel):
     log_level: str = defaults.LOG_LEVEL
     access_log_enabled: bool = defaults.ACCESS_LOG_ENABLED
     profile: str = "local"
-    auth: str = "dev"
+    auth: str = "simulation"
 
 
 def validate_collector_base_url(value: str) -> str:

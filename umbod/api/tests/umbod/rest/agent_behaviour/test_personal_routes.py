@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from tests.persistence_runtime import create_inmemory_runtime
 from umbod.config import AppConfig
 from umbod.core.agent_behaviour import PatternAssessment, PublishConfiguration, SubmitDiagnosticReport, create_agent_behaviour_service
-from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER, AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity
+from umbod.core.callers import LOCAL_SIMULATION_ISSUER, AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity
 from umbod.core.persistence import Database
 from umbod.rest.authentication.verifiers import ProductionJwksJwtVerifier
 from umbod.rest.factories import ConnectorApiDependencyFactories
@@ -104,7 +104,7 @@ def test_default_local_rest_user_can_read_existing_mcp_report() -> None:
         assert client.portal is not None
         client.portal.call(set_reporting, runtime.database, True)
         report_id = str(client.portal.call(
-            seed_report, runtime.database, LOCAL_DEVELOPMENT_ISSUER, "local-test-user", AuthenticationProvenance.LOCAL_TEST,
+            seed_report, runtime.database, LOCAL_SIMULATION_ISSUER, "local-test-user", AuthenticationProvenance.LOCAL_TEST,
         ))
 
         listed = client.get(PATH)

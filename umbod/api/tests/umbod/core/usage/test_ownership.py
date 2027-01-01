@@ -1,7 +1,7 @@
 import pytest
 
 from umbod.core.callers import (
-    LOCAL_DEVELOPMENT_ISSUER,
+    LOCAL_SIMULATION_ISSUER,
     AuthenticationProvenance,
     CallerContext,
     DeclaredIssuer,
@@ -59,7 +59,7 @@ def test_unverified_or_deployment_identity_does_not_establish_usage_owner(proven
 
 
 def test_only_reserved_local_issuer_can_establish_simulated_ownership() -> None:
-    accepted = resolve_usage_owner(caller(LOCAL_DEVELOPMENT_ISSUER, 'user', AuthenticationProvenance.LOCAL_SIMULATION))
+    accepted = resolve_usage_owner(caller(LOCAL_SIMULATION_ISSUER, 'user', AuthenticationProvenance.LOCAL_SIMULATION))
     rejected = resolve_usage_owner(caller('https://claimed.example', 'user', AuthenticationProvenance.LOCAL_SIMULATION))
 
     assert isinstance(accepted, UsageOwner)

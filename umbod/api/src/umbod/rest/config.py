@@ -5,7 +5,7 @@ from pydantic import Field, field_validator
 
 from umbod.config import defaults
 from umbod.config.base import ConfigModel
-from umbod.hosting.config import RuntimeConfig
+from umbod.hosting.config import OIDC_AUTH_RECIPES, RuntimeConfig
 from umbod.mcp.auth_settings import OidcConfig
 
 
@@ -20,7 +20,7 @@ class CorsConfig(ConfigModel):
 
 
 class AdminAuthConfig(ConfigModel):
-    environment: Literal["development", "production"] = "development"
+    environment: Literal["local", "production"] = "local"
     mode: Literal["disabled", "jwt", "simulation"] = "simulation"
     jwt_header_name: str = defaults.ADMIN_JWT_HEADER_NAME
     jwks_url: str = ""
@@ -34,7 +34,7 @@ class AdminAuthConfig(ConfigModel):
 
     def validate_runtime_authentication(self, runtime: RuntimeConfig) -> None:
         if runtime.profile == "production" and (
-            runtime.auth in ("dev", "none")
+            runtime.auth not in OIDC_AUTH_RECIPES
             or self.mode != "jwt"
             or self.environment != "production"
         ):

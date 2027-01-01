@@ -9,7 +9,7 @@ from tests.umbod.rest.groups.deletion_review_http import REVIEWS
 from umbod.config import AdminAuthConfig, AppConfig
 from umbod.config.defaults import PUBLIC_SITE_ORIGIN
 from tests.support.filesystem.namespaces import namespace_access
-from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER
+from umbod.core.callers import LOCAL_SIMULATION_ISSUER
 from umbod.core.filesystem.namespaces import CreateSharedNamespace, SharedNamespaceView
 from umbod.infrastructure import create_filesystem_namespace_management
 from umbod.rest.action_reviews import PrepareNamespaceReview
@@ -29,7 +29,7 @@ CURRENT = {"operation": "delete_namespace", "expected_revision": 1, "expected_ro
 class LocalIssuerVerifier(AcceptedTestVerifier):
     def verify(self, token: str) -> JwtClaims:
         return JwtClaims(claims={
-            **super().verify(token).claims, "iss": LOCAL_DEVELOPMENT_ISSUER,
+            **super().verify(token).claims, "iss": LOCAL_SIMULATION_ISSUER,
             "groups": [] if token == "bob" else ["umbod-admins"],
         })
 
@@ -38,14 +38,14 @@ class LocalIssuerVerifier(AcceptedTestVerifier):
 def namespace_http(namespace_settings: AppConfig) -> Iterator[FilesystemHttp]:
     settings = namespace_settings.model_copy(update={
         "admin_authentication": AdminAuthConfig(mode="jwt", jwks_url="https://identity.example/jwks"),
-        "oidc": namespace_settings.oidc.model_copy(update={"issuer_url": LOCAL_DEVELOPMENT_ISSUER}),
+        "oidc": namespace_settings.oidc.model_copy(update={"issuer_url": LOCAL_SIMULATION_ISSUER}),
         "mcp": namespace_settings.mcp.model_copy(update={"auth_mode": "oidc", "permission_group_claim": "filesystem_groups"}),
     })
     with filesystem_client(create_app(settings, user_verifier=LocalIssuerVerifier(), admin_verifier=LocalIssuerVerifier())) as http:
         yield http
 
 
-def shared_for_user(http: FilesystemHttp, name: str, issuer: str = LOCAL_DEVELOPMENT_ISSUER) -> SharedNamespaceView:
+def shared_for_user(http: FilesystemHttp, name: str, issuer: str = LOCAL_SIMULATION_ISSUER) -> SharedNamespaceView:
     database = http.runtime.persistence_runtime.database
     management = create_filesystem_namespace_management(database=database, issuer=issuer)
     created = http.client.portal.call(management.create, CreateSharedNamespace(
@@ -170,7 +170,7 @@ def test_delete_requires_both_current_positive_integer_revisions(
     assert response.json()["detail"]["code"] == code
     assert response.headers["cache-control"] == "no-store"
     management = create_filesystem_namespace_management(
-        database=namespace_http.runtime.persistence_runtime.database, issuer=LOCAL_DEVELOPMENT_ISSUER,
+        database=namespace_http.runtime.persistence_runtime.database, issuer=LOCAL_SIMULATION_ISSUER,
     )
     assert client.portal.call(management.list) == [target]
 

@@ -22,15 +22,15 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.refresh.provider_ports 
 @pytest.fixture
 def callback_settings() -> AppConfig:
     return AppConfig(
-        runtime={"profile": "local", "auth": "dev"},
-        admin_authentication={"mode": "simulation", "environment": "development", "simulated_user_id": "test-user"},
+        runtime={"profile": "local", "auth": "simulation"},
+        admin_authentication={"mode": "simulation", "environment": "local", "simulated_user_id": "test-user"},
         personal_connections={"enabled": True, "identity_namespace": "test:callbacks"},
     )
 
 
 def test_only_explicit_local_simulation_settings_select_http_callback_policy(callback_settings: AppConfig) -> None:
     factories = Mock(spec=ConnectorApiDependencyFactories, settings=callback_settings)
-    assert get_personal_callback_policy(factories) is CallbackURLPolicy.LOCAL_DEVELOPMENT
+    assert get_personal_callback_policy(factories) is CallbackURLPolicy.LOCAL_SIMULATION
 
 
 @pytest.mark.parametrize("section,updates", (

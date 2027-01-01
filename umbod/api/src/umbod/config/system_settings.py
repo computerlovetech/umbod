@@ -1,6 +1,7 @@
 from umbod.core.system_settings import SettingsNotConfigured, SystemSettings
 
 from .app import AppConfig
+from .identity_policy import local_mcp_simulation_enabled
 
 
 class ConfiguredSystemSettingsDefaults:
@@ -9,7 +10,7 @@ class ConfiguredSystemSettingsDefaults:
         approval = config.filesystem.require_mcp_file_deletion_approval
         if approval is not None:
             values["require_mcp_file_deletion_approval"] = approval
-        if config.mcp.packaged_local_mode:
+        if local_mcp_simulation_enabled(config):
             values["sdk_connectors_enabled"] = True
         self._defaults = SystemSettings.model_validate(values) if values else SettingsNotConfigured.UNSET
 

@@ -151,7 +151,7 @@ async def test_http_refresh_context_requires_current_local_callback_policy(
     with pytest.raises(PersonalOAuthRefreshUncertain):
         await strict.refresh(command)
     assert not transport.requests
-    local: PersonalOAuthRefreshProvider = StoredPersonalOAuthRefreshProvider(CallbackURLPolicy.LOCAL_DEVELOPMENT, transport, applications=InMemoryPersonalOAuthApplicationStore(application_clock), clock=application_clock)
+    local: PersonalOAuthRefreshProvider = StoredPersonalOAuthRefreshProvider(CallbackURLPolicy.LOCAL_SIMULATION, transport, applications=InMemoryPersonalOAuthApplicationStore(application_clock), clock=application_clock)
     renewed = await local.refresh(command)
     assert PersonalOAuthGrant.model_validate_json(renewed.authorization.get_secret_value()).redirect_uri == uri
     assert len(transport.requests) == 1

@@ -6,7 +6,7 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 from starlette.types import ASGIApp
 
 from umbod.hosting.config import RuntimeConfig
-from umbod.config.identity_policy import local_development_runtime
+from umbod.config.identity_policy import local_simulation_runtime
 from umbod.core.callers import AuthenticationProvenance, CallerContext
 from umbod.rest.authentication.authorization import (
     AdminAuthorizationPolicy,
@@ -39,7 +39,7 @@ class AdminAuthenticationModeSettingsPort(Protocol):
 
 
 class AdminJwtVerifierSettingsPort(AdminAuthenticationModeSettingsPort, Protocol):
-    environment: Literal["development", "production"]
+    environment: Literal["local", "production"]
     jwks_url: str
 
 
@@ -96,9 +96,9 @@ class AdminAuthenticationStrategy(Protocol):
 class JwtVerifierFactory:
     def create(self, settings: APISettingsPort) -> JwtVerifier:
         authentication_settings = settings.admin_authentication
-        local_dev = local_development_runtime(settings.runtime)
+        local_simulation = local_simulation_runtime(settings.runtime)
         if authentication_settings.mode == "simulation":
-            if not local_dev or authentication_settings.environment != "development":
+            if not local_simulation or authentication_settings.environment != "local":
                 return RejectingJwtVerifier()
             return SimulatedJwtVerifier(
                 authentication_settings.simulated_user_id,
@@ -110,7 +110,7 @@ class JwtVerifierFactory:
             )
         if authentication_settings.mode != "jwt":
             return RejectingJwtVerifier()
-        if local_dev and authentication_settings.environment == "development":
+        if local_simulation and authentication_settings.environment == "local":
             return SemanticJwtVerifier()
         if authentication_settings.environment == "production" or all(value.strip() for value in (
             authentication_settings.jwks_url, settings.oidc.issuer_url, settings.oidc.audience,
@@ -215,6 +215,6 @@ class SuppliedJwtVerifierFactory(JwtVerifierFactory):
         self.verifier = verifier
 
     def create(self, settings: APISettingsPort) -> JwtVerifier:
-        if isinstance(self.verifier, (SimulatedJwtVerifier, SemanticJwtVerifier)) and not local_development_runtime(settings.runtime):
+        if isinstance(self.verifier, (SimulatedJwtVerifier, SemanticJwtVerifier)) and not local_simulation_runtime(settings.runtime):
             return RejectingJwtVerifier()
         return self.verifier

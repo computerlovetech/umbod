@@ -33,11 +33,12 @@ from tests.persistence_runtime import prepared_inmemory_runtime
 from tests.support.generators import fail_before_yield
 from umbod.config.connector_encryption import ConnectorCiphers
 from tests.support.configuration import in_memory_app_settings
+from tests.support.local_mcp_oauth import local_session
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
 from umbod.core.administrator.action_reviews import ReviewActor, ReviewDecision, create_action_reviews
 from umbod.core.administrator.access import AdministratorAccess
 from umbod.core.agent_tokens import CreateAgent, create_agent_credential_service
-from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER
+from umbod.core.callers import LOCAL_SIMULATION_ISSUER
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.downstream_mcp.models import NoAuthConnectorDefinition, OAuthConnectorDefinition, StaticBearerConnectorDefinition
 from umbod.core.connectors.downstream_mcp.setup import (
@@ -222,6 +223,7 @@ async def test_administrator_gateway_adapts_schemas_and_rechecks_draft_availabil
     monkeypatch: pytest.MonkeyPatch, surface: Literal["administrator", "public"],
 ) -> None:
     async with draft_harness(monkeypatch, surface=surface, mode=_ADMIN_GATEWAY) as harness, harness.connect("admin") as client:
+        await harness.set_enabled(False)
         direct = {tool.name for tool in await client.list_tools()}
         assert not direct.intersection(_ADMIN_TOOLS | _NAMES)
         assert {"search_tools", "execute_tool"} <= direct
@@ -377,15 +379,16 @@ async def test_public_mcp_does_not_expose_admin_tools_when_hosted_separately(mon
         assert await harness.authoring_state() == ([], [], [])
 
 
+@pytest.mark.parametrize("surface", ["administrator", "public"])
 @pytest.mark.parametrize("simulated_admin", [False, True])
-async def test_local_dev_http_profile_and_mcp_draft_author_agree(
-    monkeypatch: pytest.MonkeyPatch, simulated_admin: bool,
+async def test_local_simulation_http_profile_and_mcp_draft_author_agree(
+    monkeypatch: pytest.MonkeyPatch, simulated_admin: bool, surface: Literal["administrator", "public"],
 ) -> None:
     token = jwt.encode({
         "sub": "compose-author", "email": "raw@example.com", "groups": ["umbod-admins", "engineering"],
     }, "", algorithm="none")
     monkeypatch.setenv("UMBOD_PROFILE", "local")
-    monkeypatch.setenv("UMBOD_AUTH", "dev")
+    monkeypatch.delenv("UMBOD_AUTH", raising=False)
     monkeypatch.setenv("UMBOD_MCP_TEST_BEARER_TOKEN", token)
     monkeypatch.setenv("UMBOD_ADMIN_AUTHENTICATION_SIMULATED_ADMIN", str(simulated_admin))
     monkeypatch.setenv("UMBOD_ADMIN_AUTHENTICATION_SIMULATED_USER_NAME", "Configured Name")
@@ -402,23 +405,22 @@ async def test_local_dev_http_profile_and_mcp_draft_author_agree(
     }
     assert profile.json()["capabilities"]["administration"] is simulated_admin
 
-    shared = settings.model_copy(update={
-        "mcp_administrator": settings.mcp_administrator.model_copy(update={"hosting": "shared"}),
-    })
-    async with draft_harness(monkeypatch, surface="public", configured_settings=shared) as public, public.connect(token) as client:
-        tools = {tool.name for tool in await client.list_tools()}
-        assert ("admin_discover" in tools) is simulated_admin
-        assert CREATE not in tools
-        await public.set_enabled(True)
-        assert (CREATE in {tool.name for tool in await client.list_tools()}) is simulated_admin
-
-    async with draft_harness(monkeypatch, configured_settings=settings) as administrator, administrator.connect(token) as client:
-        await administrator.set_enabled(True)
+    if surface == "public":
+        settings.mcp_administrator.hosting = "shared"
+    origin = settings.endpoints.mcp_base_url if surface == "public" else settings.mcp_administrator.base_url
+    async with (
+        draft_harness(monkeypatch, surface=surface, configured_settings=settings) as administrator,
+        administrator.connect(await local_session(administrator.app, origin)) as client,
+    ):
+        async with administrator.connect(token) as raw:
+            tools = {tool.name for tool in await raw.list_tools()}
+            assert ("admin_discover" in tools) is simulated_admin
+            await _assert_authoring_denied(raw, {CREATE: {"source": "local source"}})
         assert (CREATE in {tool.name for tool in await client.list_tools()}) is simulated_admin
         result = await client.call_tool(CREATE, {"source": "local source"}, raise_on_error=False)
         if simulated_admin:
             head = tool_payload(await client.call_tool(_READ, {"draft_id": tool_payload(result)["draft_id"]}))
-            assert head["head_authored_by"] == {"issuer": LOCAL_DEVELOPMENT_ISSUER, "subject": profile.json()["user"]["id"]}
+            assert head["head_authored_by"] == {"issuer": LOCAL_SIMULATION_ISSUER, "subject": profile.json()["user"]["id"]}
         else:
             assert result.is_error
             assert await administrator.authoring_state() == ([], [], [])
@@ -479,6 +481,7 @@ async def _assert_authoring_guide_reads_denied(client: Client) -> None:
 
 async def test_same_administrator_session_observes_sdk_drafts_toggle(monkeypatch: pytest.MonkeyPatch) -> None:
     async with draft_harness(monkeypatch) as harness, harness.connect("admin") as client:
+        await harness.set_enabled(False)
         session_id = client.transport.get_session_id()
         assert session_id is not None
         baseline = {tool.name for tool in await client.list_tools()}
@@ -2335,7 +2338,7 @@ async def test_packaged_setup_hides_sdk_operations_and_returns_same_denial_as_mi
         assert _failure(await client.call_tool(_INSPECT, key_query, raise_on_error=False)) == missing
 
 
-@pytest.mark.parametrize("foreign_token", ["scoped_local_admin", "different_local_subject"])
+@pytest.mark.parametrize("foreign_token", ["scoped_local_admin", "different_local_subject", "different_local_issuer"])
 async def test_packaged_setup_rejects_scoped_or_different_administrator(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, foreign_token: str,
 ) -> None:
@@ -2348,6 +2351,8 @@ async def test_packaged_setup_rejects_scoped_or_different_administrator(
         if bearer != foreign_token:
             return verified
         verified = verified.model_copy(update={"token": bearer})
+        if bearer == "different_local_issuer":
+            return verified.model_copy(update={"claims": {**verified.claims, "iss": "https://other.example"}})
         if bearer == "different_local_subject":
             return verified.model_copy(update={"claims": {**verified.claims, "sub": "other-local-user"}})
         return GroupScopedAccessToken(**verified.model_dump(), group_scope=OneMcpGroup(kind="one", group_id="engineering"))

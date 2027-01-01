@@ -29,7 +29,7 @@ LOOPBACK_CALLBACKS = (
 
 @pytest.mark.parametrize("uri", LOOPBACK_CALLBACKS)
 def test_http_callback_requires_local_policy_and_never_becomes_outbound_destination(uri: str) -> None:
-    validate_callback_url(uri, CallbackURLPolicy.LOCAL_DEVELOPMENT)
+    validate_callback_url(uri, CallbackURLPolicy.LOCAL_SIMULATION)
     with pytest.raises(ValueError, match=r"^Invalid callback URL$"):
         validate_callback_url(uri, CallbackURLPolicy.STRICT)
     with pytest.raises(ValueError, match=r"^Invalid URL$"):
@@ -98,7 +98,7 @@ async def test_local_http_callback_prepares_and_exchanges_with_exact_saved_bindi
     if method == "dynamic":
         responses.append(response(client_metadata))
     transport = InMemoryOAuthHttpTransport(responses)
-    provider: PersonalOAuthProvider = DiscoveredPersonalOAuthProvider(CallbackURLPolicy.LOCAL_DEVELOPMENT, transport, applications=InMemoryPersonalOAuthApplicationStore(application_clock), clock=application_clock)
+    provider: PersonalOAuthProvider = DiscoveredPersonalOAuthProvider(CallbackURLPolicy.LOCAL_SIMULATION, transport, applications=InMemoryPersonalOAuthApplicationStore(application_clock), clock=application_clock)
     prepared = await provider.prepare(preparation)
     assert parse_qs(urlsplit(prepared.authorization_url.get_secret_value()).query)["redirect_uri"] == [final_uri]
     assert json.loads(prepared.context.get_secret_value())["redirect_uri"] == final_uri
@@ -111,7 +111,7 @@ async def test_local_http_callback_prepares_and_exchanges_with_exact_saved_bindi
     with pytest.raises(PersonalOAuthProviderFailure):
         await strict.exchange(exchange_command(preparation, prepared))
     assert not exchange_transport.requests
-    resumed: PersonalOAuthProvider = DiscoveredPersonalOAuthProvider(CallbackURLPolicy.LOCAL_DEVELOPMENT, exchange_transport, applications=InMemoryPersonalOAuthApplicationStore(application_clock), clock=application_clock)
+    resumed: PersonalOAuthProvider = DiscoveredPersonalOAuthProvider(CallbackURLPolicy.LOCAL_SIMULATION, exchange_transport, applications=InMemoryPersonalOAuthApplicationStore(application_clock), clock=application_clock)
     await resumed.exchange(exchange_command(preparation, prepared))
     assert len(exchange_transport.requests) == 1
     assert parse_qs(exchange_transport.requests[0].body.get_secret_value())["redirect_uri"] == [final_uri]
@@ -144,7 +144,7 @@ async def test_registration_application_type_echo_is_bound_when_present(
             "null": None, "wrong_type": 1,
         }[echo]
     transport = InMemoryOAuthHttpTransport([response(resource_metadata), response(server_metadata), response(client_metadata)])
-    provider: PersonalOAuthProvider = DiscoveredPersonalOAuthProvider(CallbackURLPolicy.LOCAL_DEVELOPMENT, transport, applications=InMemoryPersonalOAuthApplicationStore(application_clock), clock=application_clock)
+    provider: PersonalOAuthProvider = DiscoveredPersonalOAuthProvider(CallbackURLPolicy.LOCAL_SIMULATION, transport, applications=InMemoryPersonalOAuthApplicationStore(application_clock), clock=application_clock)
     if echo in ("matching", "missing"):
         await provider.prepare(preparation)
     else:
@@ -178,7 +178,7 @@ async def test_local_callback_policy_does_not_relax_discovered_outbound_destinat
     preparation = preparation.model_copy(update={"redirect_uri": LOOPBACK_CALLBACKS[0]})
     server_metadata[field] = url
     transport = InMemoryOAuthHttpTransport([response(resource_metadata), response(server_metadata)])
-    provider: PersonalOAuthProvider = DiscoveredPersonalOAuthProvider(CallbackURLPolicy.LOCAL_DEVELOPMENT, transport, applications=InMemoryPersonalOAuthApplicationStore(application_clock), clock=application_clock)
+    provider: PersonalOAuthProvider = DiscoveredPersonalOAuthProvider(CallbackURLPolicy.LOCAL_SIMULATION, transport, applications=InMemoryPersonalOAuthApplicationStore(application_clock), clock=application_clock)
     with pytest.raises(PersonalOAuthProviderUnsupported):
         await provider.prepare(preparation)
     assert len(transport.requests) == 2

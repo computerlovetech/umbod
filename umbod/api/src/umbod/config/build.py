@@ -36,8 +36,8 @@ from umbod.config.personal_connection_policy import (
     resolve_personal_connections_oauth_enabled,
 )
 from umbod.config.secret_derivation import derive_secret
-from umbod.config.validate import _OIDC_AUTH_RECIPES
 from umbod.core.usage.config import PersonalUsageConfig
+from umbod.hosting.config import OIDC_AUTH_RECIPES
 
 _PROVIDER_BY_RECIPE = {
     "auth0": "auth0",
@@ -137,16 +137,15 @@ def _derived_issuer_url(operator: OperatorSettings, auth_recipe: str) -> str:
 
 
 def _build_admin_auth(operator: OperatorSettings, auth_recipe: str) -> AdminAuthConfig:
-    environment = "production" if operator.profile == "production" else "development"
     mode = (
         "disabled"
         if auth_recipe == "none"
         else "simulation"
-        if auth_recipe == "dev"
+        if auth_recipe == "simulation"
         else "jwt"
     )
     return AdminAuthConfig(
-        environment=environment,
+        environment=operator.profile,
         mode=mode,
         jwt_header_name=operator.admin_jwt_header_name,
         jwks_url=_derived_jwks_url(operator, auth_recipe),
@@ -155,7 +154,7 @@ def _build_admin_auth(operator: OperatorSettings, auth_recipe: str) -> AdminAuth
         simulated_admin=operator.admin_simulated_admin,
         simulated_user_id=(
             resolve_local_test_subject(operator)
-            if auth_recipe == "dev"
+            if auth_recipe == "simulation"
             else defaults.ADMIN_SIMULATED_USER_ID
         ),
         simulated_user_email=operator.admin_simulated_user_email,
@@ -184,11 +183,11 @@ def _build_mcp(operator: OperatorSettings, auth_recipe: str) -> McpConfig:
             "none"
             if auth_recipe == "none"
             else "single_test_user"
-            if auth_recipe == "dev"
+            if auth_recipe == "simulation"
             else "oidc"
         ),
         test_user_email=operator.mcp_test_user_email,
-        test_bearer_token=operator.mcp_test_bearer_token if auth_recipe == "dev" else "",
+        test_bearer_token=operator.mcp_test_bearer_token if auth_recipe == "simulation" else "",
         test_user_group=operator.mcp_test_user_group,
         permission_group_claim=_mcp_permission_claim(operator, auth_recipe),
         auth_debug_enabled=operator.mcp_auth_debug_enabled,
@@ -196,7 +195,7 @@ def _build_mcp(operator: OperatorSettings, auth_recipe: str) -> McpConfig:
 
 
 def _build_oidc(operator: OperatorSettings, auth_recipe: str) -> OidcConfig:
-    if auth_recipe not in _OIDC_AUTH_RECIPES:
+    if auth_recipe not in OIDC_AUTH_RECIPES:
         return OidcConfig(issuer_url=operator.oidc_issuer_url)
     return OidcConfig(
         provider=_PROVIDER_BY_RECIPE[auth_recipe],
@@ -311,7 +310,7 @@ def assemble_app_config(operator: OperatorSettings, auth_recipe: str) -> AppConf
         ),
         permissions=PermissionsConfig(
             user_grants_enabled=(
-                auth_recipe in _OIDC_AUTH_RECIPES
+                auth_recipe in OIDC_AUTH_RECIPES
                 if operator.permissions_user_grants_enabled is None
                 else operator.permissions_user_grants_enabled
             ),

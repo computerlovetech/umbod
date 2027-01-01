@@ -1,6 +1,6 @@
 from collections.abc import Mapping
 
-from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER
+from umbod.core.callers import LOCAL_SIMULATION_ISSUER
 
 from ..personal.connections import (
     AbsentIssuer,
@@ -10,7 +10,7 @@ from ..personal.connections import (
     PersonalIdentityFacts,
     UnavailableIdentityString,
 )
-from ..personal.connections.development_identity_models import SimulatedUserIdentity
+from ..personal.connections.simulation_identity_models import SimulatedUserIdentity
 
 
 def observed_identity_string(value: object) -> ObservedIdentityString | UnavailableIdentityString:
@@ -49,7 +49,7 @@ def personal_identity_facts(claims: Mapping[str, object]) -> PersonalIdentityFac
 
 def simulated_user_claims(identity: SimulatedUserIdentity) -> dict[str, object]:
     claims: dict[str, object] = {
-        "iss": LOCAL_DEVELOPMENT_ISSUER,
+        "iss": LOCAL_SIMULATION_ISSUER,
         "sub": identity.user_id, "email": identity.email, "name": identity.name,
     }
     if identity.simulated_admin:

@@ -7,7 +7,7 @@ from pydantic import JsonValue
 
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 
-pytestmark = pytest.mark.live_development
+pytestmark = pytest.mark.live_local
 
 
 _RUNTIME_SIGNALS: dict[str, tuple[str, str, str, dict[str, JsonValue]]] = {

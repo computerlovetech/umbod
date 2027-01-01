@@ -37,7 +37,7 @@ def test_shared_oauth_api_authentication_contract_and_redaction() -> None:
         rest={"metrics_enabled": False},
         admin_authentication={
             "mode": "jwt",
-            "environment": "development",
+            "environment": "local",
             "jwt_header_name": "Authorization",
         },
     )

@@ -130,9 +130,9 @@ def _revision_client(
 ) -> Iterator[tuple[SdkAdminClient, RevisionApplyScenario]]:
     settings = APISettings(
         rest={"metrics_enabled": False},
-        runtime={"profile": "local", "auth": "dev"},
+        runtime={"profile": "local", "auth": "simulation"},
         admin_authentication={
-            "mode": mode, "environment": "development", "jwt_header_name": "Authorization",
+            "mode": mode, "environment": "local", "jwt_header_name": "Authorization",
             "simulated_admin": True, "simulated_user_id": "revision-admin",
         },
         endpoints={"site_base_url": "https://site.example.com"},

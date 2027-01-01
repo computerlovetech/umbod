@@ -7,10 +7,10 @@ from umbod.rest.main import create_app
 
 
 @pytest.mark.parametrize("profile,auth,environment,expected", [
-    ("local", "dev", "development", 200),
-    ("local", "oidc", "development", 401),
+    ("local", "simulation", "local", 200),
+    ("local", "oidc", "local", 401),
 ])
-def test_tokenless_catalogue_simulation_is_limited_to_local_development(
+def test_tokenless_catalogue_simulation_is_limited_to_local_simulation(
     profile: str, auth: str, environment: str, expected: int,
 ) -> None:
     settings = AppConfig(

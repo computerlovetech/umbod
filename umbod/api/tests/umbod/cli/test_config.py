@@ -14,7 +14,7 @@ def isolated_operator_environment(
     _isolated_cli_environment: None,
 ) -> None:
     monkeypatch.setenv("UMBOD_PROFILE", "local")
-    monkeypatch.setenv("UMBOD_AUTH", "dev")
+    monkeypatch.delenv("UMBOD_AUTH", raising=False)
     monkeypatch.setenv("UMBOD_APP_NAME", "cli-instance")
 
 
@@ -33,6 +33,10 @@ def test_config_show_without_local_root_only_includes_auth_mode_for_mcp() -> Non
         "runtime",
     ]
     assert result["runtime"]["app_name"] == "cli-instance"
+    assert result["runtime"]["profile"] == "local"
+    assert result["runtime"]["auth"] == "simulation"
+    assert result["runtime"]["deployment_mode"] == "standalone"
+    assert result["admin_authentication"]["environment"] == "local"
     assert result["mcp"] == {"auth_mode": "single_test_user"}
     assert result["oidc"] == {"provider": "google"}
 

@@ -58,7 +58,7 @@ def downstream_client(
     capabilities: DiscoveredCapabilities = DiscoveredCapabilities(tools=()),
 ) -> TestClient:
     settings = APISettings(
-        runtime={"profile": "local", "auth": "dev"},
+        runtime={"profile": "local", "auth": "simulation"},
         connector_store={"type": "inmemory"},
         admin_authentication={"mode": "simulation", "simulated_admin": admin},
         rest={"metrics_enabled": False},

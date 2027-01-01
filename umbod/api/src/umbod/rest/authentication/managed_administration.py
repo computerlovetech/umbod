@@ -4,11 +4,11 @@ from typing import Annotated
 from fastapi import Depends, HTTPException
 
 from umbod.config import AppConfig
-from umbod.config.identity_policy import local_development_identity_enabled, local_development_runtime
+from umbod.config.identity_policy import local_simulation_identity_enabled, local_simulation_runtime
 from umbod.core.administrator import AdministratorAccess
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
 from umbod.core.callers import (
-    LOCAL_DEVELOPMENT_ISSUER,
+    LOCAL_SIMULATION_ISSUER,
     AuthenticationProvenance,
     CallerContext,
     DeclaredIssuer,
@@ -36,19 +36,19 @@ def get_managed_administrator(
         return ManagedAdministrator(administrator, can_edit_opt_ins=True)
     if (
         caller.authentication is AuthenticationProvenance.LOCAL_SIMULATION
-        and local_development_identity_enabled(config)
+        and local_simulation_identity_enabled(config)
         and authentication.simulated_admin
         and caller.subject == SubjectIdentity(
-            issuer=DeclaredIssuer(value=LOCAL_DEVELOPMENT_ISSUER),
+            issuer=DeclaredIssuer(value=LOCAL_SIMULATION_ISSUER),
             subject=authentication.simulated_user_id,
         )
     ):
         return ManagedAdministrator(administrator, can_edit_opt_ins=True)
     if (
         caller.authentication is AuthenticationProvenance.LOCAL_SEMANTIC
-        and local_development_runtime(config.runtime)
+        and local_simulation_runtime(config.runtime)
         and authentication.mode == "jwt"
-        and authentication.environment == "development"
+        and authentication.environment == "local"
     ):
         return ManagedAdministrator(administrator, can_edit_opt_ins=False)
     raise HTTPException(status_code=401, detail="Unauthorized")

@@ -26,7 +26,7 @@ def select(*args: str, cwd: Path = API) -> subprocess.CompletedProcess[str]:
             ["--test", "connectors/sdk/test_tools.py"],
             ["signed_identity", "deferred", "codemode"],
         ),
-        (["--feature", "authentication/"], ["development", "unmapped_identity", "signed_identity"]),
+        (["--feature", "authentication/"], ["local", "unmapped_identity", "signed_identity"]),
         (
             ["--test", "authentication/test_identity_directory.py::test_signed_identity_observation_and_admin_directory"],
             ["signed_identity"],
@@ -57,7 +57,7 @@ def test_stdout_contains_only_unique_matching_stages_in_runner_order(
         ["--test", "personal"],
         ["--test", "personal/test_mcp_execution.py::"],
         ["--test", "personal/test_mcp_execution.py::test_missing"],
-        ["--test", "personal/test_mcp_execution.py", "--stage", "development"],
+        ["--test", "personal/test_mcp_execution.py", "--stage", "local"],
         ["--stage", "live_signed_identity"],
         ["--feature", "personal", "--test", "personal/test_mcp_execution.py"],
     ],

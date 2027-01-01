@@ -47,7 +47,7 @@ def facts() -> PersonalIdentityFacts:
 
 
 def simulation_policy() -> PersonalIdentityPolicy:
-    return replace(policy(), identity_namespace="test:local", authentication_mode="simulation", authentication_environment="development", runtime_profile="local", runtime_auth="dev")
+    return replace(policy(), identity_namespace="test:local", authentication_mode="simulation", authentication_environment="local", runtime_profile="local", runtime_auth="simulation")
 
 
 def simulated_facts() -> PersonalIdentityFacts:

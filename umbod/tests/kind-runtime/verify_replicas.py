@@ -173,7 +173,6 @@ def verify(operation: str, target: str) -> None:
             read_telemetry(api, target)
         elif operation == 'begin':
             api.post('/api/admin/groups', headers=authorization(), json={'group_id': 'admin'}).raise_for_status()
-            set_reporting(api, True)
             asyncio.run(verify_mcp(True))
             sys.stdout.write(begin(api))
         elif operation == 'complete':

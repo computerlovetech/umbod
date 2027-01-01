@@ -48,7 +48,7 @@ def test_personal_setup_rejects_private_provider_before_publication(
             delete_downstream(client, connector_id)
 
 
-@pytest.mark.live_development
+@pytest.mark.live_local
 def test_personal_authorization_callback_is_public_but_state_bound_and_secret_free(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:

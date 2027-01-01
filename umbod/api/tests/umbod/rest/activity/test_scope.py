@@ -2,14 +2,14 @@ import pytest
 from fastapi import HTTPException
 
 from umbod.core.callers import (
-    LOCAL_DEVELOPMENT_ISSUER,
+    LOCAL_SIMULATION_ISSUER,
     AuthenticationProvenance,
     CallerContext,
     DeclaredIssuer,
     SubjectIdentity,
 )
 from umbod.core.personal_access_tokens.ownership import (
-    LocalDevelopmentPersonalAccessTokenOwnerResolver,
+    LocalSimulationPersonalAccessTokenOwnerResolver,
     VerifiedPersonalAccessTokenOwnerResolver,
 )
 from umbod.core.telemetry.analytics import analytics_owner_id
@@ -34,7 +34,7 @@ def test_personal_scope_distinguishes_identical_subjects_from_different_issuers(
 def test_upstream_verified_caller_cannot_impersonate_local_reader(all_owned: bool) -> None:
     caller = CallerContext(
         authentication=AuthenticationProvenance.UPSTREAM_VERIFIED,
-        subject=SubjectIdentity(issuer=DeclaredIssuer(value=LOCAL_DEVELOPMENT_ISSUER), subject="alice"),
+        subject=SubjectIdentity(issuer=DeclaredIssuer(value=LOCAL_SIMULATION_ISSUER), subject="alice"),
     )
     with pytest.raises(HTTPException) as forbidden:
         get_activity_scope(caller, VerifiedPersonalAccessTokenOwnerResolver(), all_owned)
@@ -44,7 +44,7 @@ def test_upstream_verified_caller_cannot_impersonate_local_reader(all_owned: boo
 def test_simulated_caller_can_read_own_activity_under_local_policy() -> None:
     caller = CallerContext(
         authentication=AuthenticationProvenance.LOCAL_SIMULATION,
-        subject=SubjectIdentity(issuer=DeclaredIssuer(value=LOCAL_DEVELOPMENT_ISSUER), subject="alice"),
+        subject=SubjectIdentity(issuer=DeclaredIssuer(value=LOCAL_SIMULATION_ISSUER), subject="alice"),
     )
-    scope = get_activity_scope(caller, LocalDevelopmentPersonalAccessTokenOwnerResolver("alice"), False)
-    assert scope == OwnerScope(owner_id=analytics_owner_id(LOCAL_DEVELOPMENT_ISSUER, "alice"))
+    scope = get_activity_scope(caller, LocalSimulationPersonalAccessTokenOwnerResolver("alice"), False)
+    assert scope == OwnerScope(owner_id=analytics_owner_id(LOCAL_SIMULATION_ISSUER, "alice"))

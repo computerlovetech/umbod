@@ -5,14 +5,14 @@ from .models import ResolvedIdentity, UnresolvedIdentity
 from .resolver import VerifiedIdentityResolver
 
 
-class LocalDevelopmentIdentityResolver:
+class LocalSimulationIdentityResolver:
     def __init__(self, expected_user: Principal) -> None:
         if (
             expected_user.type != PrincipalType.USER
             or not expected_user.issuer.strip()
             or not expected_user.id.strip()
         ):
-            raise ValueError("A configured development user principal is required")
+            raise ValueError("A configured simulated user principal is required")
         self._expected_user = expected_user
         self._verified = VerifiedIdentityResolver()
 

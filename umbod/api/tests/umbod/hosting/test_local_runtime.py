@@ -1,14 +1,13 @@
 import asyncio
 import socket
-from base64 import urlsafe_b64encode
 from collections.abc import AsyncIterator, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, contextmanager, nullcontext
-from hashlib import sha256
 from pathlib import Path
 from secrets import token_urlsafe
+from threading import Barrier
 from typing import Any
 from unittest.mock import AsyncMock, Mock
-from urllib.parse import parse_qs, urlsplit
 from uuid import UUID, uuid4
 
 import httpx2
@@ -21,6 +20,7 @@ from mcp.shared.exceptions import MCPError
 from mcp.types import TextResourceContents
 from pytest import MonkeyPatch
 
+from tests.support.local_mcp_oauth import authorize_local_mcp as _authorize_local_mcp
 from tests.support.personal_oauth_setup import SuccessfulSetupProvider, install_setup_provider
 from tests.umbod.infrastructure.mcp.client.client_fakes import wrap_proxy_client
 from umbod.config import AppConfig, defaults
@@ -54,6 +54,9 @@ def test_local_runtime_ignores_ambient_deployment_settings(tmp_path: Path, monke
     monkeypatch.chdir(tmp_path)
     (tmp_path / ".env").write_text("UMBOD_OTLP_ENABLED=true\n", encoding="utf-8")
     monkeypatch.setenv("UMBOD_PROFILE", "production")
+    monkeypatch.setenv("UMBOD_AUTH", "auth0")
+    monkeypatch.setenv("UMBOD_ROOT_SECRET", "external-secret")
+    monkeypatch.setenv("UMBOD_ADMIN_AUTHENTICATION_SIMULATED_ADMIN", "false")
     monkeypatch.setenv("UMBOD_INSTALLED_CONNECTORS", '{"generation":1,"packages":[]}')
     monkeypatch.setenv("UMBOD_PUBLIC_SITE_ORIGIN", "https://shared.example.com")
     monkeypatch.setenv("UMBOD_FEATURE_MCP_ADMINISTRATOR_ENABLED", "false")
@@ -64,7 +67,9 @@ def test_local_runtime_ignores_ambient_deployment_settings(tmp_path: Path, monke
     )
 
     assert settings.installed_connectors is None
-    assert settings.runtime.auth == "dev"
+    assert settings.runtime.auth == "simulation"
+    assert settings.admin_authentication.simulated_admin
+    assert (tmp_path / "state/root-secret").read_text() != "external-secret"
     assert settings.endpoints.site_base_url == "http://127.0.0.1:28000"
     assert settings.endpoints.mcp_base_url == "http://127.0.0.1:28001"
     assert not settings.otlp_receiver.enabled
@@ -144,6 +149,26 @@ async def test_local_mcp_exposes_administrator_tools_on_the_existing_endpoint(
     await mcp_server.serve_mcp(settings, LOOPBACK, settings.mcp.port, asyncio.Event())
 
 
+def test_concurrent_local_launchers_read_the_same_private_secret(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    barrier = Barrier(2, timeout=5)
+    link = local_runtime.os.link
+
+    def publish(source: str, target: Path) -> None:
+        barrier.wait()
+        link(source, target)
+
+    def launch() -> AppConfig:
+        return configure_local_runtime(tmp_path, 28000, 28001, False, log_level="warning")
+
+    with monkeypatch.context() as patch, ThreadPoolExecutor(max_workers=2) as pool:
+        patch.setattr(local_runtime.os, "link", publish)
+        first, second = pool.submit(launch), pool.submit(launch)
+        winner = first.result().connector_security.approval_state_key
+        assert winner == second.result().connector_security.approval_state_key
+    assert winner == launch().connector_security.approval_state_key
+    assert (tmp_path / "root-secret").stat().st_mode & 0o077 == 0
+
+
 def test_local_runtime_reuses_its_secret_across_restarts(tmp_path: Path) -> None:
     first = configure_local_runtime(
         tmp_path, ui_port=28000, mcp_port=28001, access_log_enabled=False, log_level="warning",
@@ -170,7 +195,7 @@ async def _running_local_http_runtime(
 
     monkeypatch.setattr(local_runtime, "capture_shutdown_signals", capture_shutdown_request)
     assets = tmp_path / "assets"
-    (assets / "_app").mkdir(parents=True)
+    (assets / "_app").mkdir(parents=True, exist_ok=True)
     (assets / "200.html").write_text("<html></html>", encoding="utf-8")
     data_dir = tmp_path / "state"
     with socket.socket() as occupied:
@@ -218,32 +243,6 @@ async def _running_local_http_runtime(
                 raise
 
 
-async def _authorize_local_mcp(client: httpx2.AsyncClient, mcp_origin: str) -> str:
-    metadata = (await client.get(f"{mcp_origin}/.well-known/oauth-authorization-server")).raise_for_status().json()
-    redirect_uri = "http://127.0.0.1:49152/callback"
-    registration = await client.post(metadata["registration_endpoint"], json={
-        "redirect_uris": [redirect_uri], "token_endpoint_auth_method": "none",
-        "grant_types": ["authorization_code"], "response_types": ["code"],
-    })
-    client_id = registration.raise_for_status().json()["client_id"]
-    verifier = token_urlsafe(48)
-    state = token_urlsafe(24)
-    authorization = await client.get(metadata["authorization_endpoint"], params={
-        "response_type": "code", "client_id": client_id, "redirect_uri": redirect_uri,
-        "resource": f"{mcp_origin}/mcp", "state": state, "code_challenge_method": "S256",
-        "code_challenge": urlsafe_b64encode(sha256(verifier.encode()).digest()).decode().rstrip("="),
-    }, follow_redirects=False)
-    assert authorization.is_redirect
-    query = parse_qs(urlsplit(authorization.headers["location"]).query)
-    assert query["state"] == [state]
-    code, = query["code"]
-    token = await client.post(metadata["token_endpoint"], data={
-        "grant_type": "authorization_code", "client_id": client_id, "redirect_uri": redirect_uri,
-        "code": code, "code_verifier": verifier, "resource": f"{mcp_origin}/mcp",
-    })
-    return token.raise_for_status().json()["access_token"]
-
-
 async def _upload_from_files(rest: httpx2.AsyncClient, parent_id: str, data: bytes) -> str:
     started = await rest.post(f"{_FILESYSTEM}/nodes/{parent_id}/uploads", json={
         "name": "from-files.txt", "metadata": {"content_type": "text/plain", "attributes": {}},
@@ -286,11 +285,17 @@ async def _check_local_sdk_authoring(mcp: Client, rest: httpx2.AsyncClient) -> N
     drafts = await mcp.call_tool("sdk_connector_list_drafts", {})
     assert drafts.structured_content == {"drafts": [], "next_after_draft_id": None}
 
-    await _set_switch(rest, _SDK_SETTINGS, current["revision"], False)
+    revision = await _set_switch(rest, _SDK_SETTINGS, current["revision"], False)
     assert SDK_DRAFT_TOOL_NAMES.isdisjoint(tool.name for tool in await mcp.list_tools())
     cached = await mcp.call_tool("sdk_connector_list_drafts", {}, raise_on_error=False)
     assert cached.is_error and cached.meta is not None
     assert cached.meta["computerlove.tech/umbod"]["guidance"]["error"]["code"] == "sdk_drafts_disabled"
+    reset = await rest.patch(_SDK_SETTINGS, json={
+        "expected_revision": revision,
+        "operations": [{"operation": "reset", "key": "enabled"}],
+    })
+    assert reset.raise_for_status().json() == current
+    assert SDK_DRAFT_TOOL_NAMES <= {tool.name for tool in await mcp.list_tools()}
 
 
 @pytest.mark.asyncio(loop_scope="module")
@@ -798,6 +803,36 @@ async def _check_local_diagnostics(mcp: Client, rest: httpx2.AsyncClient) -> lis
     names = [tool.name for tool in await mcp.list_tools()]
     assert "report_diagnostic" not in names
     return names
+
+
+@pytest.mark.asyncio(loop_scope="module")
+async def test_local_restart_preserves_disabled_sdk_and_diagnostics(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    path = "/api/admin/agent-behaviour/configuration"
+    async with _running_local_http_runtime(tmp_path, monkeypatch, 0) as settings:
+        origin = settings.endpoints.site_base_url
+        async with httpx2.AsyncClient(base_url=origin, headers={"Origin": origin}) as rest:
+            await _disable_sdk_authoring(rest)
+            configuration = (await rest.get(path)).raise_for_status().json()
+            revision = configuration.pop("revision")
+            saved = (await rest.put(path, json={
+                **configuration, "reporting_enabled": False, "expected_revision": revision,
+            })).raise_for_status().json()
+
+    async with _running_local_http_runtime(tmp_path, monkeypatch, 0) as restarted:
+        origin = restarted.endpoints.site_base_url
+        async with httpx2.AsyncClient(base_url=origin, headers={"Origin": origin}) as rest:
+            assert (await rest.get(path)).raise_for_status().json() == saved
+            sdk = (await rest.get(_SDK_SETTINGS)).raise_for_status().json()
+            assert sdk["settings"][0]["value"] is False
+            token = await _authorize_local_mcp(rest, restarted.endpoints.mcp_base_url)
+            transport = StreamableHttpTransport(
+                f"{restarted.endpoints.mcp_base_url}/mcp", headers={"Authorization": f"Bearer {token}"},
+            )
+            async with Client(transport) as client:
+                tools = {tool.name for tool in await client.list_tools()}
+                assert "admin_discover" in tools
+                assert "report_diagnostic" not in tools
+                assert SDK_DRAFT_TOOL_NAMES.isdisjoint(tools)
 
 
 @pytest.mark.asyncio(loop_scope="module")

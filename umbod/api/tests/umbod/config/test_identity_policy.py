@@ -4,9 +4,9 @@ from umbod.config import AppConfig, OidcConfig
 from umbod.config.identity_policy import (
     application_identities,
     filesystem_managed_issuer,
-    local_development_identity_enabled,
+    local_simulation_identity_enabled,
 )
-from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER
+from umbod.core.callers import LOCAL_SIMULATION_ISSUER
 from umbod.core.identity.user_target import user_target_issuer
 from umbod.rest.authentication.local import local_rest_identity_enabled
 
@@ -31,9 +31,9 @@ def test_only_upstream_authentication_registers_observed_users(admin: str, mcp: 
 def test_explicit_local_identity_selects_local_filesystem_issuer(issuer: str) -> None:
     config = AppConfig(oidc=OidcConfig(issuer_url=issuer))
 
-    assert local_development_identity_enabled(config)
+    assert local_simulation_identity_enabled(config)
     assert local_rest_identity_enabled(config)
-    assert filesystem_managed_issuer(config) == LOCAL_DEVELOPMENT_ISSUER
+    assert filesystem_managed_issuer(config) == LOCAL_SIMULATION_ISSUER
 
 
 @pytest.mark.parametrize("section,updates", [
@@ -50,6 +50,6 @@ def test_nonlocal_identity_preserves_exact_configured_filesystem_issuer(
     selected = getattr(config, section).model_copy(update=updates)
     config = config.model_copy(update={section: selected})
 
-    assert not local_development_identity_enabled(config)
+    assert not local_simulation_identity_enabled(config)
     assert not local_rest_identity_enabled(config)
     assert filesystem_managed_issuer(config) == "https://configured.example/exact/"

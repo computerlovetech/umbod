@@ -123,7 +123,7 @@ Polling and webhook delivery both recheck access. A saved cursor cannot restore 
 
 ### Filesystem events
 
-When the filesystem is enabled, pass only the watched `node_id` UUID in `arguments`. Packaged local OAuth supports filesystem polling, not messaging.
+When the filesystem is enabled, pass only the watched `node_id` UUID in `arguments`. Local launcher OAuth supports filesystem polling, not messaging.
 
 - `filesystem.file.content_changed` reports content replacements. `filesystem.file.metadata_changed` reports metadata edits, renames and moves. Both return `node_id`, `revision` and the file resource `uri`, not file contents.
 - `filesystem.directory.child_created` and `filesystem.directory.child_removed` report direct additions and removals, including moves between directories. Both return `node_id` and `child_id`. Watches are not recursive.
@@ -349,7 +349,7 @@ The batch commits in full or not at all. An invalid entry or stale revision reje
 
 ## SDK connector authoring
 
-These tools are available to verified administrators on the [administrator MCP endpoint](../self-host/operate.md#administrator-mcp) in separate hosting mode, or on the regular MCP endpoint in shared hosting mode, when SDK connector authoring is enabled. In shared mode, sign in with access to all groups rather than selecting specific groups. Drafts and their source are shared with all instance administrators. Drafts made before shared authoring are not listed or editable; connectors created from those drafts keep their active revision. Do not put secrets in draft source.
+These tools are available to verified administrators, including the simulated Local administrator using a matching provider-issued session, on the [administrator MCP endpoint](../self-host/operate.md#administrator-mcp) in separate hosting mode, or on the regular MCP endpoint in shared hosting mode, when SDK connector authoring is enabled. In shared mode, sign in with access to all groups rather than selecting specific groups. Drafts and their source are shared with all instance administrators. Drafts made before shared authoring are not listed or editable; connectors created from those drafts keep their active revision. Do not put secrets in draft source.
 
 Read `umbod://admin/sdk-connectors/authoring` for the draft workflow and links to the SDK, HTTP, error handling, testing and example resources. They use the same references as the installed `draft-agent-connector` skill.
 

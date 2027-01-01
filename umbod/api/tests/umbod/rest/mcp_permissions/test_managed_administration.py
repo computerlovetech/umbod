@@ -9,7 +9,7 @@ from tests.umbod.rest.mcp_permissions.assignable_support import AdminPermissionH
 from umbod.config import AppConfig
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
 from umbod.core.callers import (
-    LOCAL_DEVELOPMENT_ISSUER, AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity, UnavailableSubject,
+    LOCAL_SIMULATION_ISSUER, AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity, UnavailableSubject,
 )
 from umbod.rest.authentication.managed_administration import get_managed_administrator, require_managed_editor
 from umbod.rest.authentication.deps import get_caller_context
@@ -47,8 +47,8 @@ def test_agent_bearer_cannot_use_simulated_administrator_access(
 def semantic_admin() -> Iterator[TestClient]:
     config = AppConfig(
         rest={"metrics_enabled": False}, connector_store={"type": "inmemory"},
-        runtime={"profile": "local", "auth": "dev"},
-        admin_authentication={"mode": "jwt", "environment": "development"},
+        runtime={"profile": "local", "auth": "simulation"},
+        admin_authentication={"mode": "jwt", "environment": "local"},
         oidc={"issuer_url": "https://identity.example/", "audience": "umbod-api"},
     )
     token = json.dumps({"signature": "trusted", "claims": {
@@ -87,15 +87,15 @@ def test_local_semantic_administrator_can_replace_only_connectors(semantic_admin
 @pytest.fixture
 def simulated_admin() -> tuple[AppConfig, AdministratorPrincipal, CallerContext]:
     config = AppConfig(
-        runtime={"profile": "local", "auth": "dev"},
-        admin_authentication={"mode": "simulation", "environment": "development", "simulated_admin": True},
+        runtime={"profile": "local", "auth": "simulation"},
+        admin_authentication={"mode": "simulation", "environment": "local", "simulated_admin": True},
     )
     authentication = config.admin_authentication
     admin = AdministratorPrincipal(memberships=(authentication.required_membership,))
     caller = CallerContext(
         authentication=AuthenticationProvenance.LOCAL_SIMULATION,
         subject=SubjectIdentity(
-            issuer=DeclaredIssuer(value=LOCAL_DEVELOPMENT_ISSUER), subject=authentication.simulated_user_id,
+            issuer=DeclaredIssuer(value=LOCAL_SIMULATION_ISSUER), subject=authentication.simulated_user_id,
         ),
     )
     assert require_managed_editor(get_managed_administrator(admin, caller, config)) == admin

@@ -75,7 +75,7 @@ def test_profile_header_cannot_equal_access_header() -> None:
 
 @pytest.mark.parametrize(
     "mode,environment",
-    [("simulation", "development"), ("disabled", "production"), ("jwt", "development")],
+    [("simulation", "local"), ("disabled", "production"), ("jwt", "local")],
 )
 def test_id_profiles_require_real_jwt(mode: str, environment: str) -> None:
     with pytest.raises(ValidationError, match="real production JWT"):

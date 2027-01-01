@@ -30,7 +30,7 @@ Open **Dashboard → Agent behaviour** and select a report to read it. You can b
 
 ## Agent diagnostics
 
-With diagnostics on, an agent can file a report when it hits an obstacle in Umbod, following a playbook you write.
+Reporting defaults on with implicit Local simulation and off otherwise. A saved setting takes precedence, including after a restart. With diagnostics on, an agent can file a report when it hits an obstacle in Umbod, following a playbook you write.
 
 1. Open **Administration → System settings → Agent diagnostics**.
 2. Enable reporting.

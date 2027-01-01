@@ -29,7 +29,7 @@ def test_get_returns_uncached_default_off(
     assert response.json()["namespace"] == "sdk-connectors"
     assert response.json()["settings"] == [{
         "key": "enabled", "schema": {"type": "boolean"}, "value": False,
-        "source": "built_in_default", "available_actions": ["set"],
+        "source": "built_in_default", "available_actions": ["set", "reset"],
     }]
 
 

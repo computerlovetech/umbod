@@ -6,7 +6,7 @@ from umbod.config.app import AppConfig
 from umbod.core.capabilities.descriptions import ConnectorCapabilityDescriptionOverrideStore
 from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.callback import CallbackURLPolicy
 from umbod.core.connectors.downstream_mcp.adapters.settings import personal_identity_policy_from_app_config
-from umbod.core.connectors.downstream_mcp.personal.connections.development_identity import local_personal_identity_enabled
+from umbod.core.connectors.downstream_mcp.personal.connections.simulation_identity import local_personal_identity_enabled
 from umbod.core.connectors.downstream_mcp.adapters.personal_oauth import factory as oauth_providers
 from umbod.core.connectors.downstream_mcp.personal.connections import (
     PersonalCaller,
@@ -38,7 +38,7 @@ def oauth_correlation() -> CorrelatedFailureContext | NoFailureContext:
 
 
 def personal_callback_policy(settings: AppConfig) -> CallbackURLPolicy:
-    return CallbackURLPolicy.LOCAL_DEVELOPMENT if local_personal_identity_enabled(personal_identity_policy_from_app_config(settings)) else CallbackURLPolicy.STRICT
+    return CallbackURLPolicy.LOCAL_SIMULATION if local_personal_identity_enabled(personal_identity_policy_from_app_config(settings)) else CallbackURLPolicy.STRICT
 
 
 SetupProviderFactory = Callable[[], AbstractAsyncContextManager[PersonalOAuthSetupProvider]]

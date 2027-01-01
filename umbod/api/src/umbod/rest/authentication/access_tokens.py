@@ -8,8 +8,8 @@ from pydantic import SecretStr, ValidationError
 from starlette.datastructures import Headers
 
 from umbod.config import AppConfig
-from umbod.config.identity_policy import local_development_identity_enabled
-from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER, AuthenticationProvenance
+from umbod.config.identity_policy import local_simulation_identity_enabled
+from umbod.core.callers import LOCAL_SIMULATION_ISSUER, AuthenticationProvenance
 from umbod.core.connectors.downstream_mcp.adapters.identity import machine_identity
 from umbod.core.personal_access_tokens import (
     InvalidPersonalAccessToken,
@@ -104,7 +104,7 @@ class WorkspaceAccessTokenVerifier:
             raise InvalidAccessToken() from None
         except Exception:
             raise AccessTokenUnavailable() from None
-        if metadata.owner.issuer == LOCAL_DEVELOPMENT_ISSUER and not self._allow_local:
+        if metadata.owner.issuer == LOCAL_SIMULATION_ISSUER and not self._allow_local:
             raise InvalidAccessToken()
         return metadata.owner
 
@@ -121,7 +121,7 @@ def get_access_token_verifier() -> AccessTokenVerifier:
 
 def install_access_token_verifier(app: FastAPI, runtime: PersistenceRuntime, settings: AppConfig) -> None:
     jwt = JwtVerifierFactory().create(settings)
-    allow_local = local_development_identity_enabled(settings)
+    allow_local = local_simulation_identity_enabled(settings)
 
     def provide_verifier() -> AccessTokenVerifier:
         return WorkspaceAccessTokenVerifier(runtime, jwt, settings.oidc.client_id, allow_local)

@@ -11,12 +11,12 @@ services:
       dockerfile: umbod/api/Dockerfile
     restart: unless-stopped
     ports:
-      - "18010:8000"
+      - "${UMBOD_PUBLISH_ADDRESS:-127.0.0.1}:18010:8000"
       - "127.0.0.1:14318:4318"
     expose:
       - "8001"
     labels:
-      - traefik.enable=true
+      - traefik.enable=${UMBOD_TRAEFIK_ENABLED:-false}
       - "traefik.http.routers.umbod-browser-api.rule=Host(`umbod-admin.computerlove.tech`) && PathPrefix(`/api/`) && !PathRegexp(`^/api/install/v1/(codex|claude-code)/telemetry/redeem/?$$`)"
       - traefik.http.routers.umbod-browser-api.entryPoints=http
       - traefik.http.routers.umbod-browser-api.priority=50
@@ -32,9 +32,9 @@ services:
       - *filesystem-preview-limit
       - *mcp-require-public-ip
       - *tool-exposure-default-mode
-      - UMBOD_PROFILE=${UMBOD_PROFILE:-local}
+      - UMBOD_PROFILE=${UMBOD_PROFILE-local}
       - UMBOD_DEPLOYMENT_MODE=${UMBOD_DEPLOYMENT_MODE:-standalone}
-      - UMBOD_AUTH=${UMBOD_AUTH:-dev}
+      - UMBOD_AUTH
       - UMBOD_MCP_DOWNSTREAM_OAUTH_ENABLED=${UMBOD_MCP_DOWNSTREAM_OAUTH_ENABLED:-false}
       - UMBOD_FEATURE_MCP_ADMINISTRATOR_ENABLED=${UMBOD_FEATURE_MCP_ADMINISTRATOR_ENABLED:-true}
       - UMBOD_LOG_LEVEL=${UMBOD_LOG_LEVEL:-info}
@@ -123,12 +123,12 @@ services:
       api:
         condition: service_healthy
     ports:
-      - "8011:8011"
+      - "${UMBOD_PUBLISH_ADDRESS:-127.0.0.1}:8011:8011"
       - "127.0.0.1:8013:8013"
     expose:
       - "8012"
     labels:
-      - traefik.enable=true
+      - traefik.enable=${UMBOD_TRAEFIK_ENABLED:-false}
       - traefik.http.middlewares.umbod-forward-proto.headers.customrequestheaders.X-Forwarded-Proto=https
       - "traefik.http.routers.umbod-mcp.rule=Host(`umbod.computerlove.tech`)"
       - traefik.http.routers.umbod-mcp.entryPoints=http
@@ -138,9 +138,9 @@ services:
       - *filesystem-preview-limit
       - *mcp-require-public-ip
       - *tool-exposure-default-mode
-      - UMBOD_PROFILE=${UMBOD_PROFILE:-local}
+      - UMBOD_PROFILE=${UMBOD_PROFILE-local}
       - UMBOD_DEPLOYMENT_MODE=${UMBOD_DEPLOYMENT_MODE:-standalone}
-      - UMBOD_AUTH=${UMBOD_AUTH:-dev}
+      - UMBOD_AUTH
       - UMBOD_MCP_DOWNSTREAM_OAUTH_ENABLED=${UMBOD_MCP_DOWNSTREAM_OAUTH_ENABLED:-false}
       - UMBOD_FEATURE_MCP_ADMINISTRATOR_ENABLED=${UMBOD_FEATURE_MCP_ADMINISTRATOR_ENABLED:-true}
       - UMBOD_LOG_LEVEL=${UMBOD_LOG_LEVEL:-info}
@@ -228,9 +228,9 @@ services:
       - source: oauth2-proxy-alpha
         target: /etc/oauth2-proxy/alpha.yml
     ports:
-      - "4180:4180"
+      - "${UMBOD_PUBLISH_ADDRESS:-127.0.0.1}:4180:4180"
     labels:
-      - traefik.enable=true
+      - traefik.enable=${UMBOD_TRAEFIK_ENABLED:-false}
       - traefik.http.middlewares.umbod-auth.forwardauth.address=http://oauth2-proxy:4180/oauth2/auth
       - traefik.http.middlewares.umbod-auth.forwardauth.trustForwardHeader=true
       - traefik.http.middlewares.umbod-auth.forwardauth.authResponseHeaders=Authorization,X-Auth-Request-Access-Token,X-Auth-Request-ID-Token,X-Auth-Request-User,X-Auth-Request-Email
@@ -247,9 +247,9 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     ports:
-      - "3010:3000"
+      - "${UMBOD_PUBLISH_ADDRESS:-127.0.0.1}:3010:3000"
     labels:
-      - traefik.enable=true
+      - traefik.enable=${UMBOD_TRAEFIK_ENABLED:-false}
       - "traefik.http.routers.umbod-frontend.rule=Host(`umbod-admin.computerlove.tech`) && !Path(`/system/health`) && !PathRegexp(`^/api/install/v1/(codex|claude-code)/telemetry/redeem/?$$`)"
       - traefik.http.routers.umbod-frontend.entryPoints=http
       - traefik.http.routers.umbod-frontend.priority=10

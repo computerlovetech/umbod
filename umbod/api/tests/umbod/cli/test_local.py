@@ -1,4 +1,5 @@
 import socket
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -99,6 +100,24 @@ def test_local_serve_reports_missing_frontend_assets(monkeypatch: MonkeyPatch) -
 
     assert result.exit_code == 1
     assert "Umbod frontend build is missing" in result.output
+
+
+def test_empty_secret_releases_both_listeners_without_announcing_readiness(
+    tmp_path: Path, monkeypatch: MonkeyPatch, unused_tcp_port_factory: Callable[[], int],
+) -> None:
+    monkeypatch.setattr("umbod.hosting.frontend.validate_frontend_assets", lambda: tmp_path)
+    (tmp_path / "root-secret").write_text("  \n", encoding="utf-8")
+    ui_port, mcp_port = unused_tcp_port_factory(), unused_tcp_port_factory()
+    result = CliRunner().invoke(app, [
+        "local", "serve", "--data-dir", str(tmp_path), "--ui-port", str(ui_port), "--mcp-port", str(mcp_port),
+    ])
+
+    assert result.exit_code == 1
+    assert "Local root secret is empty" in result.stderr
+    assert "Umbod is ready" not in result.output
+    for port in (ui_port, mcp_port):
+        with socket.socket() as released:
+            released.bind(("127.0.0.1", port))
 
 
 @pytest.mark.parametrize("option,listener", [("--ui-port", "workspace"), ("--mcp-port", "local MCP")])

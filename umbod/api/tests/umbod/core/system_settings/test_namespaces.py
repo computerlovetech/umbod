@@ -35,7 +35,6 @@ _SDK = SettingsNamespace.SDK_CONNECTORS
 def _configured(database: Database, approval: bool) -> SystemSettingsService:
     config = AppConfig()
     config.filesystem.require_mcp_file_deletion_approval = approval
-    config.mcp.packaged_local_mode = True
     return create_system_settings_service_with_defaults(
         database, defaults=ConfiguredSystemSettingsDefaults(config)
     )
@@ -46,7 +45,7 @@ def _configured(database: Database, approval: bool) -> SystemSettingsService:
     [
         (_FILESYSTEM, (_APPROVAL, True, ("set", "reset"))),
         (_MCP, ("enabled", True, ("set",))),
-        (_SDK, ("enabled", False, ("set",))),
+        (_SDK, ("enabled", False, ("set", "reset"))),
     ],
 )
 async def test_registered_settings_read_without_materializing_defaults(
@@ -93,7 +92,6 @@ async def test_equal_override_changes_revision_until_idempotent_reset(database: 
         (SetSetting(key="enabled", value=True), SetSetting(key="enabled", value=False)),
         (SetSetting(key="enabled", value=True), SetSetting(key=_APPROVAL, value=False)),
         (SetSetting(key="provider_exposure", value=True),),
-        (ResetSetting(key="enabled"),),
     ],
 )
 async def test_invalid_operation_batch_is_rejected_as_a_unit(

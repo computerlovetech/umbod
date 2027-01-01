@@ -5,7 +5,7 @@ import pytest
 from httpx2 import Response
 
 from umbod.config import AppConfig
-from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER
+from umbod.core.callers import LOCAL_SIMULATION_ISSUER
 
 from .conftest import SetupApi
 
@@ -47,7 +47,7 @@ def test_bearer_redemption_issues_a_telemetry_only_token_to_the_claim_owner(api:
     assert metadata["audience"] == "umbod:telemetry"
     assert metadata["scopes"] == ["telemetry:write"]
     assert metadata["owner"] == {
-        "issuer": LOCAL_DEVELOPMENT_ISSUER,
+        "issuer": LOCAL_SIMULATION_ISSUER,
         "subject": settings.admin_authentication.simulated_user_id,
     }
 

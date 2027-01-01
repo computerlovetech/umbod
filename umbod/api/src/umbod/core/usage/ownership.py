@@ -2,7 +2,7 @@ import hashlib
 import json
 
 from umbod.core.callers import (
-    LOCAL_DEVELOPMENT_ISSUER,
+    LOCAL_SIMULATION_ISSUER,
     AuthenticationProvenance,
     CallerContext,
     DeclaredIssuer,
@@ -22,7 +22,7 @@ def resolve_usage_owner(caller: CallerContext) -> UsageOwnership:
     trusted = caller.authentication == AuthenticationProvenance.UPSTREAM_VERIFIED
     local = (
         caller.authentication == AuthenticationProvenance.LOCAL_SIMULATION
-        and issuer == LOCAL_DEVELOPMENT_ISSUER
+        and issuer == LOCAL_SIMULATION_ISSUER
     )
     if not trusted and not local:
         return UnavailableUsageOwner(kind='unavailable')

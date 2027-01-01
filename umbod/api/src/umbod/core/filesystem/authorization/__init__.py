@@ -1,4 +1,4 @@
-from .local_resolver import LocalDevelopmentIdentityResolver
+from .local_resolver import LocalSimulationIdentityResolver
 from .errors import PermissionDenied
 from .models import AuthorizationDecision, ResolvedIdentity, UnresolvedIdentity
 from .discovery import (
@@ -27,7 +27,7 @@ __all__ = [
     "allows_resolved",
     "VerifiedIdentityResolver",
     "ObservedUserPrincipalResolver",
-    "LocalDevelopmentIdentityResolver",
+    "LocalSimulationIdentityResolver",
     "FilesystemAuthorization",
     "FilesystemIdentityResolver",
     "PermissionDenied",

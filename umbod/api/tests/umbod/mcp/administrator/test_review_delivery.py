@@ -28,6 +28,7 @@ from umbod.mcp.telemetry import McpTelemetryDependencies
 from .test_group_operations import CREATE, DELETE as DELETE_GROUP, GROUP_ID, groups
 from .test_publication import register_downstream
 from tests.umbod.mcp.administrator.application_support import (
+    local_transport,
     request_branches,
     application,
     application_settings,
@@ -325,13 +326,13 @@ async def test_personal_app_review_is_bound_to_downstream_client_without_sdk_acc
         assert unavailable.structured_content["result"]["result"] == status_only
 
 
-async def test_development_bearer_needs_personal_browser_shell_even_with_app_capabilities(
+async def test_simulated_oauth_needs_personal_browser_shell_even_with_app_capabilities(
     settings: AppConfig, telemetry: McpTelemetryDependencies, install_browser: Callable[[ReviewDescriptor], None],
 ) -> None:
     _enable_personal_review(settings)
     async with (
         application(settings, telemetry) as app,
-        Client(transport(app, settings.mcp.test_bearer_token), mode="legacy", extensions=[
+        Client(await local_transport(app, settings), mode="legacy", extensions=[
             advertise(UI_EXTENSION_ID, {"mimeTypes": [UI_MIME_TYPE]}), advertise(_EXTENSION, _CAPABILITIES),
         ]) as client,
     ):
@@ -346,10 +347,10 @@ async def test_development_bearer_needs_personal_browser_shell_even_with_app_cap
         assert handoff["review_url"] == f'{_SITE}/api/admin/connector-proposals/{handoff["setup_id"]}/review'
 
 
-async def test_development_authentication_is_not_host_proof(settings: AppConfig, telemetry: McpTelemetryDependencies) -> None:
+async def test_simulated_authentication_is_not_host_proof(settings: AppConfig, telemetry: McpTelemetryDependencies) -> None:
     async with (
         application(settings, telemetry, provision=register_downstream) as app,
-        Client(transport(app, settings.mcp.test_bearer_token), mode="legacy", extensions=[
+        Client(await local_transport(app, settings), mode="legacy", extensions=[
             advertise(UI_EXTENSION_ID, {"mimeTypes": [UI_MIME_TYPE]}), advertise(_EXTENSION, _CAPABILITIES),
         ]) as client,
     ):

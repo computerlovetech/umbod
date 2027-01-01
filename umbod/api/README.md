@@ -1,6 +1,6 @@
 # Umbod
 
-Try the Umbod workspace, REST API, and MCP server locally. Install `umbod` in a fresh Python 3.14 virtual environment, then run `umbod local serve`. Open the workspace URL printed at startup. The app runs in **Local mode** on loopback without a team sign-in. To connect an agent, use the printed MCP URL and authorize the connection in your client. See the [local installation guide](https://umbod.ai/docs/self-host/local/) for beta installs and migration from the old SDK.
+For this checkout, [build the full workspace and run Local mode](../README.md#run-local-mode-from-this-checkout). To use the published app instead, follow the [local installation guide](https://umbod.ai/docs/self-host/local/).
 
 ## Hosting boundary
 
@@ -18,11 +18,7 @@ The private collector listener accepts authenticated OTLP/HTTP JSON and protobuf
 
 `.python-version` selects Python 3.14 for local and CI commands, matching the deployed image. The current locked dependency set is not yet compatible with Python 3.15.
 
-```bash
-uv sync
-uv run umbod api serve --reload
-uv run umbod mcp serve --reload
-```
+Use [configured service reload](../README.md#reload-individual-services) for separate API and MCP processes. A plain `uv sync` does not bundle the workspace. Configured services need a persistent root secret; the Local launcher manages its own.
 
 ## Tests
 

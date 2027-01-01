@@ -12,7 +12,7 @@ from tests.persistence_runtime import create_inmemory_runtime
 from tests.support.admin_applications import admin_application
 from tests.support.fastapi_applications import FastApiTestApplicationFactory
 from umbod.config import AdminAuthConfig, AppConfig
-from umbod.core.agent_behaviour import AgentBehaviourService, PublishConfiguration, StorageUnavailable, SubmitDiagnosticReport, create_agent_behaviour_service
+from umbod.core.agent_behaviour import AgentBehaviourService, PublishConfiguration, StorageUnavailable, SubmitDiagnosticReport, create_agent_behaviour_service_with_defaults
 from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity
 from umbod.core.persistence import Database
 from umbod.rest.agent_behaviour import dependencies
@@ -44,7 +44,7 @@ def api(settings: AppConfig) -> Iterator[BehaviourApi]:
     admin = next(route.app for route in root.routes if isinstance(route, Mount) and route.path == "/api/admin")
     assert isinstance(admin, FastAPI)
     with TestClient(root, raise_server_exceptions=False) as client:
-        yield BehaviourApi(client, admin, create_agent_behaviour_service(runtime.database))
+        yield BehaviourApi(client, admin, create_agent_behaviour_service_with_defaults(runtime.database, reporting_enabled=True))
 
 
 @pytest.fixture(scope="module")
@@ -89,7 +89,7 @@ def submit_report(api: BehaviourApi) -> str:
 def test_initial_configuration_and_atomic_publication_conflict(api: BehaviourApi) -> None:
     initial = api.client.get(PATH + "/configuration")
     assert initial.status_code == 200
-    assert initial.json()["reporting_enabled"] is False
+    assert initial.json()["reporting_enabled"] is True
     assert initial.json() == api.service.get_defaults().model_dump(mode="json")
     assert initial.headers["cache-control"] == "no-store"
     saved = api.client.put(PATH + "/configuration", json=publication())
@@ -106,7 +106,7 @@ def test_initial_configuration_and_atomic_publication_conflict(api: BehaviourApi
 def test_defaults_catalog_is_non_cacheable_and_does_not_replace_saved_configuration(api: BehaviourApi) -> None:
     catalog = api.client.get(PATH + "/defaults")
     assert catalog.status_code == 200
-    assert catalog.json()["reporting_enabled"] is False
+    assert catalog.json()["reporting_enabled"] is True
     assert catalog.headers["cache-control"] == "no-store"
     assert catalog.json() == api.service.get_defaults().model_dump(mode="json")
     saved = api.client.put(PATH + "/configuration", json=publication())
@@ -305,7 +305,7 @@ def test_rest_rejects_legacy_configuration_payload(validation_client: TestClient
     response = validation_client.put(PATH + "/configuration", json=payload)
     assert response.status_code == 422
     assert response.json()["detail"]["code"] == "validation_error"
-    assert validation_client.get(PATH + "/configuration").json()["reporting_enabled"] is False
+    assert validation_client.get(PATH + "/configuration").json()["reporting_enabled"] is True
 
 
 @pytest.mark.parametrize("non_boolean", ["yes", 1])

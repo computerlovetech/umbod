@@ -79,7 +79,7 @@ On public MCP, a signed-in user and an enabled token have the same [filesystem t
 
 A [named agent token](../self-host/operate.md#mcp-agent-tokens) starts with filesystem access off, even if its groups already have access.
 
-1. Open **Administration → Access → Permissions → Filesystem** and select the agent. Sign in as a verified administrator or, in local development, use the configured simulated administrator. Changing group access still requires a verified administrator.
+1. Open **Administration → Access → Permissions → Filesystem** and select the agent. Sign in as a verified administrator or, in Local mode, use the configured simulated administrator. Changing group access still requires a verified administrator.
 2. For individual items, turn on **Allow file and folder shares**. This includes existing shares with the agent’s current groups. Check its memberships first. No namespace assignment is needed.
 3. For a whole shared namespace, review group access and set a direct permission if needed. **No access** removes the direct assignment but cannot cancel a group grant. Namespace permissions stop at independently managed folders.
 4. Choose **Enable Filesystem** and **Save permissions**. You can stage assignments and the item switch while Filesystem is off. Turning off only item shares leaves the agent's own files and namespace access intact.

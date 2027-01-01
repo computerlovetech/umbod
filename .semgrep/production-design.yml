@@ -45,7 +45,9 @@ rules:
       - pattern: $X.mcp_administrator.hosting
       - pattern: $X.auth_mode
       - pattern: $X.provider_exposure
-      - pattern: local_development_identity_enabled(...)
+      - pattern: local_simulation_identity_enabled(...)
+      - pattern: local_simulation_runtime(...)
+      - pattern: local_mcp_simulation_enabled(...)
       - pattern: type($X.auth)
       - pattern: isinstance($X.auth, ...)
 

@@ -130,14 +130,14 @@ def test_invalid_operations_are_redacted_and_preserve_override(
 @pytest.mark.parametrize(
     "operation",
     [
-        {"operation": "reset", "key": "enabled"},
+        {"operation": "reset", "key": "enabled", "value": False},
         {"operation": "set", "key": "enabled", "value": "true"},
         {"operation": "set", "key": "enabled", "value": 0},
         {"operation": "set", "key": "enabled", "value": None},
         {"operation": "set", "key": "enabled", "value": True, "private": True},
     ],
 )
-def test_sdk_only_accepts_strict_set(
+def test_sdk_rejects_malformed_setting_operations(
     validation_client: TestClient, admin_headers: dict[str, str], operation: dict[str, object]
 ) -> None:
     initial = validation_client.get(_SDK, headers=admin_headers).json()

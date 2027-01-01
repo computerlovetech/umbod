@@ -23,7 +23,7 @@ def test_serve_forwards_selected_port_to_hosting(
 ) -> None:
     monkeypatch.setenv("UMBOD_ROOT_SECRET", "testvalidsecret")
     monkeypatch.setenv("UMBOD_PROFILE", "local")
-    monkeypatch.setenv("UMBOD_AUTH", "dev")
+    monkeypatch.delenv("UMBOD_AUTH", raising=False)
     monkeypatch.setenv("UMBOD_REST_PORT", "9100")
     monkeypatch.setenv("PORT", "9300")
     validate = Mock()

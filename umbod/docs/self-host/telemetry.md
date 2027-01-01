@@ -51,7 +51,7 @@ To configure an exporter by hand:
 
 Use a separate personal token for each user's exporter. For OAuth, the workspace issuer must grant `telemetry:write` in the access token's space-separated `scope` or `scp` claim, with the same issuer and API audience used by REST. Use an API audience distinct from the OIDC client ID. If the audience includes the client ID, the issuer must explicitly identify access tokens with `token_use: access` or the signed `at+jwt` header type. ID tokens, cookies and MCP agent credentials are not ingestion credentials.
 
-When upgrading, remove `telemetry.bearerTokenSecret` and the old shared secret. Switch exporters to user credentials before upgrading. Existing unowned records stay unowned. Only local development can explicitly allow requests without credentials; supplied credentials are always verified.
+When upgrading, remove `telemetry.bearerTokenSecret` and the old shared secret. Switch exporters to user credentials before upgrading. Existing unowned records stay unowned. Only the Local profile can explicitly allow requests without credentials; supplied credentials are always verified.
 
 Umbod attributes exports to the verified issuer and subject, not to names in the payload. A log dimension containing a NUL character is treated as missing; the original payload is unchanged when archived. By default the collector sends exports to standard output. Enabling the all-signal archive replaces that output with durable storage.
 

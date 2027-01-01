@@ -98,7 +98,6 @@ def test_api_command_serves_private_collector_and_shared_analytics(
     environment.update(
         {
             "UMBOD_PROFILE": "local",
-            "UMBOD_AUTH": "dev",
             "UMBOD_ROOT_SECRET": "listener-test-root",
             "UMBOD_REST_PORT": str(api_port),
             "UMBOD_REST_METRICS_PORT": str(rest_metrics),

@@ -40,7 +40,7 @@ def discovery_responses() -> list[OAuthHttpResponse]:
 
 
 def install_provider(api: OAuthApi, transport: InMemoryOAuthHttpTransport) -> None:
-    provider = DiscoveredPersonalOAuthProvider(CallbackURLPolicy.LOCAL_DEVELOPMENT, transport, applications=InMemoryPersonalOAuthApplicationStore(application_clock), clock=application_clock)
+    provider = DiscoveredPersonalOAuthProvider(CallbackURLPolicy.LOCAL_SIMULATION, transport, applications=InMemoryPersonalOAuthApplicationStore(application_clock), clock=application_clock)
 
     def provide() -> DiscoveredPersonalOAuthProvider:
         return provider

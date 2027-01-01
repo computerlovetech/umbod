@@ -27,7 +27,7 @@ from umbod.rest.authentication.verifiers import (
 @dataclass(frozen=True)
 class AdminAuthenticationSettings:
     mode: Literal["jwt", "simulation"] = "jwt"
-    environment: Literal["development", "production"] = "development"
+    environment: Literal["local", "production"] = "local"
     jwks_url: str = "https://identity.example.com/.well-known/jwks.json"
     membership_claim: str = "groups"
     required_membership: str = "admins"
@@ -189,7 +189,7 @@ def test_jwt_verifier_factory_uses_simulated_verifier_for_simulation() -> None:
 
 
 def test_jwt_verifier_factory_uses_semantic_verifier_outside_production() -> None:
-    settings = APISettings(AdminAuthenticationSettings(mode="jwt", environment="development"))
+    settings = APISettings(AdminAuthenticationSettings(mode="jwt", environment="local"))
 
     verifier = JwtVerifierFactory().create(settings)
 

@@ -48,7 +48,7 @@ def client(
 ) -> Iterator[TestClient]:
     local = getattr(request, "param", "production") == "local"
     config = AppConfig(
-        runtime={"profile": "local", "auth": "dev"} if local else {"profile": "production", "auth": "auth0"},
+        runtime={"profile": "local", "auth": "simulation"} if local else {"profile": "production", "auth": "auth0"},
         rest={"metrics_enabled": False}, endpoints={"site_base_url": _ORIGIN},
         cors={"origins": ["https://other.example"]},
         admin_authentication={"mode": "simulation", "simulated_admin": True} if local else {

@@ -471,8 +471,8 @@ _CATALOG: tuple[ConfigurationCatalogEntry, ...] = (
         "runtime",
         "auth",
         "UMBOD_AUTH",
-        "Authentication recipe",
-        "Configured authentication recipe.",
+        "Authentication",
+        "Resolved authentication method.",
         "string",
     ),
     ConfigurationCatalogEntry(

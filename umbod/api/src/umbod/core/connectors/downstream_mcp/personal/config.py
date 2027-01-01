@@ -40,8 +40,8 @@ class PersonalConnectionsConfig(ConfigModel):
             or authentication.environment == "production"
         )
         insecure = (
-            runtime.auth == "dev"
-            or authentication.environment == "development"
+            runtime.auth == "simulation"
+            or authentication.environment == "local"
             or authentication.mode == "simulation"
             or mcp.auth_mode == "single_test_user"
         )
@@ -55,7 +55,7 @@ class PersonalConnectionsConfig(ConfigModel):
                 or not namespace.removeprefix("test:").strip()
             ):
                 raise ValueError(
-                    "Development personal connections require a test: identity namespace"
+                    "Simulated personal connections require a test: identity namespace"
                 )
             return
         if authentication.mode != "jwt" or mcp.auth_mode != "oidc":

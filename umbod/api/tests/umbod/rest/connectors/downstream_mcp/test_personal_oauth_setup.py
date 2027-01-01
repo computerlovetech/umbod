@@ -320,7 +320,7 @@ def test_real_provider_validation_checks_metadata_without_registration_or_warnin
     caplog.set_level(logging.WARNING)
     admin = next(route.app for route in created_oauth_api.app.routes if getattr(route, "path", "") == "/api/admin")
     transport = InMemoryOAuthHttpTransport(discovery_responses() + [response({"client_id": "sentinel-client", "scope": "candidate.read", "redirect_uris": ["http://localhost:18010/api/oauth/downstream-mcp/callback"], "token_endpoint_auth_method": "none", "grant_types": ["authorization_code"], "response_types": ["code"]}, status=201)])
-    provider = DiscoveredPersonalOAuthSetupProvider(CallbackURLPolicy.LOCAL_DEVELOPMENT, transport)
+    provider = DiscoveredPersonalOAuthSetupProvider(CallbackURLPolicy.LOCAL_SIMULATION, transport)
 
     install_setup_provider(admin, provider)
     captured = CapturingApplicationFailures()

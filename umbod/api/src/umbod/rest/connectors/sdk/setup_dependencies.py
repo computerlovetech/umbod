@@ -7,8 +7,8 @@ from fastapi import Depends, Request
 from starlette.requests import ClientDisconnect
 
 from umbod.config import AppConfig
-from umbod.config.identity_policy import local_development_identity_enabled
-from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, LOCAL_DEVELOPMENT_ISSUER, SubjectIdentity
+from umbod.config.identity_policy import local_simulation_identity_enabled
+from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, LOCAL_SIMULATION_ISSUER, SubjectIdentity
 from umbod.core.connectors.downstream_mcp.adapters.identity import machine_identity
 from umbod.sdk_runtime import create_sdk_http_store
 from umbod.core.connectors.sdk.setup import SdkSetupService, utc_now
@@ -55,10 +55,10 @@ def is_workspace_caller(request: Request, caller: CallerContext, config: AppConf
         return False
     subject = caller.subject
     return (
-        local_development_identity_enabled(config)
+        local_simulation_identity_enabled(config)
         and caller.authentication is AuthenticationProvenance.LOCAL_SIMULATION
         and isinstance(subject, SubjectIdentity)
-        and subject.issuer == DeclaredIssuer(value=LOCAL_DEVELOPMENT_ISSUER)
+        and subject.issuer == DeclaredIssuer(value=LOCAL_SIMULATION_ISSUER)
         and subject.subject == config.admin_authentication.simulated_user_id
     )
 

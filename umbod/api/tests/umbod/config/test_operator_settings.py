@@ -13,7 +13,7 @@ def _operator(monkeypatch: MonkeyPatch, **env: str) -> OperatorSettings:
     return OperatorSettings(_env_file=None)
 
 
-def test_defaults_are_local_dev_profile() -> None:
+def test_defaults_select_local_without_explicit_authentication() -> None:
     operator = OperatorSettings(_env_file=None)
 
     assert operator.profile == "local"
@@ -51,7 +51,6 @@ def test_server_user_grants_override_dotenv_with_process_setting(tmp_path: Path,
     env_file = tmp_path / ".env"
     env_file.write_text(
         "UMBOD_ROOT_SECRET=server-root-secret-with-sufficient-entropy\n"
-        "UMBOD_AUTH=dev\n"
         "UMBOD_PERMISSIONS_USER_GRANTS_ENABLED=true\n"
     )
 
@@ -164,7 +163,7 @@ def test_admin_and_mcp_claims_are_independent(monkeypatch: MonkeyPatch) -> None:
 def test_default_load_is_zero_config_local() -> None:
     config = load_app_config_without_env_file()
 
-    assert config.admin_authentication.environment == "development"
+    assert config.admin_authentication.environment == "local"
     assert config.admin_authentication.mode == "simulation"
     assert config.admin_authentication.simulated_admin is True
     assert config.mcp.auth_mode == "single_test_user"

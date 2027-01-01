@@ -96,6 +96,33 @@ local
 {{- end }}
 {{- end }}
 
+{{- define "umbod.identityEnvironment" -}}
+{{- $profile := .Values.config.profile }}
+{{- $mode := .Values.config.authentication.mode }}
+{{- if not (has $profile (list "local" "production")) }}
+{{- fail "config.profile must be local or production" }}
+{{- end }}
+{{- if not (or (has $mode (list "auth0" "entra" "google")) (and (eq $profile "local") (has $mode (list "auto" "none")))) }}
+{{- fail "config.authentication.mode must be auth0, entra or google, or for Local only, auto or none" }}
+{{- end }}
+- name: UMBOD_PROFILE
+  value: {{ $profile | quote }}
+{{- if ne $mode "auto" }}
+- name: UMBOD_AUTH
+  value: {{ $mode | quote }}
+{{- end }}
+- name: UMBOD_OIDC_DOMAIN
+  value: {{ .Values.config.authentication.oidc.domain | quote }}
+- name: UMBOD_OIDC_CLIENT_ID
+  value: {{ .Values.config.authentication.oidc.clientId | quote }}
+- name: UMBOD_OIDC_AUDIENCE
+  value: {{ .Values.config.authentication.oidc.audience | quote }}
+- name: UMBOD_OIDC_ISSUER_URL
+  value: {{ .Values.config.authentication.oidc.issuerUrl | quote }}
+- name: UMBOD_OIDC_REQUIRED_SCOPES
+  value: {{ .Values.config.authentication.oidc.requiredScopes | quote }}
+{{- end }}
+
 {{- define "umbod.storageEnvironment" -}}
 {{- $database := .Values.database }}
 {{- $secret := $database.postgresql.dsnSecret }}
@@ -144,13 +171,24 @@ local
     {{- toYaml .Values.core.api.resources | nindent 4 }}
   env:
     {{- include "umbod.storageEnvironment" . | nindent 4 }}
-    {{- if eq .Values.database.type "sqlite" }}
-    {{- with .Values.existingSecret }}
-    - name: UMBOD_ROOT_SECRET
+    {{- include "umbod.identityEnvironment" . | nindent 4 }}
+    {{- $keys := list "UMBOD_ROOT_SECRET" }}
+    {{- if eq .Values.config.authentication.mode "auth0" }}
+    {{- $keys = append $keys "UMBOD_OIDC_CLIENT_SECRET" }}
+    {{- else if eq .Values.config.authentication.mode "entra" }}
+    {{- $keys = append $keys "UMBOD_OIDC_TENANT_ID" }}
+    {{- end }}
+    {{- if .Values.existingSecret }}
+    {{- range $key := $keys }}
+    - name: {{ $key }}
       valueFrom:
         secretKeyRef:
-          name: {{ . | quote }}
-          key: UMBOD_ROOT_SECRET
+          name: {{ $.Values.existingSecret | quote }}
+          key: {{ $key }}
+    {{- end }}
+    {{- end }}
+    {{- if eq .Values.database.type "sqlite" }}
+    {{- with .Values.existingSecret }}
     - name: UMBOD_CONNECTOR_STORE_SQLITE_PATH
       valueFrom:
         secretKeyRef:

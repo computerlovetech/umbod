@@ -5,7 +5,7 @@ chart=$(cd "$(dirname "$0")/.." && pwd)
 workspace=${1:?Provide a directory for rendered manifests}
 shared=database.type=postgresql,database.postgresql.dsnSecret.name=external-db
 shared+=,config.filesystem.contentBackend=s3,config.filesystem.s3.bucket=shared-files
-shared+=,config.profile=local,existingSecret=shared
+shared+=,config.profile=local,config.authentication.mode=auto,existingSecret=shared
 render=(helm template umbod "$chart" --show-only templates/core-deployment.yaml --set "$shared")
 
 reject() {
@@ -28,7 +28,9 @@ for count in 2 3; do
   check_transport "$manifest" true
   grep -q 'type: Recreate' "$manifest"
   grep -q 'emptyDir: {}' "$manifest"
-  test "$(grep -c 'key: UMBOD_ROOT_SECRET' "$manifest")" = 2
+  test "$(grep -c 'key: UMBOD_ROOT_SECRET' "$manifest")" = 3
+  test "$(grep -c 'name: UMBOD_PROFILE$' "$manifest")" = 3
+  ! grep -q 'name: UMBOD_AUTH$' "$manifest" || exit 1
   test "$(grep -A1 'name: UMBOD_MCP_DOWNSTREAM_DISCOVERY_ENABLED' "$manifest" | grep -c 'value: "false"')" = 2
 done
 

@@ -18,7 +18,7 @@ from umbod.core.personal_access_tokens import (
 )
 from umbod.core.personal_access_tokens.factory import SecurePersonalAccessTokenGenerator
 from umbod.core.personal_access_tokens.ownership import (
-    LocalDevelopmentPersonalAccessTokenOwnerResolver,
+    LocalSimulationPersonalAccessTokenOwnerResolver,
     VerifiedPersonalAccessTokenOwnerResolver,
 )
 from umbod.core.personal_access_tokens.store import DatabasePersonalAccessTokenStore
@@ -67,7 +67,7 @@ def simulated_caller(subject: str = "alice", issuer: str = "urn:umbod:local") ->
 )
 def test_local_resolution_rejects_untrusted_identity(caller: CallerContext) -> None:
     with pytest.raises(UntrustedPersonalAccessTokenCaller):
-        LocalDevelopmentPersonalAccessTokenOwnerResolver("alice").resolve(caller)
+        LocalSimulationPersonalAccessTokenOwnerResolver("alice").resolve(caller)
 
 
 def test_verified_resolver_rejects_exact_local_identity() -> None:
@@ -78,11 +78,11 @@ def test_verified_resolver_rejects_exact_local_identity() -> None:
 @pytest.mark.parametrize("subject", ["", " "])
 def test_local_resolver_requires_configured_subject(subject: str) -> None:
     with pytest.raises(ValueError, match="configured"):
-        LocalDevelopmentPersonalAccessTokenOwnerResolver(subject)
+        LocalSimulationPersonalAccessTokenOwnerResolver(subject)
 
 
 def test_local_resolver_delegates_genuinely_verified_identity(caller: CallerContext) -> None:
-    assert LocalDevelopmentPersonalAccessTokenOwnerResolver("alice").resolve(caller) == (
+    assert LocalSimulationPersonalAccessTokenOwnerResolver("alice").resolve(caller) == (
         VerifiedPersonalAccessTokenOwnerResolver().resolve(caller)
     )
     assert caller.authentication == AuthenticationProvenance.UPSTREAM_VERIFIED
@@ -101,7 +101,7 @@ async def test_explicit_local_service_preserves_owner_isolation_and_default_vali
         clock=clock,
         generator=SecurePersonalAccessTokenGenerator(),
         policy=PersonalAccessTokenPolicy(allowed_scopes=("telemetry:read",)),
-        owner_resolver=LocalDevelopmentPersonalAccessTokenOwnerResolver("alice"),
+        owner_resolver=LocalSimulationPersonalAccessTokenOwnerResolver("alice"),
     )
     simulated = simulated_caller()
     issued = await local.issue(simulated, request_token)

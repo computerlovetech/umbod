@@ -11,7 +11,7 @@ from live_runtime_tests.support.echo import InstalledEcho, installed_echo
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.mcp import checked, mcp_client
 
-pytestmark = pytest.mark.live_development
+pytestmark = pytest.mark.live_local
 
 
 @pytest.fixture

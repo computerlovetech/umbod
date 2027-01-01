@@ -23,7 +23,7 @@ def _installer_settings() -> AppConfig:
     return AppConfig(
         rest={"metrics_enabled": False},
         connector_store={"type": "inmemory"},
-        admin_authentication={"mode": "jwt", "environment": "development"},
+        admin_authentication={"mode": "jwt", "environment": "local"},
         endpoints={"mcp_base_url": "https://configured.test/team/"},
     )
 

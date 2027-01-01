@@ -63,11 +63,13 @@ for invalid in deploymentMode=unknown deploymentMode=cluster database.type=postg
   fi
 done
 if helm template --help | grep -q -- '--skip-schema-validation'; then
-  for invalid in deploymentMode=cluster deploymentMode=cluster,database.type=postgresql \
+  for invalid in config.authentication.mode=auto config.authentication.mode=none config.authentication.mode=simulation \
+      config.profile=local,config.authentication.mode=dev core.api.env.umbod_auth=none core.mcp.env.umbod_profile=local \
+      deploymentMode=cluster deploymentMode=cluster,database.type=postgresql \
       "${cluster_db}" "${cluster_db},config.filesystem.contentBackend=s3" \
       core.api.env.UMBOD_CONNECTOR_STORE=sqlite core.mcp.env.UMBOD_DEPLOYMENT_MODE=standalone; do
     if helm template umbod "${chart_directory}" --skip-schema-validation --set-string "${invalid}" >/dev/null 2>&1; then
-      echo "Database template guard failed: ${invalid}" >&2
+      echo "Deployment template guard failed: ${invalid}" >&2
       exit 1
     fi
   done

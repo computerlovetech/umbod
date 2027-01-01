@@ -22,7 +22,7 @@ from tests.support.sdk_admin_applications import SdkAdminClient, sdk_admin_appli
 from umbod.core.access_logging import AccessLogTransformation
 from umbod.core.access_logging.adapters.asgi import AccessLogMiddleware
 from umbod.core.access_logging.adapters.routing import RegisteredRouteTemplates
-from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, LOCAL_DEVELOPMENT_ISSUER, SubjectIdentity
+from umbod.core.callers import AuthenticationProvenance, CallerContext, DeclaredIssuer, LOCAL_SIMULATION_ISSUER, SubjectIdentity
 from umbod.core.connectors.sdk.managed.configuration import CommitGuard, SettingsCheck
 from umbod.core.connectors.sdk.managed.administration import ManagedSdkAdministration, SdkRuntimeConflict, SdkRuntimeUnavailable
 from umbod.core.connectors.sdk.managed.ports import ManagedCatalogUnavailable, ManagedConnectorNotFound
@@ -91,14 +91,13 @@ class SetupService:
         return NeedsAttention(setup_id, utc_now(), "cancelled")
 
 
-def _settings(*, packaged: bool, administrator: bool) -> APISettings:
+def _settings(*, administrator: bool) -> APISettings:
     return APISettings(
-        runtime={"profile": "local", "auth": "dev"},
+        runtime={"profile": "local", "auth": "simulation"},
         rest={"metrics_enabled": False},
-        mcp={"packaged_local_mode": packaged},
         endpoints={"site_base_url": _ORIGIN},
         admin_authentication={
-            "mode": "simulation", "environment": "development", "simulated_admin": administrator,
+            "mode": "simulation", "environment": "local", "simulated_admin": administrator,
             "simulated_user_id": "workspace-administrator",
         },
     )
@@ -137,11 +136,11 @@ def logs() -> MemoryAccessLogSink:
     return MemoryAccessLogSink()
 
 
-@pytest.fixture(params=[True, False], ids=["packaged", "development"])
+@pytest.fixture
 def workspace_app(
-    service: SetupService, request: pytest.FixtureRequest,
+    service: SetupService,
 ) -> tuple[FastAPI, ConnectorApiDependencyFactories]:
-    settings = _settings(packaged=request.param, administrator=True)
+    settings = _settings(administrator=True)
     factories = ConnectorApiDependencyFactories.from_settings(settings, create_inmemory_runtime())
     return _application(factories, service, caller=None), factories
 
@@ -168,21 +167,21 @@ def setup_routes(reuse_admin_routes: bool) -> FastApiTestApplicationFactory:
     )
 
 
-def _setup_application(routes: FastApiTestApplicationFactory, service: SetupService, *, packaged: bool) -> FastAPI:
+def _setup_application(routes: FastApiTestApplicationFactory, service: SetupService) -> FastAPI:
     def setup_service() -> SetupService:
         return service
 
     admin = routes.create()
     admin.dependency_overrides[get_sdk_setup_service] = setup_service
     admin.dependency_overrides[get_proposal_kind] = proposal_kind
-    return sdk_admin_application(admin, _settings(packaged=packaged, administrator=True))
+    return sdk_admin_application(admin, _settings(administrator=True))
 
 
-@pytest.fixture(params=[True, False], ids=["packaged", "development"])
+@pytest.fixture
 def validation_app(
-    setup_routes: FastApiTestApplicationFactory, service: SetupService, request: pytest.FixtureRequest,
+    setup_routes: FastApiTestApplicationFactory, service: SetupService,
 ) -> FastAPI:
-    return _setup_application(setup_routes, service, packaged=request.param)
+    return _setup_application(setup_routes, service)
 
 
 @pytest.fixture
@@ -233,8 +232,7 @@ def test_route_reuse_never_shares_application_state_or_overrides(reuse: bool) ->
     assert not hasattr(second.state, "service")
 
 
-@pytest.mark.parametrize("packaged", [True, False], ids=["packaged", "development"])
-def test_reused_and_fresh_routes_match_for_status_and_private_rejection(packaged: bool) -> None:
+def test_reused_and_fresh_routes_match_for_status_and_private_rejection() -> None:
     result = NeedsAttention(_SETUP_ID, utc_now(), "configuration_changed")
     responses = []
     for reuse in (False, True):
@@ -244,7 +242,7 @@ def test_reused_and_fresh_routes_match_for_status_and_private_rejection(packaged
         service = SetupService()
         service.result = result
         logs = MemoryAccessLogSink()
-        with _logged_client(logs, _setup_application(routes, service, packaged=packaged)) as client:
+        with _logged_client(logs, _setup_application(routes, service)) as client:
             _assert_private_rejection(client, service, logs, "/approve", b'{"bearer_token":"unique-token-dont-echo"')
             response = client.get(_PATH)
             assert response.status_code == 200
@@ -259,14 +257,14 @@ def test_shared_routes_isolate_overlapping_clients_after_failure(setup_routes: F
     first.result = NeedsAttention(_SETUP_ID, utc_now(), "configuration_changed")
 
     def abort_other_client(active: TestClient) -> None:
-        with _enabled_client(_setup_application(setup_routes, second, packaged=False)) as other:
+        with _enabled_client(_setup_application(setup_routes, second)) as other:
             assert other.get(_PATH).json()["status"] == "waiting_for_user"
             other.set_sdk_authoring(False)
             assert other.get(_PATH).status_code == 404
             assert active.get(_PATH).json()["status"] == "needs_attention"
             raise RuntimeError("abort second client")
 
-    with _enabled_client(_setup_application(setup_routes, first, packaged=False)) as active:
+    with _enabled_client(_setup_application(setup_routes, first)) as active:
         with pytest.raises(RuntimeError, match="abort second client"):
             abort_other_client(active)
         assert active.get(_PATH).json()["status"] == "needs_attention"
@@ -286,8 +284,8 @@ def test_shared_routes_isolate_an_inflight_failure(setup_routes: FastApiTestAppl
             raise RuntimeError("in-flight failure")
 
     healthy = SetupService()
-    first = _setup_application(setup_routes, FailingService(), packaged=True)
-    second = _setup_application(setup_routes, healthy, packaged=False)
+    first = _setup_application(setup_routes, FailingService())
+    second = _setup_application(setup_routes, healthy)
     with _enabled_client(first) as failing, _enabled_client(second) as active, ThreadPoolExecutor(max_workers=1) as pool:
         pending = pool.submit(failing.get, _PATH)
         try:
@@ -302,7 +300,7 @@ def test_shared_routes_isolate_an_inflight_failure(setup_routes: FastApiTestAppl
 
 
 def test_shared_routes_require_an_active_lifespan(setup_routes: FastApiTestApplicationFactory) -> None:
-    app = _setup_application(setup_routes, SetupService(), packaged=False)
+    app = _setup_application(setup_routes, SetupService())
     client = TestClient(app, base_url=_ORIGIN)
     try:
         with pytest.raises(RuntimeError, match="dependency factories are not wired"):
@@ -672,19 +670,18 @@ def test_setup_rechecks_authoring_switch(
     publish_setup.assert_not_awaited()
 
 
-@pytest.mark.parametrize("packaged,administrator,subject", [
-    (False, False, None),
-    (True, False, None),
-    (True, True, "different-local-subject"),
+@pytest.mark.parametrize("administrator,subject", [
+    (False, None),
+    (True, "different-local-subject"),
 ])
 def test_setup_denies_non_administrator_or_mismatched_simulation_identity(
-    service: SetupService, packaged: bool, administrator: bool, subject: str | None,
+    service: SetupService, administrator: bool, subject: str | None,
 ) -> None:
     caller = CallerContext(
         authentication=AuthenticationProvenance.LOCAL_SIMULATION,
-        subject=SubjectIdentity(issuer=DeclaredIssuer(value=LOCAL_DEVELOPMENT_ISSUER), subject=subject),
+        subject=SubjectIdentity(issuer=DeclaredIssuer(value=LOCAL_SIMULATION_ISSUER), subject=subject),
     ) if subject is not None else None
-    settings = _settings(packaged=packaged, administrator=administrator)
+    settings = _settings(administrator=administrator)
     runtime = create_inmemory_runtime()
     factories = ConnectorApiDependencyFactories.from_settings(settings, runtime)
     app = _application(factories, service, caller=caller)

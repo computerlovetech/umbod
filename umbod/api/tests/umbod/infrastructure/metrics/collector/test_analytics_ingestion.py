@@ -123,7 +123,7 @@ def configuration() -> AppConfig:
         connector_store={"type": "inmemory"},
         telemetry_analytics=TelemetryAnalyticsConfig(enabled=False),
         admin_authentication={
-            "mode": "jwt", "environment": "development", "required_membership": "analytics-admins",
+            "mode": "jwt", "environment": "local", "required_membership": "analytics-admins",
         },
         rest=RestConfig(metrics_enabled=False),
     )

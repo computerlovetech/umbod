@@ -11,7 +11,7 @@ import pytest
 
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 
-pytestmark = pytest.mark.live_development
+pytestmark = pytest.mark.live_local
 
 
 @pytest.mark.parametrize("harness", ["codex", "claude-code"])

@@ -40,7 +40,7 @@ def test_public_api_origin_rejects_unsafe_callback_origins(origin: str) -> None:
         ("http://localhost:8010", "http://localhost:8010"),
     ],
 )
-def test_public_api_origin_accepts_https_and_loopback_development(
+def test_public_api_origin_accepts_https_and_loopback_http(
     origin: str, expected: str
 ) -> None:
     assert EndpointsConfig(api_base_url=origin).api_base_url == expected

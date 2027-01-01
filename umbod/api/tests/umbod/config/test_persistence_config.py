@@ -62,6 +62,12 @@ def test_deployment_mode_keeps_the_same_external_store(mode: str, monkeypatch: p
     monkeypatch.setenv("UMBOD_FILESYSTEM_CONTENT_BACKEND", "s3")
     monkeypatch.setenv("UMBOD_FILESYSTEM_S3_BUCKET", "shared-files")
     config = build_app_config(OperatorSettings(_env_file=None))
+    entries = {item.variable: item.value for group in inspect_app_config(config).groups for item in group.entries}
+    assert entries["UMBOD_DEPLOYMENT_MODE"] == mode
+    assert entries["UMBOD_PROFILE"] == "local"
+    assert entries["UMBOD_AUTH"] == "simulation"
+    assert config.admin_authentication.mode == "simulation"
+    assert config.mcp.auth_mode == "single_test_user"
     assert config.runtime.deployment_mode == mode
     assert config.filesystem.content.type == "s3"
     assert config.filesystem.content.bucket == "shared-files"

@@ -8,8 +8,8 @@ description: "Owner-scoped connection lifecycle, identity and inventory selectio
 
 - [__init__.py](./__init__.py) — Public module exports.
 - [caller.py](./caller.py) — Current-operation personal callers.
-- [development_identity_models.py](./development_identity_models.py) — Simulated identity data.
-- [development_identity.py](./development_identity.py) — Local identity eligibility.
+- [simulation_identity_models.py](./simulation_identity_models.py) — Simulated identity data.
+- [simulation_identity.py](./simulation_identity.py) — Local simulation identity eligibility.
 - [health_models.py](./health_models.py) — Authorization health observations.
 - [health_ports.py](./health_ports.py) — Health read contracts.
 - [identity_models.py](./identity_models.py) — Personal identity facts and policy.

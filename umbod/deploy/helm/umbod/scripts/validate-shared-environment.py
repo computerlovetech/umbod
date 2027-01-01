@@ -32,8 +32,32 @@ def validate_rejected_override(chart: str, option: str, setting: str, diagnostic
         raise SystemExit(f"Expected schema rejection for {setting}: {result.stderr}")
 
 
+def validate_identity(chart: str) -> None:
+    for profile, mode, options in (
+        ("production", "auth0", []),
+        ("local", "auto", ["-f", f"{chart}/ci/kind-values.yaml"]),
+        ("local", "none", ["--set", "config.profile=local,config.authentication.mode=none"]),
+    ):
+        result = subprocess.run(
+            ["helm", "template", "umbod", chart, "--is-upgrade", "--set", "persistence.enabled=true", *options],
+            capture_output=True, text=True, check=True,
+        )
+        expected = [mode] * 4 if mode != "auto" else []
+        profiles = re.findall(r'name: UMBOD_PROFILE\n\s+value: "([^"]+)"', result.stdout)
+        auth = re.findall(r'name: UMBOD_AUTH\n\s+value: "([^"]+)"', result.stdout)
+        if profiles != [profile] * 4 or auth != expected or result.stdout.count("name: UMBOD_AUTH\n") != len(expected):
+            raise SystemExit(f"Migration job, init, API and MCP must agree on {profile}/{mode}")
+
+    for mode in ("dev", "simulation", "auto", "none"):
+        validate_rejected_override(chart, "--set-string", f"config.authentication.mode={mode}", "mode")
+    for mode in ("dev", "simulation"):
+        validate_rejected_override(chart, "--set-string", f"config.profile=local,config.authentication.mode={mode}", "mode")
+    validate_rejected_override(chart, "--set", "config.profile=development", "profile")
+
+
 def main() -> None:
     chart = sys.argv[1]
+    validate_identity(chart)
     policy = "config.mcp.requirePublicIp"
     validate_shared_environment(chart, PUBLIC_IP, "false")
     validate_shared_environment(chart, PUBLIC_IP, "true", "--set", f"{policy}=true")
@@ -49,7 +73,7 @@ def main() -> None:
     validate_rejected_override(chart, "--set", "config.toolExposure=null", "toolExposure")
 
     for component in ("api", "mcp"):
-        for key, value in ((PUBLIC_IP, "false"), (TOOL_MODE, "deferred")):
+        for key, value in ((PUBLIC_IP, "false"), (TOOL_MODE, "deferred"), ("UMBOD_AUTH", "none"), ("UMBOD_PROFILE", "local")):
             validate_rejected_override(chart, "--set", f"core.{component}.env.{key}={value}", key)
 
 

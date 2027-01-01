@@ -22,9 +22,9 @@ def local_settings() -> AppConfig:
     return AppConfig(
         rest={"metrics_enabled": False},
         connector_store={"type": "inmemory"},
-        runtime={"profile": "local", "auth": "dev"},
+        runtime={"profile": "local", "auth": "simulation"},
         admin_authentication={
-            "mode": "simulation", "environment": "development", "simulated_admin": True,
+            "mode": "simulation", "environment": "local", "simulated_admin": True,
             "simulated_user_id": "test-user", "membership_claim": "groups", "required_membership": "admin",
         },
         mcp={"permission_group_claim": "groups"},
@@ -194,7 +194,7 @@ def test_public_exemptions_do_not_include_similar_paths(local_settings: AppConfi
 
 @pytest.mark.parametrize("runtime,authentication", [
     ({"profile": "local", "auth": "none"}, {}),
-    ({"profile": "local", "auth": "dev"}, {"simulated_user_id": " "}),
+    ({"profile": "local", "auth": "simulation"}, {"simulated_user_id": " "}),
 ])
 def test_simulation_is_not_accepted_without_every_local_condition(
     local_settings: AppConfig, runtime: dict[str, str], authentication: dict[str, str],

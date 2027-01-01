@@ -136,6 +136,8 @@ for worker in api mcp; do
 import os
 from pathlib import Path
 
+assert os.environ["UMBOD_PROFILE"] == "local"
+assert "UMBOD_AUTH" not in os.environ
 assert "UMBOD_INSTALLED_CONNECTORS" not in os.environ
 assert "PYTHONPATH" not in os.environ
 assert not Path("/opt/umbod-connectors").exists()

@@ -6,7 +6,7 @@ from umbod.core.callers import (
 )
 from umbod.core.filesystem import Principal, PrincipalType
 from umbod.core.filesystem.authorization import (
-    FilesystemIdentityResolver, LocalDevelopmentIdentityResolver,
+    FilesystemIdentityResolver, LocalSimulationIdentityResolver,
     ResolvedIdentity, UnresolvedIdentity, VerifiedIdentityResolver,
 )
 
@@ -27,7 +27,7 @@ def local_snapshot(
 
 @pytest.mark.asyncio
 async def test_opt_in_local_identity_preserves_exact_issuer_qualified_groups() -> None:
-    resolver: FilesystemIdentityResolver = LocalDevelopmentIdentityResolver(EXPECTED)
+    resolver: FilesystemIdentityResolver = LocalSimulationIdentityResolver(EXPECTED)
     caller = local_snapshot(AuthenticationProvenance.LOCAL_SIMULATION, EXPECTED.issuer, EXPECTED.id, ("admin", " Team ", "admin"))
     assert await resolver.resolve(caller) == ResolvedIdentity(
         user=EXPECTED,
@@ -46,7 +46,7 @@ async def test_opt_in_local_identity_preserves_exact_issuer_qualified_groups() -
     AuthenticationProvenance.LOCAL_TEST,
 ])
 async def test_non_simulated_unverified_provenance_never_resolves(provenance: AuthenticationProvenance) -> None:
-    resolver: FilesystemIdentityResolver = LocalDevelopmentIdentityResolver(EXPECTED)
+    resolver: FilesystemIdentityResolver = LocalSimulationIdentityResolver(EXPECTED)
     assert isinstance(await resolver.resolve(local_snapshot(provenance, EXPECTED.issuer, EXPECTED.id, ("admin",))), UnresolvedIdentity)
 
 
@@ -59,7 +59,7 @@ async def test_non_simulated_unverified_provenance_never_resolves(provenance: Au
 async def test_local_identity_requires_exact_configured_principal_and_valid_groups(
     issuer: str, subject: str, groups: tuple[str, ...],
 ) -> None:
-    resolver: FilesystemIdentityResolver = LocalDevelopmentIdentityResolver(EXPECTED)
+    resolver: FilesystemIdentityResolver = LocalSimulationIdentityResolver(EXPECTED)
     assert isinstance(await resolver.resolve(local_snapshot(AuthenticationProvenance.LOCAL_SIMULATION, issuer, subject, groups)), UnresolvedIdentity)
 
 
@@ -69,7 +69,7 @@ async def test_local_identity_requires_exact_configured_principal_and_valid_grou
     SubjectIdentity(issuer=UnavailableIssuer(kind="unavailable"), subject="test-user"),
 ])
 async def test_local_identity_rejects_unavailable_identity(subject: SubjectIdentity | UnavailableSubject) -> None:
-    resolver: FilesystemIdentityResolver = LocalDevelopmentIdentityResolver(EXPECTED)
+    resolver: FilesystemIdentityResolver = LocalSimulationIdentityResolver(EXPECTED)
     snapshot = CallerSnapshot(
         caller=CallerContext(authentication=AuthenticationProvenance.LOCAL_SIMULATION, subject=subject),
         groups=GroupMembership(group_ids=("admin",)),
@@ -85,7 +85,7 @@ async def test_local_identity_rejects_unavailable_identity(subject: SubjectIdent
 async def test_real_upstream_callers_keep_strict_resolver_behavior(
     issuer: str, subject: str, groups: tuple[str, ...],
 ) -> None:
-    resolver: FilesystemIdentityResolver = LocalDevelopmentIdentityResolver(EXPECTED)
+    resolver: FilesystemIdentityResolver = LocalSimulationIdentityResolver(EXPECTED)
     strict: FilesystemIdentityResolver = VerifiedIdentityResolver()
     snapshot = local_snapshot(AuthenticationProvenance.UPSTREAM_VERIFIED, issuer, subject, groups)
     assert await resolver.resolve(snapshot) == await strict.resolve(snapshot)

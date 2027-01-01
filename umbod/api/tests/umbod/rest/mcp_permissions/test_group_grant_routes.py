@@ -10,7 +10,7 @@ from tests.support.connector_permissions import register_group_with_grants
 from tests.support.skill_grant_persistence import publish_skills, register_skill_group
 from tests.support.skill_snapshot_persistence import configure_skill_source
 from tests.umbod.rest.mcp_permissions.assignable_support import AdminPermissionHttp
-from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER
+from umbod.core.callers import LOCAL_SIMULATION_ISSUER
 from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.core.filesystem.models import AccessGrant, Permission, Principal, PrincipalType
 from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceAccessChange, SharedNamespaceView
@@ -29,7 +29,7 @@ from umbod.core.skills.snapshot_store import DatabaseSkillSnapshotStore
 
 _PATH = "/api/admin/permissions/targets/group"
 _GROUP = " Téam/a/../+b?& "
-_ISSUER = LOCAL_DEVELOPMENT_ISSUER
+_ISSUER = LOCAL_SIMULATION_ISSUER
 
 
 @pytest.fixture

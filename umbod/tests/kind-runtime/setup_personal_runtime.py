@@ -49,7 +49,7 @@ def upstream_identity(directory: Path) -> dict[str, Any]:
 def install_provider(directory: Path, image: str, administrator_url: str) -> list[dict[str, Any]]:
     source = Path(__file__).parent
     jwks = upstream_identity(directory)
-    apply({"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "personal-runtime-identity"}, "stringData": {"identity.key": (directory / "identity.key").read_text(), "client-secret": "kind-disposable-identity-client-secret", "bearer-a": (directory / "bearer-a").read_text().strip(), "bearer-b": (directory / "bearer-b").read_text().strip()}})
+    apply({"apiVersion": "v1", "kind": "Secret", "metadata": {"name": "personal-runtime-identity"}, "stringData": {"identity.key": (directory / "identity.key").read_text(), "bearer-a": (directory / "bearer-a").read_text().strip(), "bearer-b": (directory / "bearer-b").read_text().strip()}})
     (directory / "ca.conf").write_text("[req]\ndistinguished_name=identity\nx509_extensions=authority\nprompt=no\n[identity]\nCN=Kind disposable personal CA\n[authority]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign,cRLSign\nsubjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid:always\n")
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-config", str(directory / "ca.conf"), "-keyout", str(directory / "ca.key"), "-out", str(directory / "ca.crt"), "-days", "2"], check=True, capture_output=True)
     subprocess.run(["openssl", "req", "-newkey", "rsa:2048", "-nodes", "-keyout", str(directory / "tls.key"), "-out", str(directory / "server.csr"), "-subj", "/CN=personal-runtime.kind.invalid"], check=True, capture_output=True)
@@ -76,16 +76,19 @@ def install_provider(directory: Path, image: str, administrator_url: str) -> lis
     return [{"ip": address, "hostnames": hostnames} for address, hostnames in hostnames_by_address.items()]
 
 
+CLIENT_SECRET_REF = {"name": "umbod-ci", "key": "UMBOD_OIDC_CLIENT_SECRET"}
+
+
 def add_signed_workers(pod: dict[str, Any], primary: dict[str, Any]) -> None:
     if {container["name"] for container in pod["containers"]} != {"api", "mcp"}:
         raise RuntimeError("Expected the two chart workers")
-    for container in pod["containers"]:
+    for container in [*pod["initContainers"], *pod["containers"]]:
         settings = {entry["name"]: entry for entry in container["env"]}
         if (
             settings["UMBOD_PROFILE"]["value"] != "production"
             or settings["UMBOD_AUTH"]["value"] != "auth0"
-            or settings["SSL_CERT_FILE"]["value"] != "/personal-ca/ca.crt"
-            or settings["UMBOD_OIDC_CLIENT_SECRET"]["valueFrom"]["secretKeyRef"]["name"] != "personal-runtime-identity"
+            or (container["name"] != "migrate-database" and settings["SSL_CERT_FILE"]["value"] != "/personal-ca/ca.crt")
+            or settings["UMBOD_OIDC_CLIENT_SECRET"]["valueFrom"]["secretKeyRef"] != CLIENT_SECRET_REF
         ):
             raise RuntimeError("Signed worker configuration lost during upgrade")
     extend_workers(pod, primary)
@@ -145,11 +148,11 @@ def extend_workers(pod: dict[str, Any], primary: dict[str, Any]) -> None:
 
 def configure_signed_workers(pod: dict[str, Any], primary: dict[str, Any]) -> None:
     extend_workers(pod, primary)
-    for container in pod["containers"]:
+    for container in [*pod["initContainers"], *pod["containers"]]:
         identity_environment = {"UMBOD_PROFILE": "production", "UMBOD_AUTH": "auth0", "UMBOD_OIDC_DOMAIN": "identity.personal-runtime.kind.invalid", "UMBOD_OIDC_CLIENT_ID": "kind-client", "UMBOD_OIDC_AUDIENCE": "kind-client", "UMBOD_OIDC_ISSUER_URL": "https://identity.personal-runtime.kind.invalid/", "UMBOD_ADMIN_MEMBERSHIP_CLAIM": "groups", "UMBOD_MCP_PERMISSION_CLAIM": "groups", "SSL_CERT_FILE": "/personal-ca/ca.crt", "UMBOD_PUBLIC_API_ORIGIN": "https://umbod-runtime.kind.invalid"}
         container["env"] = [entry for entry in container["env"] if entry["name"] not in (*identity_environment, "UMBOD_OTLP_ALLOW_UNAUTHENTICATED", "UMBOD_OIDC_CLIENT_SECRET", "UMBOD_MCP_TEST_BEARER_TOKEN")]
         container["env"].extend({"name": name, "value": value} for name, value in identity_environment.items())
-        container["env"].append({"name": "UMBOD_OIDC_CLIENT_SECRET", "valueFrom": {"secretKeyRef": {"name": "personal-runtime-identity", "key": "client-secret"}}})
+        container["env"].append({"name": "UMBOD_OIDC_CLIENT_SECRET", "valueFrom": {"secretKeyRef": CLIENT_SECRET_REF}})
     verify_storage(pod, primary)
 
 

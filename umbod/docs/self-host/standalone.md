@@ -4,7 +4,7 @@ description: Run the full Umbod stack with Docker Compose — no Kubernetes — 
 
 # Run standalone with Docker Compose
 
-Run Umbod on a single host with Docker Compose. This path installs the workspace, API, and MCP server as containers with development sign-in. SQLite is the default; PostgreSQL is optional. This setup needs no Kubernetes, Helm, or kind, and suits a small server or a long-running evaluation setup.
+For everyday use on your computer, [run Local mode in one container](local.md#run-one-docker-container). Use Compose to test or operate separate workspace, API and MCP services with an operator-managed secret. The default stack uses SQLite and a simulated Local administrator. Keep it private.
 
 The stack is the same early-beta, single-instance deployment as the Helm chart: it is not highly available. For shared access with real sign-in, see [Install for a team](install.md) for the identity requirements that apply to any deployment.
 
@@ -22,11 +22,11 @@ git clone --config core.autocrlf=false https://github.com/computerlovetech/umbod
 
 ## Install
 
-1. Create a persistent root secret in an environment file next to the compose file. Umbod derives its encryption keys from it; never change it later:
+1. For a new store, create a persistent root secret next to the Compose file. From the directory containing the clone, run the following commands. For an existing installation, keep the same secret and review [Local migration](local.md#migrate-configured-services) or [Production routing changes](#production-routing-and-upgrades) instead:
 
     ```bash
     cd umbod/umbod
-    printf 'UMBOD_ROOT_SECRET=%s\n' "$(openssl rand -hex 32)" > .env
+    (umask 077; set -C; printf 'UMBOD_ROOT_SECRET=%s\n' "$(openssl rand -hex 32)" > .env)
     ```
 
 2. Build and start the default SQLite stack. For a custom image follow [Select installed connectors](#select-installed-connectors) instead. For another database, see [Use PostgreSQL](#use-postgresql):
@@ -70,7 +70,7 @@ Use the same browser-visible origin for the workspace and API: scheme, hostname 
 
 `UMBOD_PUBLIC_MCP_ORIGIN` is the MCP server's own public HTTP(S) origin, without `/mcp` or any other path. The browser reads that origin and the `UMBOD_FILESYSTEM_PREVIEW_MAX_BYTES` limit from `/app-config.json`.
 
-Hosting does not change authentication, storage or root-secret requirements. Anyone who can reach the listener can read the static files and browser configuration. For shared access, set `UMBOD_PROFILE=production`, configure `UMBOD_AUTH` and the corresponding OIDC settings, restrict direct access and put a TLS sign-in gateway in front. The flag alone does not switch off development authentication. Strip untrusted identity headers and forward the user's access JWT to the API in `X-Auth-Request-Access-Token` or the configured header. See [Install for a team](install.md).
+Hosting does not change authentication, storage or root-secret requirements. Anyone who can reach the listener can read the static files and browser configuration. For shared access, set `UMBOD_PROFILE=production`, configure `UMBOD_AUTH` and the corresponding OIDC settings, restrict direct access and put a TLS sign-in gateway in front. The flag alone does not switch off Local simulation. Strip untrusted identity headers and forward the user's access JWT to the API in `X-Auth-Request-Access-Token` or the configured header. See [Install for a team](install.md).
 
 For Auth0 logout, set all three public values or leave all three unset: `PUBLIC_AUTH0_DOMAIN` (bare DNS name), `PUBLIC_AUTH0_CLIENT_ID` and `PUBLIC_LOGOUT_RETURN_URL` (exactly `https://<dns-name>[:port]/signed-out.html`, without a query or fragment). Never use a client secret. Allow that return URL in Auth0 and let the gateway serve `/signed-out.html` without sign-in so logout does not immediately trigger another login.
 
@@ -125,12 +125,28 @@ docker run --rm -v umbod_umbod-data:/data alpine ls -la /data
 
 ## Sign-in
 
-With the default `local` profile and development authentication, sign-in is simulated.
+Leave `UMBOD_AUTH` unset for the default Local profile. Keep the loopback publications private and use only trusted containers. For a non-admin test, see [Local administrator identity](local.md#local-administrator-identity).
 
-- The workspace and REST API accept a token sent in the `X-Auth-Request-Access-Token` header as a simulated administrator.
-- MCP clients authenticate with the development bearer token: an unsigned JWT whose claims carry the test user and its groups. You can replace it by setting `UMBOD_MCP_TEST_BEARER_TOKEN` in `.env`; the value must be a JWT.
+Connect a local MCP client to `http://localhost:8011/mcp` and authorize the connection. For administrator tools, separately authorize `http://localhost:8013/mcp`. A configured test bearer can exercise ordinary authorized integration operations but does not establish trusted Local filesystem identity or SDK draft authorship.
 
-Development sign-in trusts any caller who can reach the ports. Keep them bound to loopback or a trusted network, and do not expose this setup to the internet. For shared access, put a sign-in gateway and TLS in front as described in [Install for a team](install.md).
+For shared administrator hosting, use Compose 2.24.4 or newer and run:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.mcp-shared.yml up -d
+```
+
+This removes the separate administrator port. Reconnect on port 8011 with access to all groups. Use both files for subsequent Compose operations.
+
+### Production routing and upgrades
+
+Set `UMBOD_PROFILE=production` and `UMBOD_AUTH` to `auth0`, `entra` or `google`. Configure the provider, public origins, access rules, TLS and sign-in gateway before exposing the services. Use `.env.example` as a checklist and [Install for a team](install.md) for identity requirements. The Compose `auth` profile starts an optional gateway; it does not select Production or supply provider credentials. Production never falls back to simulation or accepts the Local test bearer.
+
+**Before upgrading an existing Production stack**, check how traffic reaches it. Compose now publishes on loopback and disables Traefik routing by default, even with Production authentication. Set only the options your deployment needs:
+
+- If you rely on the bundled routing labels, verify their host rules, TLS and gateway configuration, then set `UMBOD_TRAEFIK_ENABLED=true`. Traefik on the container network does not need wider host bindings.
+- If an external gateway needs host ports, set `UMBOD_PUBLISH_ADDRESS` to the required private interface address and firewall it to the gateway. This changes the API, public MCP, frontend and optional proxy publications together. Keep the separate administrator listener private.
+
+Never enable external routing for simulated services. Recreate the affected services with your usual Compose files and profiles. Check `docker compose ps`, then verify sign-in and MCP authorization through the public origins and confirm that direct access cannot bypass the gateway.
 
 ## Operate
 

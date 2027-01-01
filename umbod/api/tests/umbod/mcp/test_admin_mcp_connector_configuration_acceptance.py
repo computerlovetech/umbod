@@ -1,5 +1,6 @@
 from tests.support.capability_operations import activate, invocation_policy
 from tests.support.connector_permissions import register_group_with_grants
+from tests.support.local_mcp_oauth import local_session
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.logging import create_application_failure_signal
 from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory
@@ -308,13 +309,12 @@ class AdminConnectorConfigurationJourneyFactory:
         principal: AdministratorPrincipal,
         include_memberships: bool,
         mcp_administrator_enabled: bool,
-    ) -> tuple[AppConfig, str]:
+    ) -> AppConfig:
         token = token_for(principal, include_memberships)
-        app_settings = settings(
+        return settings(
             token, mcp_administrator_enabled,
             simulated_admin=include_memberships and ADMINISTRATOR_GROUP in principal.memberships,
         )
-        return app_settings, token
 
     async def prepare_config(
         self, app_settings: AppConfig, *telemetry_bundles: McpTelemetryDependencies,
@@ -342,7 +342,7 @@ class AdminConnectorConfigurationJourneyFactory:
     ) -> AdminConnectorConfigurationJourney:
         if len(telemetry_bundles) > 1:
             raise TypeError("At most one telemetry bundle may be supplied")
-        app_settings, token = self.prepare_settings(
+        app_settings = self.prepare_settings(
             principal, include_memberships, mcp_administrator_enabled
         )
         app_settings = app_settings.model_copy(update={
@@ -352,10 +352,10 @@ class AdminConnectorConfigurationJourneyFactory:
         })
         config = await self.prepare_config(app_settings, *telemetry_bundles)
         connector = await prepare_connector(config)
-        return await self.start(config, token, connector)
+        return await self.start(config, connector)
 
     async def isolation(self) -> ConnectorIsolationArrangement:
-        app_settings, token = self.prepare_settings(administrator(), True, True)
+        app_settings = self.prepare_settings(administrator(), True, True)
         app_settings = app_settings.model_copy(update={
             'mcp_administrator': app_settings.mcp_administrator.model_copy(update={
                 'hosting': 'shared',
@@ -364,13 +364,12 @@ class AdminConnectorConfigurationJourneyFactory:
         config = await self.prepare_config(app_settings)
         connector = await prepare_connector(config)
         duplicate_connector = await create_inventory(config, "second-inventory", "direct")
-        journey = await self.start(config, token, connector)
+        journey = await self.start(config, connector)
         return ConnectorIsolationArrangement(journey, duplicate_connector)
 
     async def start(
         self,
         config: PublicAppConfig,
-        token: str,
         connector: ConnectorReference,
     ) -> AdminConnectorConfigurationJourney:
         try:
@@ -400,6 +399,7 @@ class AdminConnectorConfigurationJourneyFactory:
                 ready.exception()
             raise
         sessions = await self._stack.enter_async_context(AsyncExitStack())
+        token = await local_session(app, config.settings.endpoints.mcp_base_url)
         journey = AdminConnectorConfigurationJourney(app, token, connector, sessions)
         await journey.reconnect()
         return journey

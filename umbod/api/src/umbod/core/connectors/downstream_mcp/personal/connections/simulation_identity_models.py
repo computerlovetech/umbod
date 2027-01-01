@@ -17,5 +17,5 @@ class SimulatedUserIdentity(Model):
     @classmethod
     def validate_membership_claim(cls, value: str) -> str:
         if value in {"iss", "sub", "email", "name"}:
-            raise ValueError("Development membership claim must not overwrite identity claims")
+            raise ValueError("Simulated membership claim must not overwrite identity claims")
         return value

@@ -122,7 +122,7 @@ def _unseeded_personal_api() -> Iterator[PersonalApi]:
         rest={"metrics_enabled": False},
         admin_authentication={
             "mode": "jwt",
-            "environment": "development",
+            "environment": "local",
             "required_membership": "admins",
             "membership_claim": "groups",
             "jwt_header_name": "X-Access",

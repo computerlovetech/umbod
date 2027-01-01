@@ -11,8 +11,7 @@ from mcp.types import CallToolResult, InputRequiredResult
 from tests.mcp_fixtures import build_test_mcp
 from tests.support.system_settings import save_raw_settings
 from umbod.config import AppConfig
-from umbod.config.identity_policy import filesystem_managed_issuer
-from umbod.core.callers import AuthenticationProvenance
+from tests.support.local_mcp_oauth import local_oauth_transport
 from umbod.core.filesystem import MissingNode
 from umbod.core.system_settings import UpdateSystemSettings, create_system_settings_service
 from umbod.infrastructure import create_namespace_driver
@@ -24,7 +23,6 @@ from umbod.mcp.filesystem import CurrentFilesystemCallerCapture, DatabaseFilesys
 from umbod.mcp.filesystem.discovery.authorization import Exposure
 from umbod.mcp.filesystem.discovery import FilesystemToolVisibility
 
-from .conftest import caller_snapshot
 from .test_browsing import create_node
 from .test_tools import root_id
 
@@ -46,10 +44,8 @@ async def test_public_delete_uses_effective_instance_approval_policy(
     settings = settings.model_copy(update={"filesystem": settings.filesystem.model_copy(
         update={"require_mcp_file_deletion_approval": deployment},
     )})
-    caller = caller_snapshot("alice", filesystem_managed_issuer(settings), (), AuthenticationProvenance.UPSTREAM_VERIFIED)
-    monkeypatch.setattr(CurrentFilesystemCallerCapture, "capture", Mock(return_value=caller))
-    monkeypatch.setattr(FilesystemToolVisibility, "capture", AsyncMock(return_value=Exposure.ENABLED))
     server = await build_test_mcp(settings)
+    app = server.http_app()
     database = server.persistence_runtime.database
     namespace = create_namespace_driver(database=database)
     try:
@@ -57,11 +53,15 @@ async def test_public_delete_uses_effective_instance_approval_policy(
             await create_system_settings_service(database).set_settings(
                 "administrator", UpdateSystemSettings(require_mcp_file_deletion_approval=override),
             )
-        if corrupt:
-            await save_raw_settings(database, {"require_mcp_file_deletion_approval": "false"})
-        async with Client(server, mode=mode) as client:
+        async with (
+            app.router.lifespan_context(app),
+            Client(await local_oauth_transport(app, settings.endpoints.mcp_base_url), mode=mode) as client,
+        ):
             node_id = await create_node(client, await root_id(client), "approval-policy", "file")
             before = await namespace.get_node(UUID(node_id))
+            if corrupt:
+                await save_raw_settings(database, {"require_mcp_file_deletion_approval": "false"})
+                monkeypatch.setattr(FilesystemToolVisibility, "capture", AsyncMock(return_value=Exposure.ENABLED))
             stale = await client.call_tool("filesystem_delete_file", {
                 "node_id": node_id, "expected_revision": before.revision + 1,
             }, raise_on_error=False)

@@ -20,7 +20,7 @@ description: "MCP adapters for namespace-aware browsing, content, updates, file 
 - [registration.py](./registration.py) — One set of thirteen tools, directory inheritance, native file links and authorized download capabilities.
 - [factory.py](./factory.py) — Operation-local service composition for filesystem tools and resources.
 - [ports.py](./ports.py) — Caller capture, download issuance and operation-local service factory contracts.
-- [caller.py](./caller.py) — Verified user and foreground credential capture, registry binding, opt-in and instance checks.
+- [caller.py](./caller.py) — Captures verified callers, maps Local OAuth sessions to REST identities and checks foreground credentials.
 - [claim_fields.py](./claim_fields.py) — Permission claim sources.
 - [argument_errors.py](./argument_errors.py) — Bounded field-level argument guidance derived from declared schemas, without submitted values or dynamic keys.
 - [errors.py](./errors.py) — Safe public failures with recovery guidance and authorization-denial classification, without hidden-node disclosure.

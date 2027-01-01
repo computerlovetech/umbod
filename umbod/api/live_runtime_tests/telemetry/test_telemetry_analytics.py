@@ -9,7 +9,7 @@ from pydantic import JsonValue
 from live_runtime_tests.support.activity import activity_window, export_tool, wait_for_operations
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 
-pytestmark = pytest.mark.live_development
+pytestmark = pytest.mark.live_local
 
 
 def test_running_admin_activity_excludes_unowned_exports(

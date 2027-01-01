@@ -11,7 +11,7 @@ from mcp.shared.exceptions import MCPError
 from live_runtime_tests.support.echo import installed_echo
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 
-pytestmark = pytest.mark.live_development
+pytestmark = pytest.mark.live_local
 
 
 @pytest.mark.asyncio
@@ -36,7 +36,8 @@ async def test_running_admin_publication_mcp_reporting_and_admin_inspection_shar
         assert len(catalog["playbooks"]) == 1
         assert catalog["playbooks"][0]["id"] == "behaviour-review"
         assert catalog["playbooks"][0]["enabled"] is True
-        assert catalog["reporting_enabled"] is False
+        assert catalog["reporting_enabled"] is True
+        assert original["reporting_enabled"] is True
         assert (await api.get(f"{base}/configuration")).json() == original
         pattern = {
             "id": pattern_id, "name": "Runtime context pattern", "description": "Task context is unavailable",

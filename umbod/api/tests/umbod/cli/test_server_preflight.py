@@ -146,12 +146,34 @@ def test_serve_reports_binding_failure_for_the_affected_listener(
     assert isinstance(result.exception, SystemExit)
 
 
+@pytest.mark.parametrize("profile,command", [
+    ("local", ["config", "validate"]),
+    ("local", ["api", "serve"]),
+    ("production", ["mcp", "serve"]),
+])
+def test_retired_auth_reports_migration_before_listening(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, profile: str, command: list[str],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("UMBOD_ROOT_SECRET", "private-cli-validation-test-root")
+    monkeypatch.setenv("UMBOD_PROFILE", profile)
+    monkeypatch.setenv("UMBOD_AUTH", "dev")
+    bind = Mock()
+    monkeypatch.setattr("socket.socket.bind", bind)
+
+    result = CliRunner().invoke(app, command)
+
+    assert result.exit_code == 1
+    assert "Omit UMBOD_AUTH for Local or configure auth0, entra or google for Production" in result.stderr
+    bind.assert_not_called()
+
+
 def test_config_validate_remains_available_without_local_root(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("UMBOD_ROOT_SECRET", raising=False)
     monkeypatch.setenv("UMBOD_PROFILE", "local")
-    monkeypatch.setenv("UMBOD_AUTH", "dev")
+    monkeypatch.delenv("UMBOD_AUTH", raising=False)
     result = CliRunner().invoke(app, ["config", "validate"])
     assert result.exit_code == 0, result.output

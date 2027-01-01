@@ -9,7 +9,7 @@ from tests.support.skill_grant_persistence import publish_skills, register_skill
 from tests.support.skill_snapshot_persistence import configure_skill_source
 from tests.umbod.core.permissions.connector_grants.service_target import NonLoginAdapter
 from tests.umbod.rest.mcp_permissions.assignable_support import AdminPermissionHttp
-from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER
+from umbod.core.callers import LOCAL_SIMULATION_ISSUER
 from umbod.core.filesystem.namespaces import CreateSharedNamespace, NamespaceAccessChange, SharedNamespaceView
 from umbod.core.filesystem.stores.namespaces import DatabaseNamespaceRegistry
 from umbod.core.group_grants.models import GrantTarget
@@ -58,7 +58,7 @@ def test_ungated_recipient_rejects_disabling_or_forging_sources_and_retains_inhe
         DatabaseNamespaceRegistry(recipient.database).create,
         CreateSharedNamespace(name="Shared", access_changes=[
             NamespaceAccessChange(**group.model_dump(), access="read") for group in recipient.groups
-        ]), LOCAL_DEVELOPMENT_ISSUER,
+        ]), LOCAL_SIMULATION_ISSUER,
     )
     assert isinstance(namespace, SharedNamespaceView)
     policy = next(item for item in client.get(_TARGETS).json()["targets"] if item["kind"] == recipient.target.kind)

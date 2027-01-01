@@ -101,7 +101,7 @@ Complete or cancel pending SDK setup reviews before upgrading. An older review w
 
 Refresh MCP discovery and update clients to use the returned tool names and `sdk:<uuid>` references. Use the [current REST paths](../reference/rest-api.md#sdk-connector-inventory) and reinstall the [agent skills](../use/connect-agents.md) where applicable. Completed review receipts remain readable. Inspect saved state and prepare a fresh review if an earlier approval no longer matches.
 
-**Revision 11 adds MCP webhook storage.** SQLite and PostgreSQL add `messaging_webhooks` and an expiry index. Keep `UMBOD_ROOT_SECRET` stable across restarts and replicas: the server derives the webhook encryption key from the approval state key. A process-generated development key cannot decrypt subscriptions after restart. Expired records are ignored on read and cleaned up in batches on writes. See [webhook delivery](../reference/built-in-tools.md#webhook-delivery) for receiver requirements and recovery.
+**Revision 11 adds MCP webhook storage.** SQLite and PostgreSQL add `messaging_webhooks` and an expiry index. Keep `UMBOD_ROOT_SECRET` stable across restarts and replicas: the server derives the webhook encryption key from the approval state key. Replacing the secret prevents decryption of existing subscriptions. Expired records are ignored on read and cleaned up in batches on writes. See [webhook delivery](../reference/built-in-tools.md#webhook-delivery) for receiver requirements and recovery.
 
 ### Replacing executable connectors
 
@@ -175,7 +175,7 @@ Rotation preserves the account, home and assignments but invalidates transfers a
 
 ## Administrator MCP
 
-Administrators can manage Umbod from an agent through three tools: `admin_discover`, `admin_inspect`, and `admin_apply`. In packaged [Local mode](local.md), authorize your agent against the MCP URL printed at startup. In the default Helm deployment, these tools are served on a separate, private listener.
+Administrators can manage Umbod from an agent through three tools: `admin_discover`, `admin_inspect`, and `admin_apply`. With the [Local launcher](local.md), authorize your agent against the MCP URL printed at startup. In the default Helm deployment, these tools are served on a separate, private listener.
 
 1. Forward the listener:
 
@@ -193,7 +193,7 @@ Administrators can manage Umbod from an agent through three tools: `admin_discov
 | Serve administrator tools on the regular MCP endpoint | `core.mcp.administrator.hosting=shared` |
 | Use another port or origin | `core.mcp.administrator.port` and `.baseUrl`, and register `<baseUrl>/auth/callback` with your OIDC provider |
 
-[SDK connector authoring](../reference/built-in-tools.md#sdk-connector-authoring) is available on the administrator listener in `separate` mode and on the regular MCP endpoint in `shared` mode. It requires a verified administrator. In configured deployments it is off by default; change it under **Administration → System settings → SDK connectors**. The setting does not affect access to published SDK capabilities.
+[SDK connector authoring](../reference/built-in-tools.md#sdk-connector-authoring) is available on the administrator listener in `separate` mode and on the regular MCP endpoint in `shared` mode. It requires a verified administrator or an authorized Local administrator session, not a raw test bearer. It defaults on with implicit Local simulation and off otherwise. Change it under **Administration → System settings → SDK connectors**. The setting does not affect access to published SDK capabilities.
 
 Administrators with connector setup access can [create personal OAuth connectors](../reference/built-in-tools.md#create-a-personal-oauth-connector), [edit policies](../reference/built-in-tools.md#edit-a-personal-oauth-policy) and [inspect and check setup](../reference/built-in-tools.md#check-personal-oauth-setup) without SDK authoring. Enable personal connections for creation and edits. Only creation can fetch provider metadata during preparation; inspection and receipt reads are local. Checks require a working [personal connector deployment](#personal-connectors). A missing OAuth callback can leave a connector saved but not ready. Both confidential client types require configured encryption.
 
@@ -206,7 +206,7 @@ Trust a host only if you control and have verified it. Trust covers connector, g
 1. Configure OIDC on the MCP listener and sign in to the workspace as an administrator. Serve the workspace and its authenticated `/api` routes on the configured public site origin.
 2. Give the host its own HTTPS OAuth Client ID Metadata Document (CIMD) URL. Use only exact HTTPS redirect URIs controlled exclusively by that host, with no wildcards, shared callbacks, open redirects or loopback redirects. Protect the host's OAuth tokens from the agent. Do not use the upstream OIDC client ID or a shared proxy registration.
 3. Verify that the host isolates the App from the agent, renders the bundled resource at the workspace origin and supports authenticated same-origin REST requests. It must advertise `io.modelcontextprotocol/ui` with `text/html;profile=mcp-app` in `mimeTypes`, and `tech.umbod/admin-review` with `{"version":1,"isolatedWorkspaceOrigin":true,"authenticatedSameOriginRest":true}`. Do not loosen workspace framing or CORS protections.
-4. Set `UMBOD_MCP_ADMINISTRATOR_TRUSTED_APP_CLIENT_IDS` on the process serving administrator tools to a JSON array of those metadata URLs. Restart the process and reconnect using the dedicated client. Umbod matches the downstream client ID in the signed MCP proxy access token, not a user claim or client name. Development tokens cannot enable this path.
+4. Set `UMBOD_MCP_ADMINISTRATOR_TRUSTED_APP_CLIENT_IDS` on the process serving administrator tools to a JSON array of those metadata URLs. Restart the process and reconnect using the dedicated client. Umbod matches the downstream client ID in the signed MCP proxy access token, not a user claim or client name. Test tokens cannot enable this path.
 5. Check that a personal OAuth setup request or a deletion request without native confirmation opens one review showing the intended connector. Cancel it and inspect the result. To withdraw trust, remove the URL and restart the process.
 
 ## GitHub App Skill Sources

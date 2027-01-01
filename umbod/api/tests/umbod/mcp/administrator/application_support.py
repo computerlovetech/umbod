@@ -9,6 +9,7 @@ from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 from starlette.applications import Starlette
 
+from tests.support.local_mcp_oauth import local_session
 from tests.mcp_telemetry_fixtures import (
     RecordingApplicationMetricsRecorder,
     RecordingAuditSink,
@@ -113,6 +114,10 @@ async def application(
     finally:
         if shared_persistence is None:
             await persistence.shutdown()
+
+
+async def local_transport(app: Starlette, settings: AppConfig) -> StreamableHttpTransport:
+    return transport(app, await local_session(app, settings.mcp_administrator.base_url))
 
 
 def transport(app: Starlette, token: str) -> StreamableHttpTransport:

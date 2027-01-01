@@ -1,9 +1,7 @@
-from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
+from tests.support.local_mcp_oauth import local_session
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.mcp.telemetry.composition import create_configured_mcp_telemetry
 from umbod.mcp.runtime_adapters import create_configured_downstream_client_factory
-from umbod.core.filesystem.authorization import VerifiedIdentityResolver
-from umbod.core.filesystem.content.grants import DownloadGrants
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.publishing.factories import create_connector_publishing_store
 from tests.support.administrator_configuration import policy_revisions
@@ -26,12 +24,7 @@ import json
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any, AsyncIterator
-from unittest.mock import Mock
-
-from umbod.core.filesystem.models import Principal, PrincipalType
-from umbod.core.callers import AuthenticationProvenance, CallerContext, CallerSnapshot, DeclaredIssuer, GroupMembership, SubjectIdentity
-from umbod.infrastructure import InMemoryContentConfig, create_content_driver
-from umbod.mcp.filesystem.caller import CurrentFilesystemCallerCapture
+from unittest.mock import create_autospec
 from umbod.mcp.filesystem import FILESYSTEM_TOOL_NAMES, DatabaseFilesystemServiceFactory
 import httpx2
 import pytest
@@ -116,25 +109,6 @@ async def test_proxy_request_scope_does_not_leak_into_direct_root_tools_list(
     config = PublicAppConfig(settings=settings, telemetry=create_configured_mcp_telemetry(settings), api_base_url=None, persistence_runtime=persistence_runtime)
     ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
     context = await create_runtime_context(config, downstream_client_factory=await create_configured_downstream_client_factory(config.settings, config.persistence_runtime.database, ciphers=ciphers), ciphers=ciphers)
-    principal = Principal(type=PrincipalType.USER, issuer='https://issuer', id='scope-user')
-    snapshot = CallerSnapshot(
-        caller=CallerContext(
-            authentication=AuthenticationProvenance.UPSTREAM_VERIFIED,
-            subject=SubjectIdentity(issuer=DeclaredIssuer(value=principal.issuer), subject=principal.id),
-        ),
-        groups=GroupMembership(group_ids=()),
-    )
-    monkeypatch.setattr(CurrentFilesystemCallerCapture, 'capture', Mock(return_value=snapshot))
-    services = DatabaseFilesystemServiceFactory(
-        persistence_runtime.database, create_content_driver(InMemoryContentConfig(type="inmemory")),
-        1024, "https://issuer", "https://api.example", 1024, site_base_url="https://admin.example",
-        resolver=VerifiedIdentityResolver(), download_issuer=DownloadGrants.production("test-download-secret-for-mcp-only"),
-        registry=DEFAULT_TARGET_REGISTRY,
-    )
-    home = await services.homes().get_or_provision(snapshot)
-    browsing = services.browsing()
-    service_factory = Mock(return_value=browsing)
-    monkeypatch.setattr(DatabaseFilesystemServiceFactory, 'browsing', service_factory)
     app = await build_starlette_app(context)
     transport = httpx2.ASGITransport(app=app)
     async with app.router.lifespan_context(app):
@@ -142,17 +116,23 @@ async def test_proxy_request_scope_does_not_leak_into_direct_root_tools_list(
             context.group_permission_runtime_state.grant_connector(group, CONNECTOR_ID)
             for name in DOWNSTREAM_TOOL_NAMES:
                 context.group_permission_runtime_state.grant_tool(group, CONNECTOR_ID, name)
-        async with httpx2.AsyncClient(transport=transport, base_url='http://test', headers={'Authorization': f'Bearer {settings.mcp.test_bearer_token}'}) as client:
+        token = await local_session(app, settings.endpoints.mcp_base_url)
+        async with httpx2.AsyncClient(transport=transport, base_url='http://test', headers={'Authorization': f'Bearer {token}'}) as client:
             await initialize_session(client, PUBLIC_PATH)
             proxy_response = await _post(client, PUBLIC_PATH, _request(2, 'tools/list', {}))
             (root_response, concurrent_proxy_response) = await asyncio.gather(_post(client, '/mcp', _request(3, 'tools/list', {})), _post(client, PUBLIC_PATH, _request(4, 'tools/list', {})))
             refreshed_root_response = await _post(client, '/mcp', _request(5, 'tools/list', {}))
-            allowed_response = await _post(client, '/mcp', _request(6, 'tools/call', {'name': 'get_filesystem_node', 'arguments': {'node_id': str(home.id)}}))
-            assert allowed_response['result']['structuredContent']['id'] == str(home.id)
-            service_factory.assert_called_once_with()
-            forbidden_response = await _post(client, PUBLIC_PATH, _request(7, 'tools/call', {'name': 'get_filesystem_node', 'arguments': {'node_id': str(home.id)}}))
-            forbidden_search = await _post(client, PUBLIC_PATH, _request(8, 'tools/call', {'name': 'filesystem_browse', 'arguments': {'operation': 'namespaces'}}))
-    service_factory.assert_called_once_with()
+            home = await _post(client, '/mcp', _request(6, 'tools/call', {'name': 'filesystem_browse', 'arguments': {'operation': 'home'}}))
+            home_id = home['result']['structuredContent']['result']['node']['id']
+            browsing = DatabaseFilesystemServiceFactory.browsing
+            service_factory = create_autospec(browsing, side_effect=browsing)
+            monkeypatch.setattr(DatabaseFilesystemServiceFactory, 'browsing', service_factory)
+            allowed_response = await _post(client, '/mcp', _request(7, 'tools/call', {'name': 'get_filesystem_node', 'arguments': {'node_id': home_id}}))
+            assert allowed_response['result']['structuredContent']['id'] == home_id
+            service_factory.assert_called_once()
+            forbidden_response = await _post(client, PUBLIC_PATH, _request(8, 'tools/call', {'name': 'get_filesystem_node', 'arguments': {'node_id': home_id}}))
+            forbidden_search = await _post(client, PUBLIC_PATH, _request(9, 'tools/call', {'name': 'filesystem_browse', 'arguments': {'operation': 'namespaces'}}))
+    service_factory.assert_called_once()
     assert 'error' in forbidden_response or forbidden_response['result'].get('isError') is True
     assert 'error' in forbidden_search or forbidden_search['result'].get('isError') is True
     proxy_names = {tool['name'] for tool in proxy_response['result']['tools']}

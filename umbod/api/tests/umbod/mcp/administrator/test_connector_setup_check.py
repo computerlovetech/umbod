@@ -26,10 +26,10 @@ from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
 from tests.umbod.mcp.administrator.application_support import (
+    local_transport,
     application,
     application_settings,
     telemetry as telemetry,
-    transport,
 )
 
 pytestmark = pytest.mark.asyncio
@@ -67,7 +67,7 @@ async def administrator(
 
     async with (
         application(settings, telemetry, provision=provision, shared_persistence=persistence) as app,
-        Client(transport(app, settings.mcp.test_bearer_token)) as client,
+        Client(await local_transport(app, settings)) as client,
     ):
         yield client
 

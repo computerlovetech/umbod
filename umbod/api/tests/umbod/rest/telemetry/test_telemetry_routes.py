@@ -267,7 +267,7 @@ def test_disabled_receiver_is_unavailable(sink: RecordingSink) -> None:
     assert not sink.batches
 
 
-def test_explicit_local_development_allows_unauthenticated_ingestion(
+def test_explicit_local_simulation_allows_unauthenticated_ingestion(
     sink: RecordingSink,
 ) -> None:
     config = AppConfig(

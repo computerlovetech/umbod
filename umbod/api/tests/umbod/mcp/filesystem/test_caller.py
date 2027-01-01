@@ -5,9 +5,13 @@ from fastmcp import Client, FastMCP
 from fastmcp.server.auth.auth import AccessToken
 from fastmcp.server.auth.providers.google import GoogleProvider
 
+from umbod.config import AppConfig
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY
 from umbod.logging import create_application_failure_signal
+from umbod.mcp.auth.factory import MCPAuthProviderFactory
+from umbod.mcp.filesystem.caller import configure_filesystem_identity
 from umbod.core.callers import AuthenticationProvenance, UnavailableSubject
-from umbod.core.filesystem.authorization import ResolvedIdentity, VerifiedIdentityResolver
+from umbod.core.filesystem.authorization import ResolvedIdentity, UnresolvedIdentity, VerifiedIdentityResolver
 from umbod.core.permissions import InMemoryGroupConnectorToolPermissions
 from umbod.mcp.auth.local_test_auth import SingleTestUserOAuthProvider
 from umbod.mcp.filesystem import (
@@ -59,6 +63,36 @@ async def test_verified_caller_without_message_snapshot_retains_identity_but_not
     assert identity.user.id == " exact-subject "
     assert not identity.groups
     assert snapshot.caller.authentication == AuthenticationProvenance.UPSTREAM_VERIFIED
+    source.assert_called_once_with()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mismatch", ["provider", "issuer", "subject", "raw", "unissued", "missing"])
+async def test_local_filesystem_only_maps_matching_oauth_sessions(
+    monkeypatch: pytest.MonkeyPatch, mismatch: str,
+) -> None:
+    settings = AppConfig()
+    provider = MCPAuthProviderFactory().create(settings)
+    assert isinstance(provider, SingleTestUserOAuthProvider)
+    provider.access_tokens["issued"] = AccessToken(token="issued", client_id="client", scopes=[])
+    session = await provider.verify_token("issued")
+    assert session is not None
+    bearer = settings.mcp.test_bearer_token
+    if mismatch == "provider":
+        settings.mcp.test_bearer_token = "another-configured-bearer"
+    callers, resolver = configure_filesystem_identity(
+        settings, FastMCP(auth=provider), StaticFilesystemGroupClaimFields("groups"), registry=DEFAULT_TARGET_REGISTRY,
+    )
+    source = Mock(return_value={
+        "provider": session,
+        "issuer": session.model_copy(update={"claims": {**session.claims, "iss": "https://other.example"}}),
+        "subject": session.model_copy(update={"claims": {**session.claims, "sub": "other"}}),
+        "raw": await provider.verify_token(bearer),
+        "unissued": session.model_copy(update={"token": "unknown"}),
+        "missing": None,
+    }[mismatch])
+    monkeypatch.setattr("umbod.mcp.filesystem.caller.get_access_token", source)
+    assert isinstance(await resolver.resolve(callers.capture()), UnresolvedIdentity)
     source.assert_called_once_with()
 
 

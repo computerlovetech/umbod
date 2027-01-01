@@ -55,9 +55,9 @@ def settings() -> AppConfig:
     return AppConfig(
         rest={"metrics_enabled": False},
         connector_store={"type": "inmemory"},
-        runtime={"profile": "local", "auth": "dev"},
+        runtime={"profile": "local", "auth": "simulation"},
         admin_authentication={
-            "mode": "jwt", "environment": "development", "simulated_admin": True,
+            "mode": "jwt", "environment": "local", "simulated_admin": True,
             "jwt_header_name": ACCESS_HEADER, "membership_claim": ADMIN_CLAIM,
             "required_membership": ADMIN_MEMBERSHIP,
         },

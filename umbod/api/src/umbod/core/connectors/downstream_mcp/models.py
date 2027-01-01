@@ -62,14 +62,14 @@ def _validate_https_endpoint(value: str) -> str:
 def _validate_loopback_http_endpoint(value: str) -> str:
     parsed = urlsplit(value)
     if parsed.scheme != "http":
-        raise ValueError("development endpoint URL must use HTTP")
+        raise ValueError("loopback endpoint URL must use HTTP")
     hostname = _validate_endpoint_parts(parsed)
     if hostname != "localhost":
         try:
             if not ip_address(hostname).is_loopback:
-                raise ValueError("development HTTP endpoint must be loopback")
+                raise ValueError("HTTP endpoint must be loopback")
         except ValueError as error:
-            raise ValueError("development HTTP endpoint must be loopback") from error
+            raise ValueError("HTTP endpoint must be loopback") from error
     return value
 
 
@@ -88,10 +88,10 @@ def _validate_endpoint_parts(parsed: SplitResult) -> str:
 
 
 HttpsEndpointUrl = Annotated[NonEmptyString, AfterValidator(_validate_https_endpoint)]
-LoopbackDevelopmentHttpEndpointUrl = Annotated[
+LoopbackHttpEndpointUrl = Annotated[
     NonEmptyString, AfterValidator(_validate_loopback_http_endpoint)
 ]
-EndpointUrl = HttpsEndpointUrl | LoopbackDevelopmentHttpEndpointUrl
+EndpointUrl = HttpsEndpointUrl | LoopbackHttpEndpointUrl
 ValidatedJsonObject = Annotated[JsonObject, AfterValidator(_validate_json_object)]
 PUBLIC_PROXY_PREFIX = "/mcp/proxies/"
 _PROXY_SLUG_PATTERN = r"[a-z0-9][a-z0-9-]{0,62}"

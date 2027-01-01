@@ -3,7 +3,7 @@ from typing import Protocol
 from fastmcp import FastMCP
 from fastmcp.server.dependencies import get_access_token
 
-from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER, AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity, UnavailableIssuer
+from umbod.core.callers import LOCAL_SIMULATION_ISSUER, AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity, UnavailableIssuer
 from umbod.mcp.auth.caller import authentication_provenance_for_token, caller_context_from_access_token
 
 
@@ -22,5 +22,5 @@ class CurrentDiagnosticCallerCapture:
         )
         subject = caller.subject
         if caller.authentication == AuthenticationProvenance.LOCAL_TEST and isinstance(subject, SubjectIdentity) and isinstance(subject.issuer, UnavailableIssuer):
-            return CallerContext(authentication=caller.authentication, subject=SubjectIdentity(issuer=DeclaredIssuer(value=LOCAL_DEVELOPMENT_ISSUER), subject=subject.subject))
+            return CallerContext(authentication=caller.authentication, subject=SubjectIdentity(issuer=DeclaredIssuer(value=LOCAL_SIMULATION_ISSUER), subject=subject.subject))
         return caller

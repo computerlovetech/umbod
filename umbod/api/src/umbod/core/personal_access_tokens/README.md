@@ -10,7 +10,7 @@ description: Transport-neutral owner-scoped bearer-token issuance, validation an
 - [models.py](./models.py) — Immutable ownership, scope policy, metadata and redacted secret contracts.
 - [access.py](./access.py) — Explicit resource permissions, supported grant resolution and issuance policy.
 - [ports.py](./ports.py) — Owner resolution, token storage, clock and secure-generation interfaces.
-- [ownership.py](./ownership.py) — Verified-only ownership and explicitly configured local-development identity resolution.
+- [ownership.py](./ownership.py) — Verified-only ownership and Local simulation identity resolution.
 - [service.py](./service.py) — Trusted-caller management and audience-, scope-, expiry- and revocation-aware validation.
 - [factory.py](./factory.py) — Explicit database composition with secure random generation and a UTC clock.
 - [schema.py](./schema.py) — Backend-neutral token table and codecs storing metadata and hashes only.

@@ -37,7 +37,7 @@ def discovery_api() -> Iterator[DiscoveryApi]:
         connector_store={"type": "inmemory"},
         connector_security={"configuration_secret": "test-runtime-root-secret"},
         rest={"metrics_enabled": False},
-        admin_authentication={"mode": "jwt", "environment": "development", "required_membership": "admins", "membership_claim": "groups", "jwt_header_name": "X-Access"},
+        admin_authentication={"mode": "jwt", "environment": "local", "required_membership": "admins", "membership_claim": "groups", "jwt_header_name": "X-Access"},
         mcp={"permission_group_claim": "groups"},
         personal_connections={"enabled": True, "oauth_enabled": False, "identity_namespace": "test:personal-api"},
     )

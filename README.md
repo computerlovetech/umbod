@@ -35,6 +35,8 @@ umbod local serve
 
 Older `umbod` releases contain the SDK, not the app. Open the workspace URL printed at startup. The app runs in **Local mode** on your computer without a team sign-in. To connect an agent, use the printed MCP URL and authorize the connection in your client. The separate `umbod-sdk` package is for connector authors.
 
+Working from a clone? [Build and run this checkout in Local mode](umbod/README.md#run-local-mode-from-this-checkout) instead of installing the published package.
+
 ### Try it on Kubernetes
 
 Try Umbod on a local Kubernetes cluster. You’ll need [Docker](https://docs.docker.com/get-docker/), [kind](https://kind.sigs.k8s.io/), [kubectl](https://kubernetes.io/docs/tasks/tools/), [Helm 3](https://helm.sh/docs/intro/install/), and OpenSSL.
@@ -52,7 +54,7 @@ helm upgrade --install umbod \
   --kube-context kind-umbod \
   --set existingSecret=umbod-secrets \
   --set config.profile=local \
-  --set config.authentication.mode=dev \
+  --set config.authentication.mode=auto \
   --set-string config.publicOrigins.site=http://localhost:3000 \
   --wait --timeout 5m
 
@@ -62,7 +64,7 @@ kubectl --context kind-umbod port-forward \
 
 Open **[localhost:3000](http://localhost:3000)**. Keep the port-forward running while you explore.
 
-This local setup uses development authentication. For a shared cluster, follow the [installation guide](https://umbod.ai/docs/self-host/install/) to set up sign-in, HTTPS, and persistent storage.
+This setup uses a simulated Local administrator. Use a private, disposable cluster and a chart that supports Local `auto`. For a shared cluster, follow the [installation guide](https://umbod.ai/docs/self-host/install/) to set up sign-in, HTTPS, and persistent storage.
 
 ## Give your agents something to work with
 
@@ -101,7 +103,7 @@ Try it with an integration your team actually needs. [Report an issue](https://g
 | SDK connectors | ✅ Complete | 🟡 Evolving | Author sandboxed tools with the SDK and configure approved HTTPS targets. |
 | Downstream MCP connectors | ✅ Complete | 🟡 Evolving | Register downstream MCP servers and expose their tools through Umbod. |
 | Group permissions | ✅ Complete | 🟡 Evolving | Manage group-level access to MCP tools from the admin UI. |
-| Authentication and deployment profiles | ✅ Complete | 🟡 Evolving | Support local development authentication and production OIDC-based deployments. |
+| Authentication and deployment profiles | ✅ Complete | 🟡 Evolving | Run Local or Production on standalone or cluster infrastructure. |
 | Helm chart for Kubernetes | ✅ Complete | 🟡 Evolving | Install and configure Umbod on Kubernetes using Helm. |
 | File uploads and sharing | ✅ Complete | 🟡 Evolving | Store files locally or in S3 and share files or folders with registered groups or observed users, with optional recursive folder permissions. |
 | Connector-backed filesystem resources | ⬜ Planned | ⚪ Not assessed | Extend the filesystem to connector-backed resources. |

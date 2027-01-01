@@ -19,9 +19,9 @@ from umbod.build_identity import UMBOD_RELEASE
 from umbod.config.connector_encryption import ConnectorCiphers
 from umbod.config.group_membership import ConfiguredGroupMembershipSource
 from umbod.core.group_grants.registry import GrantTargetRegistry
-from umbod.config.identity_policy import filesystem_managed_issuer, local_development_identity_enabled
+from umbod.config.identity_policy import filesystem_managed_issuer, local_mcp_simulation_enabled
 from umbod.config.system_settings import ConfiguredSystemSettingsDefaults
-from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER, AuthenticationProvenance, CallerContext
+from umbod.core.callers import LOCAL_SIMULATION_ISSUER, AuthenticationProvenance, CallerContext
 from umbod.core.connectors.downstream_mcp.adapters.personal_oauth.factory import configured_personal_oauth_setup_provider
 from umbod.core.connectors.downstream_mcp.adapters.settings import downstream_mcp_infrastructure_settings_from_app_config
 from umbod.core.connectors.sdk.drafts import AdministratorDraftAuthor, DraftAuthorRequired, require_draft_author
@@ -43,6 +43,7 @@ from umbod.mcp.administrator.review_delivery import ReviewDelivery
 from umbod.mcp.auth import MCPAuthProviderFactory
 from umbod.mcp.auth.agent_tokens import effective_oauth_provider
 from umbod.mcp.auth.caller import authentication_provenance_for_token
+from umbod.mcp.auth.local_test_auth import SingleTestUserOAuthProvider
 from umbod.mcp.auth.membership import McpCallerSnapshotMiddleware, MessageGrantReader
 from umbod.mcp.connectors.client_notifications import install_tool_list_changed_notifier
 from umbod.mcp.messaging import RuntimeProjectionHealth
@@ -114,14 +115,15 @@ def _browser_available(descriptor: ReviewDescriptor) -> bool:
     return review_host.browser_html(descriptor) is not None
 
 
-def _resolve_author(settings: MCPAppSettings, caller: CallerContext) -> AdministratorDraftAuthor:
-    author = require_draft_author(caller, allow_local_development=local_development_identity_enabled(settings))
-    if settings.mcp.packaged_local_mode:
+def _resolve_author(settings: MCPAppSettings, server: FastMCP, caller: CallerContext) -> AdministratorDraftAuthor:
+    author = require_draft_author(caller, allow_local_simulation=local_mcp_simulation_enabled(settings))
+    if author.issuer == LOCAL_SIMULATION_ISSUER:
         token = get_access_token()
         auth = settings.admin_authentication
         if (
-            token is None or token.token == settings.mcp.test_bearer_token or not auth.simulated_admin
-            or author.issuer != LOCAL_DEVELOPMENT_ISSUER or author.subject != auth.simulated_user_id
+            type(server.auth) is not SingleTestUserOAuthProvider or token is None or not token.token
+            or not server.auth.is_local_session(token, settings.mcp.test_bearer_token)
+            or not auth.simulated_admin or author.subject != auth.simulated_user_id
         ):
             raise DraftAuthorRequired()
     return AdministratorDraftAuthor(author)
@@ -146,7 +148,7 @@ async def register_configured_administrator_tools(
         directory_issuer=settings.oidc.issuer_url,
         permission_group_claim=settings.mcp.permission_group_claim,
         filesystem_issuer=filesystem_managed_issuer(settings),
-        resolve_author=partial(_resolve_author, settings),
+        resolve_author=partial(_resolve_author, settings, server),
     )
 
     def sdk_execution_available() -> bool:

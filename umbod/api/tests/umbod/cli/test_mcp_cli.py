@@ -11,7 +11,7 @@ from umbod.cli.mcp import ServeCommand
 def isolated_operator_environment(monkeypatch: MonkeyPatch, _isolated_cli_environment: None) -> None:
     monkeypatch.setenv("UMBOD_ROOT_SECRET", "mcp-cli-test-root-secret")
     monkeypatch.setenv("UMBOD_PROFILE", "local")
-    monkeypatch.setenv("UMBOD_AUTH", "dev")
+    monkeypatch.delenv("UMBOD_AUTH", raising=False)
 
 
 def _run(

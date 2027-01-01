@@ -63,9 +63,19 @@ def test_mcp_metrics_port_must_be_distinct_from_mcp_port(monkeypatch: MonkeyPatc
         )
 
 
-def test_production_rejects_dev_auth(monkeypatch: MonkeyPatch) -> None:
-    with raises(ValueError, match="UMBOD_AUTH"):
-        _config(monkeypatch, UMBOD_PROFILE="production", UMBOD_AUTH="dev")
+@mark.parametrize("profile,recipes", [("local", "none, auth0, entra, google"), ("production", "auth0, entra, google")])
+@mark.parametrize("auth", ["", "  ", "simulation", "unknown"])
+def test_invalid_auth_never_falls_back_to_simulation(
+    monkeypatch: MonkeyPatch, profile: str, recipes: str, auth: str,
+) -> None:
+    with raises(ValueError, match=f"UMBOD_AUTH must be one of {recipes} when UMBOD_PROFILE is {profile}"):
+        _config(monkeypatch, UMBOD_PROFILE=profile, UMBOD_AUTH=auth)
+
+
+@mark.parametrize("profile", ["development", "unknown"])
+def test_invalid_profile_is_rejected(monkeypatch: MonkeyPatch, profile: str) -> None:
+    with raises(ValueError, match="UMBOD_PROFILE must be one of local, production"):
+        _config(monkeypatch, UMBOD_PROFILE=profile)
 
 
 def test_production_rejects_none_auth(monkeypatch: MonkeyPatch) -> None:

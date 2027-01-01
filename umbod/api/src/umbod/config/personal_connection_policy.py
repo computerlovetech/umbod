@@ -7,7 +7,7 @@ def normalize_personal_connections_operator(
 ) -> OperatorSettings:
     if (
         operator.profile == "local"
-        and auth_recipe == "dev"
+        and auth_recipe == "simulation"
         and operator.personal_connections_enabled == "auto"
         and operator.personal_connections_identity_namespace == ""
     ):

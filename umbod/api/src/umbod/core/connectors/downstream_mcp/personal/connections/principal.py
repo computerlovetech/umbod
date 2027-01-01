@@ -1,6 +1,6 @@
-from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER
+from umbod.core.callers import LOCAL_SIMULATION_ISSUER
 
-from .development_identity import local_personal_identity_enabled
+from .simulation_identity import local_personal_identity_enabled
 from .identity_models import (
     AbsentIssuer, DeclaredIssuer, MalformedIssuer, ObservedIdentityString,
     PersonalIdentityFacts, PersonalIdentityPolicy, PersonalIdentityRejection,
@@ -23,7 +23,7 @@ def canonical_principal(
             not local_personal_identity_enabled(policy)
             or not (
                 isinstance(facts.issuer, AbsentIssuer)
-                or (isinstance(facts.issuer, DeclaredIssuer) and facts.issuer.value == LOCAL_DEVELOPMENT_ISSUER)
+                or (isinstance(facts.issuer, DeclaredIssuer) and facts.issuer.value == LOCAL_SIMULATION_ISSUER)
             )
             or not isinstance(facts.subject, ObservedIdentityString)
             or facts.subject.value != policy.simulated_subject

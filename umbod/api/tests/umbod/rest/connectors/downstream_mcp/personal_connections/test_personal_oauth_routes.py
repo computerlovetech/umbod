@@ -102,7 +102,7 @@ def _oauth_settings() -> AppConfig:
         rest={"metrics_enabled": False},
         endpoints={"site_base_url": "http://localhost:3010/", "api_base_url": "http://localhost:18010"},
         admin_authentication={
-            "mode": "jwt", "environment": "development", "required_membership": "admins",
+            "mode": "jwt", "environment": "local", "required_membership": "admins",
             "membership_claim": "groups", "jwt_header_name": "X-Access",
         },
         mcp={"permission_group_claim": "groups"},

@@ -59,7 +59,7 @@ def test_simulated_admin_can_read_but_cannot_write_skill_grants(
     runtime: PersistenceRuntime
 ) -> None:
     settings = AppConfig(
-        runtime={"profile": "local", "auth": "dev"},
+        runtime={"profile": "local", "auth": "simulation"},
         rest={"metrics_enabled": False},
         admin_authentication={"mode": "simulation", "simulated_admin": True},
     )

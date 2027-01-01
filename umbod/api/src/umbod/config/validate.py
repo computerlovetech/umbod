@@ -3,11 +3,11 @@ import jwt
 from umbod.config.app import UserProfileConfig
 from umbod.config.operator import OperatorSettings
 from umbod.config.personal_connection_policy import resolve_personal_connections_enabled
-from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER
+from umbod.core.callers import LOCAL_SIMULATION_ISSUER
+from umbod.hosting.config import OIDC_AUTH_RECIPES
 
 _VALID_PROFILES = ("local", "production")
-_VALID_AUTH_RECIPES = ("none", "dev", "auth0", "entra", "google")
-_OIDC_AUTH_RECIPES = ("auth0", "entra", "google")
+_LOCAL_AUTH_RECIPES = ("none", *OIDC_AUTH_RECIPES)
 
 
 def resolve_auth_recipe(operator: OperatorSettings) -> str:
@@ -15,22 +15,17 @@ def resolve_auth_recipe(operator: OperatorSettings) -> str:
         raise ValueError(
             f"UMBOD_PROFILE must be one of {', '.join(_VALID_PROFILES)} (got '{operator.profile}')"
         )
-    auth = (
-        operator.auth
-        if operator.auth is not None
-        else ("dev" if operator.profile == "local" else None)
-    )
-    if auth is None:
+    auth = operator.auth
+    if auth == "dev":
         raise ValueError(
-            "UMBOD_AUTH must be one of auth0, entra, google when UMBOD_PROFILE is production"
+            "UMBOD_AUTH=dev was removed. Omit UMBOD_AUTH for Local or configure auth0, entra or google for Production."
         )
-    if auth not in _VALID_AUTH_RECIPES:
+    if operator.profile == "local" and auth is None:
+        return "simulation"
+    recipes = _LOCAL_AUTH_RECIPES if operator.profile == "local" else OIDC_AUTH_RECIPES
+    if auth is None or auth not in recipes:
         raise ValueError(
-            f"UMBOD_AUTH must be one of {', '.join(_VALID_AUTH_RECIPES)} (got '{auth}')"
-        )
-    if operator.profile == "production" and auth in ("none", "dev"):
-        raise ValueError(
-            f"UMBOD_AUTH={auth} is not allowed when UMBOD_PROFILE is production"
+            f"UMBOD_AUTH must be one of {', '.join(recipes)} when UMBOD_PROFILE is {operator.profile}"
         )
     return auth
 
@@ -73,12 +68,12 @@ def _validate_personal_connections(operator: OperatorSettings, auth_recipe: str)
         raise ValueError("UMBOD_PERSONAL_CONNECTIONS_IDENTITY_NAMESPACE is required")
     if auth_recipe == "none":
         raise ValueError("Personal connections require authenticated REST access")
-    if auth_recipe == "dev" and (
+    if auth_recipe == "simulation" and (
         not namespace.startswith("test:")
         or not namespace.removeprefix("test:").strip()
     ):
         raise ValueError(
-            "Development personal connections require a test: identity namespace"
+            "Simulated personal connections require a test: identity namespace"
         )
 
 
@@ -93,7 +88,7 @@ def _validate_user_profile(operator: OperatorSettings, auth_recipe: str) -> None
     if profile.jwt_header_name.lower() == operator.admin_jwt_header_name.lower():
         raise ValueError("User profile and access JWT headers must be distinct")
     if profile.mode == "id_token" and (
-        operator.profile != "production" or auth_recipe not in _OIDC_AUTH_RECIPES
+        operator.profile != "production" or auth_recipe not in OIDC_AUTH_RECIPES
     ):
         raise ValueError("ID-token profiles require real production JWT authentication")
 
@@ -127,7 +122,7 @@ def validate_operator(operator: OperatorSettings, auth_recipe: str) -> None:
     if operator.profile == "production" and not operator.root_secret.strip():
         raise ValueError("UMBOD_ROOT_SECRET is required in production")
     _validate_otlp_auth(operator)
-    if auth_recipe in _OIDC_AUTH_RECIPES:
+    if auth_recipe in OIDC_AUTH_RECIPES:
         _validate_oidc_recipe(operator, auth_recipe)
 
 
@@ -135,7 +130,7 @@ def resolve_local_test_subject(operator: OperatorSettings) -> str:
     try:
         claims = jwt.decode(operator.mcp_test_bearer_token, options={"verify_signature": False})
     except jwt.InvalidTokenError:
-        raise ValueError("UMBOD_MCP_TEST_BEARER_TOKEN must be a JWT when UMBOD_AUTH is dev") from None
+        raise ValueError("UMBOD_MCP_TEST_BEARER_TOKEN must be a JWT for Local simulation") from None
 
     subject = claims.get("sub")
     if not isinstance(subject, str) or not subject.strip() or subject != subject.strip():
@@ -143,6 +138,6 @@ def resolve_local_test_subject(operator: OperatorSettings) -> str:
     email = claims.get("email")
     if not isinstance(email, str) or not email.strip():
         raise ValueError("UMBOD_MCP_TEST_BEARER_TOKEN must have a nonblank email claim")
-    if claims.get("iss", LOCAL_DEVELOPMENT_ISSUER) != LOCAL_DEVELOPMENT_ISSUER:
-        raise ValueError(f"UMBOD_MCP_TEST_BEARER_TOKEN must omit iss or use {LOCAL_DEVELOPMENT_ISSUER}")
+    if claims.get("iss", LOCAL_SIMULATION_ISSUER) != LOCAL_SIMULATION_ISSUER:
+        raise ValueError(f"UMBOD_MCP_TEST_BEARER_TOKEN must omit iss or use {LOCAL_SIMULATION_ISSUER}")
     return subject

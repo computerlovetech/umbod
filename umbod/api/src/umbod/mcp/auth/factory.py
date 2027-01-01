@@ -7,8 +7,8 @@ from fastmcp.server.auth.providers.azure import AzureProvider
 from fastmcp.server.auth.providers.google import GoogleProvider
 from key_value.aio.protocols import AsyncKeyValue
 
-from umbod.config.identity_policy import local_development_identity_enabled
-from umbod.core.connectors.downstream_mcp.personal.connections.development_identity_models import SimulatedUserIdentity
+from umbod.config.identity_policy import local_mcp_simulation_enabled
+from umbod.core.connectors.downstream_mcp.personal.connections.simulation_identity_models import SimulatedUserIdentity
 from umbod.mcp.auth.client_storage import MCPOAuthClientStorageFactory
 from umbod.mcp.auth.local_test_auth import SingleTestUserOAuthProvider, local_mcp_claims
 from umbod.mcp.auth.group_scope import ScopeMembershipSource
@@ -50,8 +50,8 @@ class MCPAuthProviderFactory:
     def _create_local_provider(
         self, settings: MCPAppSettings, base_url: str, permission_claim: str,
     ) -> SingleTestUserOAuthProvider:
-        if not local_development_identity_enabled(settings):
-            raise ValueError("MCP test authentication requires UMBOD_PROFILE=local and UMBOD_AUTH=dev")
+        if not local_mcp_simulation_enabled(settings):
+            raise ValueError("MCP test authentication requires UMBOD_PROFILE=local with UMBOD_AUTH omitted")
         authentication = settings.admin_authentication
         identity = SimulatedUserIdentity(
             user_id=authentication.simulated_user_id,

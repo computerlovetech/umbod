@@ -1,6 +1,7 @@
 import asyncio
 import os
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 from secrets import token_urlsafe
 from tempfile import NamedTemporaryFile
@@ -41,7 +42,8 @@ def _initialize_file(path: Path, content: str) -> None:
     with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete_on_close=False) as pending:
         pending.write(content)
         pending.close()
-        os.link(pending.name, path)
+        with suppress(FileExistsError):
+            os.link(pending.name, path)
 
 
 def configure_local_runtime(
@@ -57,12 +59,8 @@ def configure_local_runtime(
     settings = build_app_config(LocalOperatorSettings(
         _env_file=None,
         profile="local",
-        auth="dev",
         log_level=log_level,
         access_log_enabled=access_log_enabled,
-        admin_simulated_admin=True,
-        admin_simulated_user_email="local@umbod.invalid",
-        admin_simulated_user_name="Local mode",
         root_secret=root_secret,
         data_dir=str(data_dir),
         connector_store="sqlite",
@@ -78,7 +76,6 @@ def configure_local_runtime(
     ))
     settings.rest.metrics_enabled = False
     settings.mcp.metrics_enabled = False
-    settings.mcp.packaged_local_mode = True
     validate_listener_ports(settings, ui_port)
     return settings
 

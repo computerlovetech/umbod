@@ -18,7 +18,7 @@ from collections.abc import Awaitable, Callable
 from umbod.core.publishing.factories import create_connector_publishing_store
 from umbod.mcp.connectors.sdk.read_routes import public_resource_uri
 from typing import Any, Literal, Optional
-from unittest.mock import Mock
+from tests.support.local_mcp_oauth import local_oauth_transport
 import httpx2
 import pytest
 from tests.support.mcp_http import streaming_transport
@@ -30,10 +30,6 @@ from fastmcp.exceptions import ToolError
 from mcp.shared.exceptions import MCPError
 from starlette.applications import Starlette
 from starlette.types import Scope, Receive, Send
-from umbod.config.identity_policy import filesystem_managed_issuer
-from umbod.core.callers import AuthenticationProvenance
-from umbod.mcp.filesystem import CurrentFilesystemCallerCapture
-from tests.umbod.mcp.filesystem.conftest import caller_snapshot
 from tests.support.capability_operations import activate, invocation_policy
 from tests.support.connector_grant_http import connector_grants_path
 from umbod.core.activation import (
@@ -110,15 +106,13 @@ async def test_public_application_wires_configured_filesystem_resource_limit(run
 @pytest.mark.asyncio
 @pytest.mark.parametrize("exposure_mode", ["direct", "deferred", "codemode"])
 async def test_public_http_session_exposes_filesystem_and_connector_tools(
-    runtime_resources: AsyncExitStack, monkeypatch: pytest.MonkeyPatch,
-    exposure_mode: Literal["direct", "deferred", "codemode"],
+    runtime_resources: AsyncExitStack, exposure_mode: Literal["direct", "deferred", "codemode"],
 ) -> None:
-    app, token, context, echo, _ = await build_public_app(runtime_resources, exposure_mode)
-    caller = caller_snapshot(
-        "alice", filesystem_managed_issuer(context.settings), (), AuthenticationProvenance.UPSTREAM_VERIFIED,
-    )
-    monkeypatch.setattr(CurrentFilesystemCallerCapture, "capture", Mock(return_value=caller))
-    async with app.router.lifespan_context(app), Client(_http_transport(app, token)) as client:
+    app, _, context, echo, _ = await build_public_app(runtime_resources, exposure_mode)
+    async with (
+        app.router.lifespan_context(app),
+        Client(await local_oauth_transport(app, context.settings.endpoints.mcp_base_url)) as client,
+    ):
         names = {tool.name for tool in await client.list_tools()}
         assert ("filesystem_browse" in names) is (exposure_mode == "direct")
         assert (echo.route("echo_message") in names) is (exposure_mode == "direct")
@@ -135,7 +129,7 @@ async def test_public_http_session_exposes_filesystem_and_connector_tools(
 
 @pytest.mark.asyncio
 async def test_granting_group_can_compose_filesystem_and_connector_without_direct_exposure(
-    runtime_resources: AsyncExitStack, monkeypatch: pytest.MonkeyPatch,
+    runtime_resources: AsyncExitStack,
 ) -> None:
     def policies(identity: str) -> ProviderExposureMap:
         return {
@@ -145,12 +139,11 @@ async def test_granting_group_can_compose_filesystem_and_connector_without_direc
             }),
         }
 
-    app, token, context, echo, _ = await build_public_app(runtime_resources, policies)
-    caller = caller_snapshot(
-        "alice", filesystem_managed_issuer(context.settings), ("agents",), AuthenticationProvenance.UPSTREAM_VERIFIED,
-    )
-    monkeypatch.setattr(CurrentFilesystemCallerCapture, "capture", Mock(return_value=caller))
-    async with app.router.lifespan_context(app), Client(_http_transport(app, token)) as client:
+    app, _, context, echo, _ = await build_public_app(runtime_resources, policies)
+    async with (
+        app.router.lifespan_context(app),
+        Client(await local_oauth_transport(app, context.settings.endpoints.mcp_base_url)) as client,
+    ):
         names = {tool.name for tool in await client.list_tools()}
         assert {"search_tools", "execute_code"} <= names
         assert "execute_tool" not in names

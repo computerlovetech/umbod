@@ -12,6 +12,12 @@
     "expected": {"python.admin-mcp.host-independent-imports": {"1": 1}, "python.admin-mcp.no-deployment-selection": {"2": 1}}
   },
   {
+    "name": "admin-mcp-local-simulation-selection",
+    "path": "api/src/umbod/mcp/administrator/composition.py",
+    "source": "allowed = local_simulation_identity_enabled(config)\nselected = local_simulation_runtime(config.runtime)\nactive = local_mcp_simulation_enabled(config)\n",
+    "expected": {"python.admin-mcp.no-deployment-selection": {"1": 1, "2": 1, "3": 1}}
+  },
+  {
     "name": "admin-mcp-injected-policy",
     "path": "api/src/umbod/mcp/administrator/setup/tools.py",
     "source": "register_connector_setup(server, access)\nif access.has_author():\n    inspect_setup()\n",
@@ -26,7 +32,7 @@
   {
     "name": "admin-mcp-browser-handoff",
     "path": "api/src/umbod/rest/connectors/sdk/setup_dependencies.py",
-    "source": "allowed = config.mcp.packaged_local_mode and local_development_identity_enabled(config)\n",
+    "source": "allowed = local_simulation_identity_enabled(config)\n",
     "expected": {}
   },
   {
@@ -44,7 +50,7 @@
   {
     "name": "admin-mcp-host-adapter",
     "path": "api/src/umbod/hosting/servers/administrator.py",
-    "source": "from umbod.mcp.settings import MCPAppSettings\nif settings.mcp.packaged_local_mode:\n    configure_identity()\n",
+    "source": "from umbod.mcp.settings import MCPAppSettings\nif local_simulation_identity_enabled(settings):\n    configure_identity()\n",
     "expected": {}
   },
   {

@@ -24,7 +24,7 @@ def admin_permission_http(
         rest={"metrics_enabled": False},
         connector_store={"type": "inmemory"},
         admin_authentication={
-            "mode": "simulation", "environment": "development", "simulated_admin": True,
+            "mode": "simulation", "environment": "local", "simulated_admin": True,
         },
         personal_connections={"enabled": False},
     )
@@ -85,7 +85,7 @@ def grant_client(
     runtime = grant_runtime
     if getattr(request, "param", "verified") == "local":
         config = AppConfig(
-            runtime={"profile": "local", "auth": "dev"},
+            runtime={"profile": "local", "auth": "simulation"},
             rest={"metrics_enabled": False},
             connector_store={"type": "inmemory"},
             admin_authentication={"mode": "simulation", "simulated_admin": True},

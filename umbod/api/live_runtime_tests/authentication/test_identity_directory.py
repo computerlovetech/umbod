@@ -8,12 +8,12 @@ from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.user_grants import USER_DIRECTORY, observed_user_id
 
 
-@pytest.mark.live_development
-def test_development_identity_observation_is_skipped_without_mutation(
+@pytest.mark.live_local
+def test_local_identity_observation_is_skipped_without_mutation(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
     if jwt.get_unverified_header(runtime_endpoints.bearer_token).get("alg") != "none":
-        pytest.skip("Requires the runner's development-authentication phase")
+        pytest.skip("Requires the runner's Local authentication phase")
     headers = {"Authorization": "Bearer " + runtime_endpoints.bearer_token}
     with httpx2.Client(
         base_url=runtime_endpoints.api_base_url, headers=headers, timeout=30

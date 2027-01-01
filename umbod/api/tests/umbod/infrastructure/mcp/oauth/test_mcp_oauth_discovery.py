@@ -132,7 +132,7 @@ async def test_discovery_follows_metadata_hint_and_prefers_resource_scopes() -> 
 @pytest.mark.parametrize(
     ("url", "message"),
     [
-        ("http://example.com/mcp", "development HTTP endpoint must be loopback"),
+        ("http://example.com/mcp", "HTTP endpoint must be loopback"),
         ("https://user:secret@example.com/mcp", "endpoint URL must not contain user-info"),
         ("https://example.com/mcp?token=secret", "Metadata URLs must use HTTPS without query or fragment"),
         ("https://example.com/mcp#fragment", "endpoint URL must not contain a fragment"),

@@ -85,7 +85,7 @@ from umbod.mcp.logging.disconnect import create_disconnect_signal
 from umbod.mcp.logging.protocol import create_protocol_signal
 from umbod.hosting.servers.administrator import ADMINISTRATOR_SENSITIVE_TOOL_NAMES, register_configured_administrator_tools
 from umbod.mcp.auth.transport import AuthenticatedMcpTransport, McpTransportAuthentication, UnauthenticatedMcpTransport, configured_mcp_transport_authentication, fastmcp_authentication_provider
-from umbod.config.identity_policy import IdentitySource, application_identities
+from umbod.config.identity_policy import IdentitySource, application_identities, local_mcp_simulation_enabled
 from umbod.core.group_grants.registry import GrantTargetRegistry
 from umbod.core.permissions.factories import create_group_permission_store
 from umbod.mcp.auth.agent_tokens import PublicManagedMultiAuth, create_public_managed_auth
@@ -324,7 +324,7 @@ async def build_mcp_with_events(
     register_configured_agent_behaviour(
         mcp, tools.observed(publisher), persistence_runtime.database,
         allow_local=settings.admin_authentication.environment != 'production',
-        reporting_enabled_by_default=settings.mcp.packaged_local_mode,
+        reporting_enabled_by_default=local_mcp_simulation_enabled(settings),
     )
     capability_authority = PersistedCapabilityAuthority(
         mcp, membership_source,

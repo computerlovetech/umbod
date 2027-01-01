@@ -25,7 +25,7 @@ Local mode shows warnings and errors by default. Use `--log-level info` for rout
 
 To [connect an agent locally](../use/connect-agents.md#in-local-mode), use the MCP endpoint printed at startup and authorize the connection when your client asks. Use `--mcp-port` if your client needs the same URL on every restart. You do not need an Umbod account. The same endpoint serves regular and administrator tools.
 
-On a fresh `umbod local serve` instance, filesystem access over MCP, SDK connector authoring, and agent diagnostic reporting are on by default. You can turn each off in **Administration → System settings**. Turning off authoring does not unpublish connectors, and diagnostic reporting does not enable telemetry.
+In a fresh Local installation with implicit simulation, filesystem access over MCP, SDK connector authoring, and agent diagnostic reporting are on by default. These defaults apply to both the launcher and configured services. You can turn each off in **Administration → System settings**. Saved overrides survive restarts. Turning off authoring does not unpublish connectors, and diagnostic reporting does not enable telemetry.
 
 ### Finish a downstream MCP setup
 
@@ -81,7 +81,7 @@ You need Docker, [kind](https://kind.sigs.k8s.io/), Helm 3, `kubectl`, and OpenS
       --from-literal=UMBOD_ROOT_SECRET="$(openssl rand -hex 32)"
     ```
 
-3. Install the chart:
+3. Use a matching chart and image release that supports `auto`. The chart defaults to Production with Auth0, so set both Local values:
 
     ```bash
     helm upgrade --install umbod \
@@ -89,7 +89,7 @@ You need Docker, [kind](https://kind.sigs.k8s.io/), Helm 3, `kubectl`, and OpenS
       --version {{ release.chartVersion }} \
       --set existingSecret=umbod-secrets \
       --set config.profile=local \
-      --set config.authentication.mode=dev \
+      --set config.authentication.mode=auto \
       --set-string config.publicOrigins.site=http://localhost:3000 \
       --set-string config.publicOrigins.mcp=http://localhost:8011 \
       --wait --timeout 5m
@@ -109,7 +109,14 @@ You need Docker, [kind](https://kind.sigs.k8s.io/), Helm 3, `kubectl`, and OpenS
 
 ## Local administrator identity
 
-For configured deployments, including Helm and Docker Compose, `UMBOD_PROFILE=local` and `UMBOD_AUTH=dev` configure the workspace and both MCP surfaces to use the same simulated user. By default this user is an administrator. Set `UMBOD_ADMIN_AUTHENTICATION_SIMULATED_ADMIN=false` for both backends to test as a non-admin. This identity is not available in other profiles or authentication modes. Keep these development endpoints private. If you switch to OIDC locally, configure the real issuer and audience; Umbod does not fall back to simulated authentication.
+The launcher uses a simulated administrator named **Local mode** (`local@umbod.invalid`). For configured API and MCP services, select `UMBOD_PROFILE=local` and **omit** `UMBOD_AUTH` to get the same defaults. To test as a non-admin, set `UMBOD_ADMIN_AUTHENTICATION_SIMULATED_ADMIN=false` on both services, restart them and reconnect. Keep these endpoints private.
+
+### Migrate configured services
+
+- Remove retired `UMBOD_AUTH=dev` entries from shells, dotenv files, manifests and overrides. A blank value, `simulation` or `auto` is not a valid replacement. There is no development profile.
+- For Helm, change the old `dev` mode to `config.authentication.mode=auto` with `config.profile=local`, including saved upgrade values. Only the chart understands `auto`: it omits the authentication variable. Do not set it in container environments.
+- Keep the same persistent root secret, data, subject (default `local-test-user`), issuer (`urn:umbod:local`) and personal identity namespace (default `test:umbod-local`). Changing the display name or email does not require migrating ownership. Restart API and MCP together. Do not replace configured services with the launcher to perform an upgrade.
+- For Production, select a real provider and configure [team sign-in](install.md). Explicit Local OIDC and disabled authentication (`none`) are integration settings, not simulated identities; neither grants simulated administrator access.
 
 ## Next
 

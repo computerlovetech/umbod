@@ -18,7 +18,7 @@ from tests.umbod.rest.mcp_permissions.assignable_support import (
 from umbod.config import AppConfig
 from umbod.core.activation import ActivationStatus, CapabilityActivationState, CapabilityRef
 from umbod.core.callers import (
-    LOCAL_DEVELOPMENT_ISSUER, AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity,
+    LOCAL_SIMULATION_ISSUER, AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity,
 )
 from umbod.core.filesystem.namespaces import CreateSharedNamespace, SharedNamespaceView
 from umbod.core.filesystem.stores.namespaces import DatabaseNamespaceRegistry
@@ -164,7 +164,7 @@ def test_readiness_failure_is_sanitized(domain: str) -> None:
         rest={"metrics_enabled": False},
         connector_store={"type": "inmemory"},
         admin_authentication={
-            "mode": "simulation", "environment": "development", "simulated_admin": True,
+            "mode": "simulation", "environment": "local", "simulated_admin": True,
         },
     )
     runtime = AppPersistenceRuntime(create_inmemory_runtime().database, FailingReadiness())
@@ -282,7 +282,7 @@ def test_simulated_admin_can_assign_shared_namespaces(
     assert client.portal is not None
     namespace = client.portal.call(
         DatabaseNamespaceRegistry(factories.persistence_runtime.database).create,
-        CreateSharedNamespace(name="Reports"), LOCAL_DEVELOPMENT_ISSUER,
+        CreateSharedNamespace(name="Reports"), LOCAL_SIMULATION_ISSUER,
     )
     assert isinstance(namespace, SharedNamespaceView)
     assignment = {"namespace_id": str(namespace.id), "access": "read"}

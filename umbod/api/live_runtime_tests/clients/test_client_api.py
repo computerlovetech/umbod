@@ -8,7 +8,7 @@ from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from live_runtime_tests.support.group_target import group_target
 
 
-@pytest.mark.live_development
+@pytest.mark.live_local
 def test_authenticated_profile_returns_identity_and_capabilities(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
@@ -21,7 +21,7 @@ def test_authenticated_profile_returns_identity_and_capabilities(
     assert public_response.headers["cache-control"] == "no-store"
 
 
-@pytest.mark.live_development
+@pytest.mark.live_local
 def test_native_bearer_client_can_read_public_api_contract(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:
@@ -50,7 +50,7 @@ def test_native_bearer_client_can_register_permission_group(
             delete_group(client, group_id)
 
 
-@pytest.mark.live_development
+@pytest.mark.live_local
 def test_cookie_mutation_without_browser_csrf_header_is_rejected(
     runtime_endpoints: RuntimeEndpoints,
 ) -> None:

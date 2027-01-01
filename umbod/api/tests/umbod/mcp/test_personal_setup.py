@@ -29,7 +29,7 @@ from tests.umbod.mcp.administrator.application_support import (
     application,
     application_settings,
     telemetry as telemetry,
-    transport,
+    local_transport,
 )
 
 pytestmark = pytest.mark.asyncio
@@ -70,7 +70,7 @@ async def test_recovery_restores_only_the_recorded_handoff_without_rediscovery(
     recover = {"request": {"operation": "recover_setup", "idempotency_key": key}}
     async with (
         application(settings, telemetry) as app,
-        Client(transport(app, settings.mcp.test_bearer_token)) as client,
+        Client(await local_transport(app, settings)) as client,
     ):
         tools = {tool.name: tool for tool in await client.list_tools()}
         validator = Draft202012Validator(tools["admin_apply"].input_schema)
@@ -163,7 +163,7 @@ async def test_personal_registration_survives_failed_check_deletion_and_same_id_
     database = shared_persistence.database
     async with (
         application(settings, telemetry, shared_persistence=shared_persistence) as app,
-        Client(transport(app, settings.mcp.test_bearer_token)) as client,
+        Client(await local_transport(app, settings)) as client,
     ):
         pending = (await client.call_tool("admin_apply", prepare)).structured_content["result"]["result"]
         setup_id = UUID(pending["setup_id"])

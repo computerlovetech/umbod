@@ -21,9 +21,9 @@ def local_filesystem_settings() -> AppConfig:
     return AppConfig(
         rest={"metrics_enabled": False},
         connector_store={"type": "inmemory"},
-        runtime={"profile": "local", "auth": "dev"},
+        runtime={"profile": "local", "auth": "simulation"},
         admin_authentication={
-            "mode": "simulation", "environment": "development", "simulated_admin": True,
+            "mode": "simulation", "environment": "local", "simulated_admin": True,
             "simulated_user_id": "test-user", "membership_claim": "groups", "required_membership": "admin",
         },
         mcp={"permission_group_claim": "groups"},

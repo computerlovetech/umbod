@@ -1,6 +1,6 @@
 from uuid import UUID, uuid4
 
-from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER, AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity, UnavailableSubject
+from umbod.core.callers import LOCAL_SIMULATION_ISSUER, AuthenticationProvenance, CallerContext, DeclaredIssuer, SubjectIdentity, UnavailableSubject
 
 from ..source import MAX_DRAFT_SOURCE_BYTES as MAX_DRAFT_SOURCE_BYTES
 from ..source import ConnectorSource, InvalidConnectorSource, as_bundle, source_digest
@@ -58,11 +58,11 @@ class SdkConnectorDrafts:
         await self._store.record_validation(caller, receipt, validation)
 
 
-def require_draft_author(caller: CallerContext, *, allow_local_development: bool) -> DraftAuthor:
+def require_draft_author(caller: CallerContext, *, allow_local_simulation: bool) -> DraftAuthor:
     author = _draft_author_from_identity(caller.subject)
-    if author.issuer == LOCAL_DEVELOPMENT_ISSUER:
+    if author.issuer == LOCAL_SIMULATION_ISSUER:
         if (
-            allow_local_development
+            allow_local_simulation
             and caller.authentication in {AuthenticationProvenance.LOCAL_SIMULATION, AuthenticationProvenance.LOCAL_TEST}
             and author.subject == author.subject.strip()
         ):

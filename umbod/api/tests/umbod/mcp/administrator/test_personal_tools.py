@@ -15,10 +15,10 @@ from umbod.core.persistence import Database
 from umbod.mcp.telemetry import McpTelemetryDependencies
 
 from tests.umbod.mcp.administrator.application_support import (
+    local_transport,
     application,
     application_settings,
     telemetry as telemetry,
-    transport,
 )
 
 
@@ -49,7 +49,7 @@ async def test_admin_can_inspect_and_switch_personal_tool_activation_without_gra
         ), lambda: now)
         await case.bundle.personal_connections.disconnect(query.key)
 
-    async with application(settings, telemetry, provision=provision) as app, Client(transport(app, settings.mcp.test_bearer_token)) as client:
+    async with application(settings, telemetry, provision=provision) as app, Client(await local_transport(app, settings)) as client:
         inspect = {"request": {"operation": "read_personal_tools", "connector_id": "personal"}}
         review = await client.call_tool("admin_inspect", inspect)
         assert "owner-token" not in repr(review) and "Private" not in repr(review)

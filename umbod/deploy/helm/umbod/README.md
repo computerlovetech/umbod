@@ -83,7 +83,12 @@ Omission skips reconciliation. Increase the generation for any change, including
 
 ## Runtime configuration
 
-Sensitive configuration is never rendered by this chart. Create a Secret separately and set `existingSecret`; only API and MCP consume it with `envFrom`. The static frontend never receives this Secret. The existing Secret must contain `UMBOD_ROOT_SECRET` and `UMBOD_OIDC_CLIENT_SECRET`. Backend purpose-specific secrets are derived from `UMBOD_ROOT_SECRET`.
+Sensitive configuration is never rendered by this chart. Create a Secret separately and set `existingSecret`; only API and MCP consume it with `envFrom`. The static frontend never receives this Secret. Keep a persistent `UMBOD_ROOT_SECRET` in the Secret. Auth0 also requires `UMBOD_OIDC_CLIENT_SECRET`; Entra requires `UMBOD_OIDC_TENANT_ID`. Migrations read only the required keys and the optional SQLite path, not the entire Secret.
+
+- [Production defaults](values.yaml) — `config.profile=production` requires `config.authentication.mode` of `auth0` (default), `entra` or `google`.
+- [Isolated Local integration](ci/kind-values.yaml) — Replace `mode: dev` with `config.profile=local` and `config.authentication.mode=auto`. Keep simulated services private.
+- [Identity selection](templates/_helpers.tpl) — Chart-only `auto` omits `UMBOD_AUTH` for migrations, API and MCP. Never set profile or auth in the Secret or worker overrides.
+- [Validation](values.schema.json) — Local also accepts explicit OIDC or `none`. Neither selects simulation. Profile and deployment mode are independent.
 
 Set non-secret runtime configuration through the typed `config` values. Set `config.features.mcp.administratorEnabled` to `false` to prevent the privileged MCP administrator tools from being registered while leaving ordinary MCP tools available. `core.api.env` and `core.mcp.env` override backend settings. Always use immutable image tags; do not use floating tags.
 

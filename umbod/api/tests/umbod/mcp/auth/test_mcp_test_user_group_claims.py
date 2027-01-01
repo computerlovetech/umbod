@@ -6,8 +6,8 @@ from fastmcp.server.auth.auth import AccessToken
 from fastmcp.server.auth.providers.google import GoogleProvider
 
 from umbod.config import AppConfig, load_app_config_without_env_file
-from umbod.config.identity_policy import local_development_identity_enabled
-from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER
+from umbod.config.identity_policy import local_simulation_identity_enabled
+from umbod.core.callers import LOCAL_SIMULATION_ISSUER
 from umbod.mcp.auth.factory import MCPAuthProviderFactory
 from umbod.rest.authentication import JwtVerificationError
 from umbod.rest.authentication.middleware import JwtVerifierFactory
@@ -23,7 +23,7 @@ async def test_local_mcp_uses_rest_identity_but_preserves_only_public_test_group
         "roles": ["configured-admins", "engineering"], "idtyp": "app",
     }, "", algorithm="none")
     monkeypatch.setenv("UMBOD_PROFILE", "local")
-    monkeypatch.setenv("UMBOD_AUTH", "dev")
+    monkeypatch.delenv("UMBOD_AUTH", raising=False)
     monkeypatch.setenv("UMBOD_MCP_TEST_BEARER_TOKEN", token)
     monkeypatch.setenv("UMBOD_ADMIN_AUTHENTICATION_SIMULATED_ADMIN", str(simulated_admin))
     monkeypatch.setenv("UMBOD_ADMIN_AUTHENTICATION_SIMULATED_USER_NAME", "Configured Name")
@@ -46,7 +46,7 @@ async def test_local_mcp_uses_rest_identity_but_preserves_only_public_test_group
 
     rest_claims = JwtVerifierFactory().create(settings).verify(token).claims
     assert rest_claims == {
-        "sub": "shared-author", "iss": LOCAL_DEVELOPMENT_ISSUER,
+        "sub": "shared-author", "iss": LOCAL_SIMULATION_ISSUER,
         "email": "configured@example.com", "name": "Configured Name",
         **({"roles": ["configured-admins"]} if simulated_admin else {}),
     }
@@ -59,11 +59,11 @@ async def test_local_mcp_uses_rest_identity_but_preserves_only_public_test_group
     assert public_token.claims == {**rest_claims, "roles": groups}
 
 
-@pytest.mark.parametrize("auth_recipe", ["none", "google"])
-def test_nondev_operator_recipes_ignore_test_identity_flags(
-    monkeypatch: pytest.MonkeyPatch, auth_recipe: str, tmp_path: Path,
+@pytest.mark.parametrize("profile,auth_recipe", [("local", "none"), ("local", "google"), ("production", "google")])
+def test_explicit_operator_recipes_ignore_test_identity_flags(
+    monkeypatch: pytest.MonkeyPatch, profile: str, auth_recipe: str, tmp_path: Path,
 ) -> None:
-    monkeypatch.setenv("UMBOD_PROFILE", "local")
+    monkeypatch.setenv("UMBOD_PROFILE", profile)
     monkeypatch.setenv("UMBOD_AUTH", auth_recipe)
     monkeypatch.setenv("UMBOD_MCP_TEST_BEARER_TOKEN", "deliberately-invalid")
     monkeypatch.setenv("UMBOD_ADMIN_AUTHENTICATION_SIMULATED_ADMIN", "true")
@@ -77,18 +77,20 @@ def test_nondev_operator_recipes_ignore_test_identity_flags(
     factory = MCPAuthProviderFactory()
     providers = (factory.create(settings), factory.create_for_base_url(settings, settings.mcp_administrator.base_url))
     assert all(isinstance(provider, GoogleProvider) if auth_recipe == "google" else provider is None for provider in providers)
-    assert not local_development_identity_enabled(settings)
+    assert not local_simulation_identity_enabled(settings)
     assert settings.mcp.test_bearer_token == ""
     verifier = JwtVerifierFactory().create(settings)
+    with pytest.raises(JwtVerificationError):
+        verifier.verify(AppConfig().mcp.test_bearer_token)
     with pytest.raises(JwtVerificationError):
         verifier.verify('{"signature":"trusted","claims":{"sub":"attacker","groups":["umbod-admins"]}}')
 
 
-@pytest.mark.parametrize("profile,auth_recipe", [("production", "dev"), ("local", "none"), ("local", "google")])
+@pytest.mark.parametrize("profile,auth_recipe", [("production", "simulation"), ("local", "none"), ("local", "google")])
 def test_runtime_recipe_rejects_simulation_even_with_forced_legacy_modes(profile: str, auth_recipe: str) -> None:
-    development = AppConfig()
-    settings = development.model_copy(update={
-        "runtime": development.runtime.model_copy(update={"profile": profile, "auth": auth_recipe}),
+    local = AppConfig()
+    settings = local.model_copy(update={
+        "runtime": local.runtime.model_copy(update={"profile": profile, "auth": auth_recipe}),
     })
 
     factory = MCPAuthProviderFactory()
@@ -96,7 +98,7 @@ def test_runtime_recipe_rejects_simulation_even_with_forced_legacy_modes(profile
         factory.create(settings)
     with pytest.raises(ValueError, match="test authentication requires"):
         factory.create_for_base_url(settings, settings.mcp_administrator.base_url)
-    assert not local_development_identity_enabled(settings)
+    assert not local_simulation_identity_enabled(settings)
     with pytest.raises(JwtVerificationError):
         JwtVerifierFactory().create(settings).verify(settings.mcp.test_bearer_token)
 

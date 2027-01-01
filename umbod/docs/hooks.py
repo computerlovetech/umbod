@@ -24,7 +24,7 @@ VALUE_SECTIONS = {
     "deploymentMode": ("Deployment mode", "Standalone accepts SQLite or external PostgreSQL. Cluster requires external PostgreSQL and S3-compatible file storage."),
     "database": ("Application database", "Select the backend. PostgreSQL requires an existing Secret containing the DSN and a provisioned schema."),
     "readinessProbe": ("Readiness probe timing", "Set the initial delay and interval for the core and frontend readiness probes."),
-    "config": ("Application configuration", "Set the runtime profile, logging, authentication, authorization, public origins, features, and analytics backend."),
+    "config": ("Application configuration", "The chart defaults to Production with Auth0. For a simulated Local user set `config.profile=local` and `config.authentication.mode=auto`. This chart-only mode omits `UMBOD_AUTH`; it is not a provider."),
     "installedConnectors": (
         "Installed connectors",
         "Select wheel data in the shared core image. Omit to skip reconciliation. A higher generation with no packages withdraws all.",

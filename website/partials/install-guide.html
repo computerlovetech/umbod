@@ -80,7 +80,7 @@ kubectl --context kind-umbod create secret generic umbod-secrets \
   --kube-context kind-umbod \
   --set existingSecret=umbod-secrets \
   --set config.profile=local \
-  --set config.authentication.mode=dev \
+  --set config.authentication.mode=auto \
   --set-string config.publicOrigins.site=http://localhost:3000 \
   --set-string config.publicOrigins.mcp=http://localhost:8011 \
   --wait --timeout 5m</code></pre></div>
@@ -98,7 +98,7 @@ kubectl --context kind-umbod create secret generic umbod-secrets \
               <p class="step-note">Keep both terminals running. Add <code>http://localhost:8011/mcp</code> as a remote HTTP MCP server in your agent. Use an agent running on this computer; a hosted agent cannot reach your <code>localhost</code>.</p>
             </li>
           </ol>
-          <p class="install-note">Use development authentication only on your computer. For a shared installation, follow the guide to set up sign-in, HTTPS, and persistent storage.</p>
+          <p class="install-note">Use the simulated Local administrator only on a private cluster on your computer. For a shared installation, follow the guide to set up sign-in, HTTPS, and persistent storage.</p>
           <div class="guide-links"><a class="text-link" href="/docs/self-host/install/">Full installation guide <span aria-hidden="true">↗</span></a><a class="text-link" href="/docs/reference/helm-values/">Helm values reference <span aria-hidden="true">↗</span></a></div>
           <div class="next-step"><span class="number">NEXT</span><div><h4>Connect a tool and test access.</h4><p>Set up a connector, publish its tools, and grant access to a group. Check that an agent can see the tools you allowed.</p><a class="text-link" href="/docs/use/connectors/">Connector setup <span aria-hidden="true">↗</span></a></div></div>
         </div>

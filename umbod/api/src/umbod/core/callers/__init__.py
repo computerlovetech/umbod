@@ -1,4 +1,4 @@
-from .constants import LOCAL_DEVELOPMENT_ISSUER
+from .constants import LOCAL_SIMULATION_ISSUER
 from .groups import LegacyGroupClaimPolicy
 from .models import (
     AuthenticationProvenance,
@@ -13,7 +13,7 @@ from .models import (
 
 __all__ = [
     "AuthenticationProvenance",
-    "LOCAL_DEVELOPMENT_ISSUER",
+    "LOCAL_SIMULATION_ISSUER",
     "CallerContext",
     "CallerSnapshot",
     "DeclaredIssuer",

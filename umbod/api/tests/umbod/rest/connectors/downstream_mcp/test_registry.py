@@ -60,7 +60,7 @@ def registry_settings() -> APISettings:
         rest={"metrics_enabled": False},
         admin_authentication={
             "mode": "jwt",
-            "environment": "development",
+            "environment": "local",
             "jwt_header_name": "Authorization",
         },
     )

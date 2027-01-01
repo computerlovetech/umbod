@@ -20,12 +20,59 @@ def test_local_api_and_mcp_receive_the_same_simulation_settings() -> None:
         "UMBOD_ADMIN_AUTHENTICATION_SIMULATED_USER_EMAIL": "local-admin@example.test",
         "UMBOD_ADMIN_AUTHENTICATION_SIMULATED_USER_NAME": "Local admin",
     }
-    configuration = authentication_compose_configuration({
-        "UMBOD_PROFILE": "local", "UMBOD_AUTH": "dev", **simulation,
-    })
+    configuration = authentication_compose_configuration(simulation)
     for service in ("api", "mcp"):
         environment = configuration["services"][service]["environment"]
         assert {name: environment[name] for name in simulation} == simulation
+
+
+@pytest.mark.parametrize(
+    ("hosting", "overlays", "ports"),
+    [
+        ("separate", (), {8011, 8013}),
+        ("shared", ("docker-compose.mcp-shared.yml",), {8011}),
+    ],
+)
+def test_local_compose_limits_simulated_services_to_loopback(
+    hosting: str, overlays: tuple[str, ...], ports: set[int],
+) -> None:
+    services = authentication_compose_configuration(
+        {"UMBOD_PROXY_COMPOSE_FILE": "docker-compose.yml"}, *overlays
+    )["services"]
+    for service in services.values():
+        assert service["labels"]["traefik.enable"] == "false"
+        assert {port["host_ip"] for port in service["ports"]} == {"127.0.0.1"}
+    assert {port["target"] for port in services["mcp"]["ports"]} == ports
+    for name in ("api", "mcp"):
+        environment = services[name]["environment"]
+        assert environment.get("UMBOD_AUTH") is None
+        assert environment["UMBOD_PROFILE"] == "local"
+        assert environment["UMBOD_DEPLOYMENT_MODE"] == "standalone"
+        assert environment["UMBOD_MCP_ADMINISTRATOR_HOSTING"] == hosting
+
+
+@pytest.mark.parametrize("setting", ["UMBOD_PROFILE", "UMBOD_AUTH"])
+def test_compose_preserves_blank_identity_inputs_for_operator_validation(setting: str) -> None:
+    services = authentication_compose_configuration({setting: ""})["services"]
+    for name in ("api", "mcp"):
+        assert services[name]["environment"][setting] == ""
+
+
+def test_production_compose_preserves_explicit_provider_and_gateway() -> None:
+    services = authentication_compose_configuration({
+        "UMBOD_PROFILE": "production",
+        "UMBOD_AUTH": "auth0",
+        "UMBOD_TRAEFIK_ENABLED": "true",
+        "UMBOD_PUBLISH_ADDRESS": "192.0.2.1",
+    })["services"]
+    for service in services.values():
+        assert service["labels"]["traefik.enable"] == "true"
+    for name in ("api", "mcp"):
+        environment = services[name]["environment"]
+        assert environment["UMBOD_PROFILE"] == "production"
+        assert environment["UMBOD_AUTH"] == "auth0"
+        assert environment["UMBOD_OIDC_CLIENT_SECRET"] == "test-secret"
+        assert {port["host_ip"] for port in services[name]["ports"]} == {"192.0.2.1", "127.0.0.1"}
 
 
 def test_admin_authentication_headers_are_aligned_across_services(configuration: dict[str, Any]) -> None:

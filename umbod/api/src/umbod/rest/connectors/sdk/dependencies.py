@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import Depends, HTTPException, Request
 
 from umbod.config import AppConfig
-from umbod.config.identity_policy import local_development_identity_enabled
+from umbod.config.identity_policy import local_simulation_identity_enabled
 from umbod.core.callers import CallerContext
 from umbod.core.connectors.sdk.draft_validation import SdkDraftValidation
 from umbod.core.connectors.sdk.draft_validation.ports import DraftValidatorStartupUnavailable
@@ -194,7 +194,7 @@ def require_sdk_apply_author(
 ) -> AdministratorDraftAuthor:
     try:
         return AdministratorDraftAuthor(require_draft_author(
-            caller, allow_local_development=local_development_identity_enabled(config),
+            caller, allow_local_simulation=local_simulation_identity_enabled(config),
         ))
     except DraftAuthorRequired:
         raise HTTPException(status_code=401, detail="Unauthorized") from None

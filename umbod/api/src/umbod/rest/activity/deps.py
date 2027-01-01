@@ -7,7 +7,7 @@ from fastapi import Depends, HTTPException, Request
 from umbod.core.activity.collection import ArchiveMode, CollectionQuery, ReceiptBucket
 from umbod.core.activity.ports import CollectionReader
 from umbod.core.activity.service import CollectionService
-from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER, AuthenticationProvenance, CallerContext
+from umbod.core.callers import LOCAL_SIMULATION_ISSUER, AuthenticationProvenance, CallerContext
 from umbod.core.personal_access_tokens import UntrustedPersonalAccessTokenCaller
 from umbod.core.personal_access_tokens.ports import PersonalAccessTokenOwnerResolver
 from umbod.core.telemetry.analytics import TelemetryAnalyticsUnavailable, analytics_owner_id
@@ -58,7 +58,7 @@ def get_activity_scope(
         owner = owner_resolver.resolve(caller)
     except UntrustedPersonalAccessTokenCaller:
         raise HTTPException(status_code=403, detail="Verified identity required") from None
-    if owner.issuer == LOCAL_DEVELOPMENT_ISSUER and caller.authentication != AuthenticationProvenance.LOCAL_SIMULATION:
+    if owner.issuer == LOCAL_SIMULATION_ISSUER and caller.authentication != AuthenticationProvenance.LOCAL_SIMULATION:
         raise HTTPException(status_code=403, detail="Verified identity required")
     return OwnerScope(owner_id=analytics_owner_id(owner.issuer, owner.subject), all_owned=all_owned)
 

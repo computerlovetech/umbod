@@ -54,18 +54,14 @@ class Workspace:
     database: Database
 
 
-both_modes = pytest.mark.parametrize("settings", [True, False], ids=["packaged", "development"], indirect=True)
-
-
 @pytest.fixture
-def settings(request: pytest.FixtureRequest) -> APISettings:
+def settings() -> APISettings:
     return APISettings(
         rest={"metrics_enabled": False},
-        runtime={"profile": "local", "auth": "dev"},
-        mcp={"packaged_local_mode": getattr(request, "param", True)},
+        runtime={"profile": "local", "auth": "simulation"},
         endpoints={"site_base_url": _ORIGIN},
         admin_authentication={
-            "mode": "simulation", "environment": "development", "simulated_admin": True,
+            "mode": "simulation", "environment": "local", "simulated_admin": True,
             "simulated_user_id": "workspace-administrator",
         },
         personal_connections={"enabled": True, "identity_namespace": "test:catalogue"},
@@ -113,7 +109,6 @@ def _payload(mode: str) -> dict[str, dict[str, str]]:
 
 
 @pytest.mark.parametrize(("path", "mode"), [(_PATH, "shared"), (_PATH + "/personal-oauth", "personal")])
-@both_modes
 def test_registration_associates_corrected_endpoint_without_publishing(
     workspace: Workspace, path: str, mode: str,
 ) -> None:
@@ -140,7 +135,6 @@ def test_registration_associates_corrected_endpoint_without_publishing(
 
 
 @pytest.mark.parametrize("method,suffix", [("GET", ""), ("POST", "/approve"), ("POST", "/cancel"), ("POST", "/reprepare")])
-@both_modes
 def test_unknown_proposal_is_hidden_before_body_validation(workspace: Workspace, method: str, suffix: str) -> None:
     response = workspace.client.request(
         method, f"/api/admin/connector-proposals/{uuid4()}{suffix}",
@@ -152,7 +146,6 @@ def test_unknown_proposal_is_hidden_before_body_validation(workspace: Workspace,
     assert response.headers["Referrer-Policy"] == "no-referrer"
 
 
-@both_modes
 def test_ambiguous_proposal_cannot_be_reviewed_or_changed(workspace: Workspace) -> None:
     identifier = workspace.pending.setup_id
 
@@ -177,7 +170,6 @@ def test_ambiguous_proposal_cannot_be_reviewed_or_changed(workspace: Workspace) 
     assert workspace.client.portal.call(workspace.service.status_by_id, identifier) == workspace.pending
 
 
-@both_modes
 def test_cancel_targets_the_proposal_uuid_not_the_registration_header(workspace: Workspace) -> None:
     client = workspace.client
     other = client.portal.call(
@@ -560,7 +552,6 @@ def test_reprepare_rejects_non_updates_secrets_and_unsupported_transitions(works
     assert len(workspace.probe.commands) == 1
 
 
-@both_modes
 def test_missing_origin_denies_handoff_before_probe(workspace: Workspace) -> None:
     del workspace.client.headers["Origin"]
     response = workspace.client.post(_PATH, json=_payload("shared"))

@@ -54,7 +54,7 @@ _REGISTRY: Final = {
         "enabled": _Binding("mcp_filesystem_enabled", ("set",)),
     },
     SettingsNamespace.SDK_CONNECTORS: {
-        "enabled": _Binding("sdk_connectors_enabled", ("set",)),
+        "enabled": _Binding("sdk_connectors_enabled", ("set", "reset")),
     },
 }
 

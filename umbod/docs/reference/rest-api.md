@@ -94,7 +94,7 @@ Inventory contains no group overrides. Read the selected target’s `/tool-expos
 
 ### User lookup
 
-When `UMBOD_PERMISSIONS_USER_GRANTS_ENABLED=false`, the target catalogue omits `user`. For otherwise authorized administrators, both lookup endpoints and valid GET and PUT requests for all four user permission domains return 404 with `Cache-Control: no-store`. Existing grants and exposure overrides remain effective. See [user grant administration](../../README.md#user-grant-administration) for defaults and rollout.
+When `UMBOD_PERMISSIONS_USER_GRANTS_ENABLED=false`, the target catalogue omits `user`. For otherwise authorized administrators, both lookup endpoints and valid GET and PUT requests for all four user permission domains return 404 with `Cache-Control: no-store`. Existing grants and exposure overrides remain effective. See [user grant administration](https://github.com/computerlovetech/umbod/blob/main/umbod/README.md#user-grant-administration) for defaults and rollout.
 
 When administration is enabled, verified upstream administrators can look up users observed for their exact issuer. Both endpoints use `Cache-Control: no-store`.
 
@@ -105,7 +105,7 @@ Use kind `user` and the returned `user_id`, not a subject or email address. User
 
 ### User and agent permissions
 
-Verified administrators and the configured simulated administrator authenticated in local development can edit all four agent permission categories. Local semantic JWT administrators can edit connector grants only. For skills, shared namespaces and tool exposure, use the server’s response-only `can_edit` flag to determine whether editing is available. The server checks authorization again on every PUT. These rules do not change group permissions.
+Verified administrators and the configured simulated Local administrator can edit all four agent permission categories. Local semantic JWT administrators can edit connector grants only. For skills, shared namespaces and tool exposure, use the server’s response-only `can_edit` flag to determine whether editing is available. The server checks authorization again on every PUT. These rules do not change group permissions.
 
 For connector, skill and shared namespace grants, use `GET` and `PUT` under `/api/admin/permissions/targets/{kind}/{id}`. For agents, use `agent` and the `agent_id`. Both operations return the current view with `Cache-Control: no-store` and the exact `target` pair (`kind`, `target_id`). Direct and inherited assignments appear at the top level for connectors and skills, and on each namespace row for files. Inherited assignments are read-only. Send the complete `direct` array on replacement. An empty array clears only direct grants.
 
@@ -181,7 +181,7 @@ Administrators can discover available namespaces with `GET /api/admin/system-set
 | --- | --- | --- | --- |
 | `filesystem` | `require_mcp_file_deletion_approval` | `set`, `reset` | Deployment policy, otherwise `true` |
 | `filesystem-mcp` | `enabled` | `set` | `true`; requires shared persistent storage |
-| `sdk-connectors` | `enabled` | `set` | `true` in packaged local mode, otherwise `false` |
+| `sdk-connectors` | `enabled` | `set` | `true` with implicit Local simulation, otherwise `false` |
 
 Send `PATCH` to the namespace URL with the revision you edited as `expected_revision` and a nonempty `operations` array. Each operation names a distinct `key`. For `operation: set`, include a boolean `value`. For `operation: reset`, omit `value` to remove the override and inherit the deployment or built-in default. Setting a value equal to the default still creates an `admin_override`.
 
@@ -357,7 +357,7 @@ Skill source preparation returns `404 skill_source_not_found`, `409 skill_source
 
 Use the [permission target routes](#permission-targets) with kind `group` and the catalogue’s `instance_id`, never the group name, label or metadata revision. Every GET includes `group_id` alongside `target`. Combined assignment inspection and resource filtering are available through [Admin MCP](built-in-tools.md), not these routes.
 
-Group writes require a verified administrator. The local development exception permits eligible administrators to patch connectors only. Built-in changes also require trusted settings access; disabling authentication does not confer it.
+Group writes require a verified administrator. The Local exception permits eligible administrators to patch connectors only. Built-in changes also require trusted settings access; disabling authentication does not confer it.
 
 **`/connector-grants`** returns whole connector IDs in `connectors` and explicit `{connector_id, capability_kind, capability_key}` references in `direct`. PATCH accepts only `operation: patch_connectors` with at least one change and no duplicate targets within a list:
 

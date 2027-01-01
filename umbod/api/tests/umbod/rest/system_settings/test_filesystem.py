@@ -76,7 +76,7 @@ def test_simulated_admin_reset_uses_startup_deployment_default(
     monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("UMBOD_PROFILE", "local")
-    monkeypatch.setenv("UMBOD_AUTH", "dev")
+    monkeypatch.delenv("UMBOD_AUTH", raising=False)
     monkeypatch.setenv("UMBOD_REQUIRE_MCP_FILE_DELETION_APPROVAL", "off")
     settings = in_memory_app_settings()
     settings.rest.metrics_enabled = False

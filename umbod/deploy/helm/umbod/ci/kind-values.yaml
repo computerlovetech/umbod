@@ -3,7 +3,7 @@ config:
   telemetryAnalytics:
     enabled: true
   authentication:
-    mode: dev
+    mode: auto
 core:
   image:
     tag: ci

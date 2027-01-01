@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 from time import monotonic, sleep
 
 from umbod.config import load_server_app_config
-from umbod.core.callers import LOCAL_DEVELOPMENT_ISSUER
+from umbod.core.callers import LOCAL_SIMULATION_ISSUER
 from umbod.core.telemetry.analytics import analytics_owner_id
 
 
@@ -45,7 +45,7 @@ def verify_analytics() -> None:
     assert analytics_path != application_path
     archive = sqlite3.connect(analytics_path.as_uri() + "?mode=ro", uri=True)
     try:
-        expected_owner = analytics_owner_id(LOCAL_DEVELOPMENT_ISSUER, config.admin_authentication.simulated_user_id)
+        expected_owner = analytics_owner_id(LOCAL_SIMULATION_ISSUER, config.admin_authentication.simulated_user_id)
         verify_signal_receipts(archive, expected_owner)
         rows = archive.execute(
             "SELECT raw.id, raw.raw_payload, raw.encoding, raw.owner_id, log.raw_record_index, log.normalization_json "

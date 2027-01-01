@@ -15,7 +15,7 @@ from umbod.core.filesystem.content.grants import DownloadGrants
 from umbod.core.filesystem.deletion import DeletionService, FilesystemDeletion
 from umbod.core.filesystem.updates import NodeUpdateService, FilesystemNodeUpdates
 from umbod.core.filesystem.authorization import (
-    FilesystemIdentityResolver, LocalDevelopmentIdentityResolver, VerifiedIdentityResolver,
+    FilesystemIdentityResolver, LocalSimulationIdentityResolver, VerifiedIdentityResolver,
     PermissionDenied, UnresolvedIdentity,
 )
 from umbod.core.filesystem.authorization.binding import TransferAuthority
@@ -30,7 +30,7 @@ from umbod.infrastructure import (
     create_filesystem_uploads,
 )
 from umbod.rest.mcp_permissions.dependencies import TargetRegistryDependency
-from umbod.rest.authentication.local import LOCAL_DEVELOPMENT_ISSUER, local_rest_identity_enabled
+from umbod.rest.authentication.local import LOCAL_SIMULATION_ISSUER, local_rest_identity_enabled
 from umbod.rest.authentication.authorization import JwtClaims
 from umbod.rest.authentication.deps import get_caller_context, get_verified_access_claims
 from umbod.rest.authentication.membership import RequestCallerSnapshot
@@ -72,8 +72,8 @@ def get_filesystem_identity_resolver(
     runtime: RequestFilesystemRuntime, *, registry: TargetRegistryDependency,
 ) -> FilesystemIdentityResolver:
     if local_rest_identity_enabled(runtime.settings):
-        return LocalDevelopmentIdentityResolver(Principal(
-            type=PrincipalType.USER, issuer=LOCAL_DEVELOPMENT_ISSUER,
+        return LocalSimulationIdentityResolver(Principal(
+            type=PrincipalType.USER, issuer=LOCAL_SIMULATION_ISSUER,
             id=runtime.settings.admin_authentication.simulated_user_id,
         ))
     return VerifiedIdentityResolver(registry=registry)

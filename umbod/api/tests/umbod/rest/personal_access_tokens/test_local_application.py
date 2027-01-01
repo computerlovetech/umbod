@@ -39,12 +39,12 @@ class LocalApi:
 @pytest.fixture
 def local_api() -> Iterator[LocalApi]:
     settings = AppConfig(
-        runtime={"profile": "local", "auth": "dev"},
+        runtime={"profile": "local", "auth": "simulation"},
         rest={"metrics_enabled": False},
         connector_store={"type": "inmemory"},
         admin_authentication={
             "mode": "simulation",
-            "environment": "development",
+            "environment": "local",
             "simulated_user_id": "local-pat-user",
         },
         otlp_receiver=OtlpReceiverConfig(enabled=True),

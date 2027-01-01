@@ -127,7 +127,7 @@ esac''',
     }
 
 
-@pytest.mark.parametrize("stages", [("development",), ("unmapped_identity",), ("signed_identity", "codemode")])
+@pytest.mark.parametrize("stages", [("local",), ("unmapped_identity",), ("signed_identity", "codemode")])
 def test_targeted_run_executes_only_collected_stages_and_required_setup(
     runner_environment: dict[str, str], stages: tuple[str, ...],
 ) -> None:
@@ -139,14 +139,14 @@ def test_targeted_run_executes_only_collected_stages_and_required_setup(
     assert [line.split(" -m ")[1] for line in commands if " pytest " in line] == [
         f"live_{stage} live_runtime_tests/connectors" for stage in stages
     ]
-    assert ("phase=signed_identity_setup " in result.stderr) == (stages != ("development",))
+    assert ("phase=signed_identity_setup " in result.stderr) == (stages != ("local",))
     assert ("phase=signed_identity_bootstrap " in result.stderr) == ("signed_identity" in stages)
     assert not any(" test umbod " in line for line in commands)
     assert "kind delete cluster --name umbod-runtime-unit-test" in commands
 
 
 def test_signed_mapping_and_exposure_precede_isolated_installed_upgrades(runner_environment: dict[str, str]) -> None:
-    stages = ("development", "unmapped_identity", "signed_identity", "deferred", "codemode", "installed")
+    stages = ("local", "unmapped_identity", "signed_identity", "deferred", "codemode", "installed")
     runner_environment.update(FAIL_LOAD="false", STAGES="\n".join(stages))
     result = run_runtime("--feature", "connectors", environment=runner_environment)
     commands = Path(runner_environment["COMMAND_LOG"]).read_text().splitlines()

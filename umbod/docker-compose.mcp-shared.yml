@@ -6,4 +6,4 @@ services:
     environment:
       - UMBOD_MCP_ADMINISTRATOR_HOSTING=shared
     ports: !override
-      - "8011:8011"
+      - "${UMBOD_PUBLISH_ADDRESS:-127.0.0.1}:8011:8011"

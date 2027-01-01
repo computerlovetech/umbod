@@ -53,7 +53,7 @@ def catalogue_http(
     settings = AppConfig(
         rest={"metrics_enabled": False},
         connector_store={"type": "inmemory"},
-        admin_authentication={"mode": "simulation", "environment": "development"},
+        admin_authentication={"mode": "simulation", "environment": "local"},
         personal_connections={"enabled": False},
     )
     counts = QueryCounts()

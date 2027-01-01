@@ -126,7 +126,7 @@ async def test_connector_definition_rejects_unsafe_endpoint_urls(endpoint_url: s
     ],
 )
 @pytest.mark.asyncio
-async def test_connector_definition_accepts_https_and_loopback_development_http(
+async def test_connector_definition_accepts_https_and_loopback_http(
     endpoint_url: str,
 ) -> None:
     definition = NoAuthConnectorDefinition(

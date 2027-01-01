@@ -370,7 +370,7 @@ async def test_list_and_detail_discriminate_system_and_overridden_capability_des
     assert 'capability_description_override' not in connector_list['connectors'][0]
 
 def _deletion_client() -> tuple[TestClient, ConnectorApiDependencyFactories]:
-    settings = APISettings(runtime={"profile": "local", "auth": "dev"}, connector_store={"type": "inmemory"}, admin_authentication={"mode": "simulation", "simulated_admin": True})
+    settings = APISettings(runtime={"profile": "local", "auth": "simulation"}, connector_store={"type": "inmemory"}, admin_authentication={"mode": "simulation", "simulated_admin": True})
     factories = ConnectorApiDependencyFactories.from_settings(settings, create_inmemory_runtime())
     app = create_app_with_dependency_factories(factories)
     install_probe(app, scripted_probe((DownstreamConnectorValidationSucceeded(),), "https://example.test/mcp", DiscoveredCapabilities(tools=())))

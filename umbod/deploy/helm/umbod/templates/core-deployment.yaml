@@ -113,10 +113,7 @@ spec:
             - name: UMBOD_INSTALLED_CONNECTORS
               value: {{ $selection | quote }}
             {{- end }}
-            - name: UMBOD_PROFILE
-              value: {{ $.Values.config.profile | quote }}
-            - name: UMBOD_AUTH
-              value: {{ $.Values.config.authentication.mode | quote }}
+            {{- include "umbod.identityEnvironment" $ | nindent 12 }}
             - name: UMBOD_LOG_LEVEL
               value: {{ $.Values.config.logLevel | quote }}
             - name: UMBOD_FILESYSTEM_UPLOAD_MAX_BYTES
@@ -167,16 +164,6 @@ spec:
               value: {{ $.Values.config.authorization.mcpPermissionClaim | quote }}
             - name: UMBOD_ADMIN_JWT_HEADER
               value: {{ $.Values.config.authorization.adminJwtHeader | quote }}
-            - name: UMBOD_OIDC_DOMAIN
-              value: {{ $.Values.config.authentication.oidc.domain | quote }}
-            - name: UMBOD_OIDC_CLIENT_ID
-              value: {{ $.Values.config.authentication.oidc.clientId | quote }}
-            - name: UMBOD_OIDC_AUDIENCE
-              value: {{ $.Values.config.authentication.oidc.audience | quote }}
-            - name: UMBOD_OIDC_ISSUER_URL
-              value: {{ $.Values.config.authentication.oidc.issuerUrl | quote }}
-            - name: UMBOD_OIDC_REQUIRED_SCOPES
-              value: {{ $.Values.config.authentication.oidc.requiredScopes | quote }}
             {{- if eq $name "api" }}
             - name: UMBOD_OTLP_ENABLED
               value: {{ $.Values.telemetry.enabled | quote }}
@@ -212,6 +199,9 @@ spec:
             {{- end }}
             {{- range $key, $value := $container.env }}
             {{- $setting := upper $key }}
+            {{- if has $setting (list "UMBOD_PROFILE" "UMBOD_AUTH") }}
+            {{- fail (printf "Use config.profile and config.authentication.mode instead of core.%s.env.%s" $name $key) }}
+            {{- end }}
             {{- if has $setting (list "UMBOD_INSTALLED_CONNECTORS" "PYTHONPATH" "UMBOD_CONNECTOR_DEPLOYMENT_CONFIGURATION_PATH") }}
             {{- fail (printf "Connector delivery cannot be overridden through core.%s.env.%s" $name $key) }}
             {{- end }}
@@ -221,7 +211,7 @@ spec:
             {{- if and $multipleReplicas $.Values.telemetry.enabled (eq $name "api") (ne $key $setting) (has $setting $rawArchiveSettings) }}
             {{- fail (printf "Multi-replica collection requires uppercase core.api.env.%s" $setting) }}
             {{- end }}
-            {{- if and $multipleReplicas (has $setting (list "UMBOD_PROFILE" "UMBOD_ROOT_SECRET" "UMBOD_MCP_DOWNSTREAM_DISCOVERY_ENABLED" "UMBOD_OTLP_ENABLED" "UMBOD_OTLP_ALLOW_UNAUTHENTICATED" "UMBOD_TELEMETRY_ANALYTICS_ENABLED")) }}
+            {{- if and $multipleReplicas (has $setting (list "UMBOD_ROOT_SECRET" "UMBOD_MCP_DOWNSTREAM_DISCOVERY_ENABLED" "UMBOD_OTLP_ENABLED" "UMBOD_OTLP_ALLOW_UNAUTHENTICATED" "UMBOD_TELEMETRY_ANALYTICS_ENABLED")) }}
             {{- fail (printf "Multi-replica testing reserves core.%s.env.%s" $name $key) }}
             {{- end }}
             {{- if and (eq $.Values.config.filesystem.contentBackend "s3") (or (hasPrefix "UMBOD_FILESYSTEM_S3_" $setting) (hasPrefix "UMBOD_FILESYSTEM_CONTENT_" $setting) (has $setting (list "AWS_ENDPOINT_URL" "AWS_ENDPOINT_URL_S3"))) }}

@@ -6,12 +6,12 @@ from umbod.rest.main import create_app
 
 
 @pytest.mark.parametrize("runtime,authentication", [
-    ({"profile": "production", "auth": "dev"}, {"mode": "jwt", "environment": "production"}),
+    ({"profile": "production", "auth": "simulation"}, {"mode": "jwt", "environment": "production"}),
     ({"profile": "production", "auth": "none"}, {"mode": "disabled", "environment": "production"}),
-    ({"profile": "production", "auth": "auth0"}, {"mode": "simulation", "environment": "development"}),
-    ({"profile": "production", "auth": "auth0"}, {"mode": "disabled", "environment": "development"}),
-    ({"profile": "production", "auth": "auth0"}, {"mode": "jwt", "environment": "development"}),
-    ({"profile": "local", "auth": "dev"}, {"mode": "simulation", "environment": "production"}),
+    ({"profile": "production", "auth": "auth0"}, {"mode": "simulation", "environment": "local"}),
+    ({"profile": "production", "auth": "auth0"}, {"mode": "disabled", "environment": "local"}),
+    ({"profile": "production", "auth": "auth0"}, {"mode": "jwt", "environment": "local"}),
+    ({"profile": "local", "auth": "simulation"}, {"mode": "simulation", "environment": "production"}),
     ({"profile": "local", "auth": "none"}, {"mode": "disabled", "environment": "production"}),
 ])
 def test_production_rejects_insecure_rest_authentication_even_without_personal_connections(
@@ -29,6 +29,6 @@ def test_production_rejects_insecure_rest_authentication_even_without_personal_c
 
 
 @pytest.mark.parametrize("mode", ["simulation", "disabled"])
-def test_local_development_retains_explicit_authentication_modes(mode: str) -> None:
-    settings = AppConfig(admin_authentication={"mode": mode, "environment": "development"})
+def test_local_retains_explicit_authentication_modes(mode: str) -> None:
+    settings = AppConfig(admin_authentication={"mode": mode, "environment": "local"})
     assert settings.admin_authentication.mode == mode

@@ -14,7 +14,7 @@ from umbod.config.inspection import inspect_app_config
 from umbod.config.operator import OperatorSettings, PersonalConnectionsMode
 
 
-def test_unconfigured_local_development_enables_personal_connections() -> None:
+def test_unconfigured_local_simulation_enables_personal_connections() -> None:
     settings = build_app_config(OperatorSettings(_env_file=None))
     assert settings.personal_connections.enabled is True
     assert settings.personal_connections.identity_namespace == "test:umbod-local"
@@ -53,11 +53,8 @@ def test_local_personal_connections_preserve_explicit_settings(
     )
 
 
-@pytest.mark.parametrize("auth", [None, "dev"])
-def test_local_namespace_resolution_is_repeatable_without_mutating_operator(
-    auth: str | None,
-) -> None:
-    operator = OperatorSettings(_env_file=None, auth=auth)
+def test_local_namespace_resolution_is_repeatable_without_mutating_operator() -> None:
+    operator = OperatorSettings(_env_file=None)
     original = operator.model_dump()
     first = build_app_config(operator)
     second = build_app_config(operator)
@@ -70,7 +67,7 @@ def test_empty_compose_environment_resolves_shared_api_and_mcp_authority(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("UMBOD_PROFILE", "local")
-    monkeypatch.setenv("UMBOD_AUTH", "dev")
+    monkeypatch.delenv("UMBOD_AUTH", raising=False)
     monkeypatch.setenv("UMBOD_PERSONAL_CONNECTIONS_ENABLED", "auto")
     monkeypatch.setenv("UMBOD_PERSONAL_CONNECTIONS_IDENTITY_NAMESPACE", "")
     monkeypatch.setenv("UMBOD_CONNECTOR_STORE", "sqlite")
@@ -85,7 +82,7 @@ def test_empty_compose_environment_resolves_shared_api_and_mcp_authority(
 
 
 @pytest.mark.parametrize("auth", ["none", "auth0", "entra", "google"])
-def test_local_non_development_auth_has_no_personal_namespace_fallback(
+def test_local_explicit_auth_has_no_personal_namespace_fallback(
     auth: str,
 ) -> None:
     config = build_app_config(_identity_operator("local", auth))
@@ -137,12 +134,12 @@ def test_personal_connections_environment_and_inspection(
     [
         ("", "UMBOD_PERSONAL_CONNECTIONS_IDENTITY_NAMESPACE is required"),
         (" ", "UMBOD_PERSONAL_CONNECTIONS_IDENTITY_NAMESPACE is required"),
-        ("authority", "Development personal connections require a test: identity namespace"),
-        ("test:", "Development personal connections require a test: identity namespace"),
+        ("authority", "Simulated personal connections require a test: identity namespace"),
+        ("test:", "Simulated personal connections require a test: identity namespace"),
         (" test:local", "UMBOD_PERSONAL_CONNECTIONS_IDENTITY_NAMESPACE is required"),
     ],
 )
-def test_development_personal_connections_require_explicit_test_namespace(
+def test_simulated_personal_connections_require_explicit_test_namespace(
     namespace: str, message: str,
 ) -> None:
     operator = OperatorSettings(
@@ -198,14 +195,14 @@ def test_manual_app_configuration_cannot_bypass_identity_validation(
         ("local", "authority", "test: identity namespace"),
     ],
 )
-def test_manual_development_jwt_environment_cannot_bypass_identity_isolation(
+def test_manual_local_jwt_environment_cannot_bypass_identity_isolation(
     profile: str, namespace: str, error: str
 ) -> None:
     with pytest.raises(ValidationError, match=error):
         AppConfig(
             runtime=RuntimeConfig(profile=profile, auth="google"),
             admin_authentication=AdminAuthConfig(
-                mode="jwt", environment="development", jwks_url="https://upstream/keys"
+                mode="jwt", environment="local", jwks_url="https://upstream/keys"
             ),
             mcp=McpConfig(auth_mode="oidc"),
             oidc=OidcConfig(
@@ -217,10 +214,10 @@ def test_manual_development_jwt_environment_cannot_bypass_identity_isolation(
         )
 
 
-def test_local_development_jwt_environment_allows_explicit_test_namespace() -> None:
+def test_local_oidc_jwt_environment_allows_explicit_test_namespace() -> None:
     settings = AppConfig(
         runtime=RuntimeConfig(profile="local", auth="google"),
-        admin_authentication=AdminAuthConfig(mode="jwt", environment="development"),
+        admin_authentication=AdminAuthConfig(mode="jwt", environment="local"),
         mcp=McpConfig(auth_mode="oidc"),
         personal_connections=PersonalConnectionsConfig(
             enabled=True, identity_namespace="test:local"

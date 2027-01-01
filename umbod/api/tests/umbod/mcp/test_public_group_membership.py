@@ -590,12 +590,15 @@ async def test_google_normalized_claim_without_issuer_cannot_grant_groups(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("auth_recipe", ["none", "dev"])
+@pytest.mark.parametrize("simulated", [False, True])
 async def test_public_mcp_without_upstream_oauth_never_reads_provider_rules(
-    persistence: PersistenceRuntime, auth_recipe: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    persistence: PersistenceRuntime, simulated: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("UMBOD_PROFILE", "local")
-    monkeypatch.setenv("UMBOD_AUTH", auth_recipe)
+    if simulated:
+        monkeypatch.delenv("UMBOD_AUTH", raising=False)
+    else:
+        monkeypatch.setenv("UMBOD_AUTH", "none")
     monkeypatch.setenv("UMBOD_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("UMBOD_MCP_TEST_BEARER_TOKEN", jwt.encode(
         {"sub": "local", "email": "local@example.test", "groups": [_GROUP_RULE.external_value]},
@@ -611,7 +614,7 @@ async def test_public_mcp_without_upstream_oauth_never_reads_provider_rules(
         pytest.fail("MCP without upstream OAuth must not capture provider rules")
 
     monkeypatch.setattr("umbod.config.group_membership.ConfiguredGroupMembershipSource.capture", fail_capture)
-    if auth_recipe == "dev":
+    if simulated:
         assert server.auth is not None
         token = await server.auth.verify_token(settings.mcp.test_bearer_token)
         assert token is not None
@@ -621,7 +624,7 @@ async def test_public_mcp_without_upstream_oauth_never_reads_provider_rules(
     try:
         async with Context(server):
             async def check_snapshot(_context: MiddlewareContext[None]) -> None:
-                expected = ("umbod-admins", _GROUP_RULE.external_value) if auth_recipe == "dev" else ()
+                expected = ("umbod-admins", _GROUP_RULE.external_value) if simulated else ()
                 assert CurrentFilesystemCallerCapture(server, RuntimeFilesystemGroupClaimFields(permissions)).capture().groups.group_ids == expected
 
             await membership.on_message(MiddlewareContext(message=None, method="tools/list"), check_snapshot)

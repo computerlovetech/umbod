@@ -37,12 +37,11 @@ async def test_legacy_documents_default_to_off_without_write(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("legacy", [{}, {"mcp_filesystem_enabled": False}])
-async def test_packaged_local_default_does_not_replace_a_saved_override_or_approval_default(
+async def test_local_default_does_not_replace_a_saved_override_or_approval_default(
     database: Database, legacy: dict[str, bool],
 ) -> None:
     await save_raw_settings(database, legacy)
     config = AppConfig()
-    config.mcp.packaged_local_mode = True
     defaults = ConfiguredSystemSettingsDefaults(config)
     service = create_system_settings_service_with_defaults(database, defaults=defaults)
 
@@ -57,6 +56,26 @@ async def test_packaged_local_default_does_not_replace_a_saved_override_or_appro
     )
     restarted = create_system_settings_service_with_defaults(database, defaults=defaults)
     assert await restarted.get_sdk_connectors_enabled(_ADMINISTRATOR) is False
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("section, mismatch", [
+    ("runtime", {"profile": "production"}),
+    ("runtime", {"auth": "none"}),
+    ("runtime", {"auth": "auth0"}),
+    ("admin_authentication", {"mode": "jwt"}),
+    ("mcp", {"auth_mode": "oidc"}),
+    ("mcp", {"auth_mode": "none"}),
+])
+async def test_local_sdk_default_requires_consistent_simulation(
+    database: Database, section: str, mismatch: dict[str, str],
+) -> None:
+    config = AppConfig()
+    settings = config.model_copy(update={section: getattr(config, section).model_copy(update=mismatch)})
+    service = create_system_settings_service_with_defaults(
+        database, defaults=ConfiguredSystemSettingsDefaults(settings),
+    )
+    assert await service.read_sdk_connectors_enabled() is False
 
 
 @pytest.mark.asyncio

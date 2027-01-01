@@ -14,7 +14,7 @@ TOKEN_API_PATH = "/api/me/personal-access-tokens"
 
 
 RUNTIME_STAGES = {
-    "live_development": "Development identity",
+    "live_local": "Simulated Local identity",
     "live_unmapped_identity": "Signed identity before group mappings are seeded",
     "live_signed_identity": "Signed identity with group mappings and direct tool exposure",
     "live_deferred": "Signed identity with deferred tool exposure",

@@ -6,7 +6,7 @@ import pytest
 from live_runtime_tests.support.endpoints import RuntimeEndpoints
 from umbod.core.admin_overview.models import AdminOverview, Available, ConnectorCounts, ToolCounts
 
-pytestmark = pytest.mark.live_development
+pytestmark = pytest.mark.live_local
 
 
 @pytest.mark.parametrize("kind,connector_kind", [

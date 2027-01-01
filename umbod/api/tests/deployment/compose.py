@@ -10,14 +10,14 @@ FRONTEND_ROOT = APP_ROOT / "frontend"
 
 
 def authentication_compose_configuration(
-    overrides: Optional[dict[str, str]] = None,
+    overrides: Optional[dict[str, str]] = None, *overlays: str
 ) -> dict[str, Any]:
-    return json.loads(render_authentication_compose(overrides or {}))
+    return json.loads(render_authentication_compose(overrides or {}, *overlays))
 
 
-def render_authentication_compose(overrides: dict[str, str]) -> str:
+def render_authentication_compose(overrides: dict[str, str], *overlays: str) -> str:
     environment = {
-        **os.environ,
+        **{key: value for key, value in os.environ.items() if not key.startswith("UMBOD_")},
         "UMBOD_OIDC_DOMAIN": "login.example.test",
         "UMBOD_OIDC_CLIENT_ID": "test-client",
         "UMBOD_OIDC_CLIENT_SECRET": "test-secret",
@@ -35,14 +35,15 @@ def render_authentication_compose(overrides: dict[str, str]) -> str:
         **overrides,
     }
     compose_path = environment.get(
-        "UMBOD_PROXY_COMPOSE_FILE", str(APP_ROOT / "docker-compose.yml")
+        "UMBOD_PROXY_COMPOSE_FILE", os.environ.get("UMBOD_PROXY_COMPOSE_FILE", str(APP_ROOT / "docker-compose.yml"))
     )
     result = subprocess.run(
         [
             "docker",
             "compose",
-            "-f",
-            compose_path,
+            "--env-file",
+            os.devnull,
+            *[option for file in (compose_path, *overlays) for option in ("-f", file)],
             "--profile",
             "auth",
             "config",

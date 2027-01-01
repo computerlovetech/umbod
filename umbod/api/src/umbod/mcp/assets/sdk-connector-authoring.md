@@ -1,6 +1,6 @@
 # Author connectors with the Umbod SDK
 
-This guide applies to administrator MCP tools in both shared and dedicated hosting modes. Draft tools require a verified administrator and the SDK connector drafts setting. In local dev mode, the authenticated simulated administrator can also use them. A draft is shared with all instance administrators: never put credentials, tokens, or other secrets in its source.
+This guide applies to administrator MCP tools in both shared and dedicated hosting modes. Draft tools require a verified administrator and the SDK connector drafts setting. In Local mode, the simulated administrator must authorize a session through the Local provider. A raw test bearer does not grant draft access. A draft is shared with all instance administrators: never put credentials, tokens, or other secrets in its source.
 
 ## Author and test with the SDK
 

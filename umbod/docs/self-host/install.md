@@ -131,7 +131,7 @@ Leave these routes open, without gateway sign-in. Umbod authenticates them itsel
 
 Do not add path rewrites to the ingress, and never expose `/v1/*` or ports `8001`, `8012`, `8013`, and `4318`.
 
-A working oauth2-proxy and Traefik setup is in [`docker-compose.yml`](https://github.com/computerlovetech/umbod/blob/main/umbod/docker-compose.yml) in the repository.
+For Compose, review the [Production routing and upgrade settings](standalone.md#production-routing-and-upgrades) before enabling the oauth2-proxy and Traefik setup in [`docker-compose.yml`](https://github.com/computerlovetech/umbod/blob/main/umbod/docker-compose.yml) in the repository.
 
 ## 4. Install
 

@@ -407,6 +407,8 @@ async def test_unavailable_administrator_tools_cannot_be_called(
             {"operation": "list_namespaces"},
         )),
         ("admin_inspect", (
+            {"operation": "inspect_sdk_revision", "connector": {"connector_kind": "sdk", "connector_id": f"sdk:{NAMESPACE_ID}"},
+             "expected_active_revision_id": NAMESPACE_ID, "candidate_revision_id": NAMESPACE_ID},
             {"operation": "inspect_new", "connector_kind": "downstream_mcp"},
             {"operation": "check_connector_connectivity", "connector": {"connector_kind": "downstream_mcp", "connector_id": "operations"}},
             {"operation": "read_connector_authentication_status", "connector": {"connector_kind": "downstream_mcp", "connector_id": "operations"}},
@@ -430,6 +432,8 @@ async def test_unavailable_administrator_tools_cannot_be_called(
             {"operation": "read_skill_source_setup", "idempotency_key": NAMESPACE_ID},
         )),
         ("admin_apply", (
+            {"operation": "apply_sdk_revision", "connector": {"connector_kind": "sdk", "connector_id": f"sdk:{NAMESPACE_ID}"},
+             "expected_active_revision_id": NAMESPACE_ID, "candidate_revision_id": NAMESPACE_ID},
             {"operation": "publish_skill_source", "source_id": NAMESPACE_ID, "candidate_id": NAMESPACE_ID},
             {"operation": "delete_skill_source", "source_id": NAMESPACE_ID, "expected_configuration_version": 1},
             {"operation": "preview_skill_source", "source_id": NAMESPACE_ID, "expected_configuration_version": 1},

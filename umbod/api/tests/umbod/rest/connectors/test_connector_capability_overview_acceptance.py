@@ -14,7 +14,7 @@ from umbod.rest.settings import APISettings
 @pytest.fixture
 def downstream(request: pytest.FixtureRequest) -> Iterator[tuple[TestClient, str]]:
     settings = APISettings(
-        runtime={"profile": "local", "auth": "dev"},
+        runtime={"profile": "local", "auth": "simulation"},
         rest={"metrics_enabled": False},
         connector_store={"type": "inmemory"},
         admin_authentication={"mode": "simulation", "simulated_admin": True},

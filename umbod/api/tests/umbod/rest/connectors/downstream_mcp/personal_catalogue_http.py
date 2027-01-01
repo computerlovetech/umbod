@@ -34,7 +34,7 @@ def create_catalogue_settings(
     enabled: bool
 ) -> APISettings:
     return APISettings(
-        runtime={"profile": "local", "auth": "dev"},
+        runtime={"profile": "local", "auth": "simulation"},
         rest={"metrics_enabled": False},
         connector_store={"type": "inmemory"},
         admin_authentication={"mode": "simulation", "simulated_admin": True},
