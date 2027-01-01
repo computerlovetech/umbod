@@ -107,6 +107,16 @@ async def build_test_server(
 
 
 @pytest.mark.asyncio
+async def test_production_public_server_requires_a_configured_approval_state_key(
+    persistence: PersistenceRuntime, entra_settings: AppConfig,
+) -> None:
+    entra_settings.connector_security.approval_state_key = ""
+    permissions = InMemoryGroupConnectorToolPermissions(group_claim_fields=(_PERMISSION_CLAIM,))
+    with pytest.raises(ValueError, match="Connector approval state key is required in production"):
+        await build_test_server(entra_settings, persistence, permissions)
+
+
+@pytest.mark.asyncio
 async def test_legacy_claim_grant_evidence_is_batched_and_uses_only_exact_sources(
     persistence: PersistenceRuntime, entra_settings: AppConfig,
 ) -> None:
@@ -381,6 +391,10 @@ async def test_public_mcp_lists_and_invokes_tools_only_from_the_connection_group
         return "publish"
 
     async def verify_token(value: str) -> AccessToken | None:
+        if value == "publisher":
+            return AccessToken(token=value, client_id="mcp-client", scopes=["read"], claims={
+                "iss": _ISSUER, "sub": "publisher", _PERMISSION_CLAIM: ["publishers"],
+            })
         if value != "accepted":
             return None
         return GroupScopedAccessToken(token=value, client_id="mcp-client", scopes=["read"], group_scope=scope, claims={
@@ -391,8 +405,14 @@ async def test_public_mcp_lists_and_invokes_tools_only_from_the_connection_group
     app = server.http_app(path="/mcp", json_response=True)
     transport = _wire_transport(app, "/mcp")
     candidates = {"connector_read", "connector_manage", "connector_publish"}
-    async with app.router.lifespan_context(app), Client(transport, timeout=5, mode="legacy") as client:
-        assert {tool.name for tool in await client.list_tools()} & candidates == allowed
+    async with (
+        app.router.lifespan_context(app),
+        Client(transport, timeout=5, mode="legacy") as client,
+        Client(_wire_token_transport(app, "/mcp", "publisher"), timeout=5, mode="legacy") as publisher,
+    ):
+        member_tools, publisher_tools = await asyncio.gather(client.list_tools(), publisher.list_tools())
+        assert {tool.name for tool in member_tools} & candidates == allowed
+        assert {tool.name for tool in publisher_tools} & candidates == {"connector_publish"}
         for name in sorted(allowed):
             assert not (await client.call_tool(name, {})).is_error
         for name in sorted(candidates - allowed):

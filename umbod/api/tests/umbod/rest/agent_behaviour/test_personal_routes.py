@@ -79,8 +79,9 @@ def api(signing_key: rsa.RSAPrivateKey) -> Iterator[ReportsApi]:
     assert cache is not None
     cache.put({"keys": [jwk]})
     settings = AppConfig(
+        runtime={"profile": "production", "auth": "auth0"},
         rest={"metrics_enabled": False}, connector_store={"type": "inmemory"},
-        admin_authentication={"mode": "jwt", "environment": "production", "jwks_url": ISSUER + "jwks"},
+        admin_authentication={"mode": "jwt", "jwks_url": ISSUER + "jwks"},
         oidc={"issuer_url": ISSUER, "audience": "api"},
     )
     runtime = create_inmemory_runtime()

@@ -41,7 +41,7 @@ def user_app(
         rest={"metrics_enabled": False}, connector_store={"type": "inmemory"},
         connector_security={"configuration_secret": "grant-user-secret"},
         admin_authentication={
-            "mode": "jwt", "environment": "production", "jwks_url": ISSUER + "jwks",
+            "mode": "jwt", "jwks_url": ISSUER + "jwks",
             "membership_claim": "admins", "required_membership": "admin",
         },
         oidc={"issuer_url": ISSUER, "audience": "umbod-api", "client_id": "web-client"},

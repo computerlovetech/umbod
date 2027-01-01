@@ -77,6 +77,7 @@ def selected_components(filters: dict[str, list[str]], path: str) -> set[str]:
         ("umbod/uv.lock", {"website", "semgrep"}),
         ("umbod/api/src/umbod/rest/install/assets/install.ps1", {"backend", "core", "kind", "installers", "lint", "semgrep"}),
         ("umbod/docker-compose.yml", {"backend"}),
+        ("umbod/docker-compose.experimental.yml", set()),
         ("umbod/frontend/deployment/generate-config.sh", {"backend", "frontend", "kind", "semgrep"}),
         ("umbod/scripts/tests/test_plugin_installers_windows.py", {"scripts", "installers", "semgrep"}),
         ("umbod/scripts/tests/test_release_versions.py", {"scripts", "website", "semgrep"}),

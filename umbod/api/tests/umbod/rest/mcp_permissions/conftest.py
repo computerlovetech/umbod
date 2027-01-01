@@ -24,7 +24,7 @@ def admin_permission_http(
         rest={"metrics_enabled": False},
         connector_store={"type": "inmemory"},
         admin_authentication={
-            "mode": "simulation", "environment": "local", "simulated_admin": True,
+            "mode": "simulation", "simulated_admin": True,
         },
         personal_connections={"enabled": False},
     )
@@ -77,7 +77,6 @@ def grant_client(
         connector_store={"type": "inmemory"},
         admin_authentication={
             "mode": "jwt",
-            "environment": "production",
             "jwks_url": "https://identity.example/jwks",
         },
         oidc={"issuer_url": "https://identity.example/", "audience": "umbod-api"},

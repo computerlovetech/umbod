@@ -3,8 +3,7 @@ import subprocess
 
 import pytest
 
-
-from tests.deployment.compose import FRONTEND_ROOT
+from tests.deployment.paths import FRONTEND_ROOT
 
 
 @pytest.mark.parametrize(

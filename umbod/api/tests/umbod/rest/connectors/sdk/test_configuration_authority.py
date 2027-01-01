@@ -50,7 +50,7 @@ def production(
         runtime={"profile": "production", "auth": "auth0"},
         rest=settings.rest, endpoints=settings.endpoints, connector_security=settings.connector_security,
         admin_authentication={
-            "mode": "jwt", "environment": "production", "jwt_header_name": "Authorization", "jwks_url": f"{_ISSUER}jwks",
+            "mode": "jwt", "jwt_header_name": "Authorization", "jwks_url": f"{_ISSUER}jwks",
         },
         oidc={"issuer_url": _ISSUER, "audience": "umbod-api"},
     )

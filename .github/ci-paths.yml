@@ -9,7 +9,7 @@ backend:
   - 'packages/umbod-sdk/**'
   - 'skills/integrations/run-diagnostics/**'
   - 'skills/integrations/create-sdk-connector/**'
-  - 'umbod/docker-compose*.yml'
+  - 'umbod/docker-compose.yml'
   - 'umbod/frontend/deployment/**'
   - 'umbod/frontend/static/signed-out.html'
   - 'umbod/frontend/Dockerfile'

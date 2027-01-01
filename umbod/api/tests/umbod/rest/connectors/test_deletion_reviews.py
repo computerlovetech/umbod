@@ -52,7 +52,7 @@ def client(
         rest={"metrics_enabled": False}, endpoints={"site_base_url": _ORIGIN},
         cors={"origins": ["https://other.example"]},
         admin_authentication={"mode": "simulation", "simulated_admin": True} if local else {
-            "mode": "jwt", "environment": "production", "jwks_url": "https://identity.example/jwks",
+            "mode": "jwt", "jwks_url": "https://identity.example/jwks",
         },
         oidc={"issuer_url": "https://identity.example/", "audience": "umbod-api"},
     )

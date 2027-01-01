@@ -65,7 +65,7 @@ def filesystem_http() -> Iterator[FilesystemHttp]:
         runtime={"profile": "production", "auth": "auth0"},
         rest={"metrics_enabled": False}, connector_store={"type": "inmemory"},
         admin_authentication={
-            "mode": "jwt", "environment": "production", "jwks_url": "https://identity.example/jwks",
+            "mode": "jwt", "jwks_url": "https://identity.example/jwks",
             "membership_claim": "roles", "required_membership": _ROLE,
         },
         oidc={"issuer_url": _ISSUER, "audience": "umbod-api"},

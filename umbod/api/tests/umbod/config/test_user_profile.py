@@ -74,13 +74,15 @@ def test_profile_header_cannot_equal_access_header() -> None:
 
 
 @pytest.mark.parametrize(
-    "mode,environment",
+    "mode,profile",
     [("simulation", "local"), ("disabled", "production"), ("jwt", "local")],
 )
-def test_id_profiles_require_real_jwt(mode: str, environment: str) -> None:
+def test_id_profiles_require_real_jwt(mode: str, profile: str) -> None:
     with pytest.raises(ValidationError, match="real production JWT"):
         AppConfig(
-            admin_authentication={"mode": mode, "environment": environment},
+            runtime={"profile": profile, "auth": "auth0"},
+            admin_authentication={"mode": mode, "jwks_url": "https://identity.test/jwks"},
+            oidc={"issuer_url": "https://identity.test/", "client_id": "web"},
             user_profile={"mode": "id_token"},
         )
 
@@ -89,9 +91,9 @@ def test_id_profiles_require_real_jwt(mode: str, environment: str) -> None:
 def test_id_profile_requires_verification_configuration(missing: str) -> None:
     with pytest.raises(ValidationError, match="issuer, client ID and admin JWKS"):
         AppConfig(
+            runtime={"profile": "production", "auth": "auth0"},
             admin_authentication={
                 "mode": "jwt",
-                "environment": "production",
                 "jwks_url": "" if missing == "jwks" else "https://identity.test/jwks",
             },
             oidc={

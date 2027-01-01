@@ -157,7 +157,7 @@ async def test_startup_imports_expired_observations_before_narrower_rediscovery(
     settings = AppConfig(
         connector_security={"configuration_secret": secret},
         rest={"metrics_enabled": False},
-        admin_authentication={"mode": "jwt", "environment": "local", "required_membership": "admins"},
+        admin_authentication={"mode": "jwt", "required_membership": "admins"},
         personal_connections={"enabled": True, "identity_namespace": "test:trusted"},
     )
     runtime = create_sqlite_runtime(path)

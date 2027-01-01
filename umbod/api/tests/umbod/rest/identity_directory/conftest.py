@@ -25,7 +25,6 @@ def observation_settings() -> APISettings:
         connector_store={"type": "inmemory"},
         admin_authentication={
             "mode": "jwt",
-            "environment": "production",
             "jwks_url": ISSUER + "jwks",
             "membership_claim": "admins",
             "required_membership": "admin",

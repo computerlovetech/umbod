@@ -2,46 +2,22 @@
       <div class="wrap">
         <div class="section-head">
           <div><p class="eyebrow">Try it yourself</p><h2 id="install-title">Get started with Umbod.</h2></div>
-          <p class="section-lead">Try single-user Local mode with Python or Docker, or use Helm on a local Kubernetes cluster.</p>
+          <p class="section-lead">Run a single-user workspace on a trusted computer. Local mode needs no sign-in. Keep access private to your computer.</p>
         </div>
 
         <div class="install-tabs" id="install-tabs" role="tablist" aria-label="Installation method" hidden>
-          <button type="button" role="tab" id="local-install-tab" aria-controls="local-install-panel">Local (PyPI)</button>
           <button type="button" role="tab" id="docker-install-tab" aria-controls="docker-install-panel">Docker</button>
-          <button type="button" role="tab" id="cluster-install-tab" aria-controls="cluster-install-panel">Kubernetes</button>
-        </div>
-
-        <div class="install-panel" id="local-install-panel">
-          <div class="install-panel-heading">
-            <h3>Run Umbod in standalone local mode</h3>
-            <p class="section-lead">Try Umbod on your computer without Docker, Kubernetes, or a team account.</p>
-            <p class="requirements">You’ll need <a href="https://docs.astral.sh/uv/getting-started/installation/">uv</a>, which includes uvx.</p>
-          </div>
-          <ul class="install-steps">
-            <li>
-              <div class="step-heading"><h4>Run with uvx</h4></div>
-              <div class="code-block"><div class="code-heading"><span>Terminal</span><button class="copy-btn" type="button" data-copy-target="uvx-command" aria-label="Copy uvx launch command">Copy</button></div><pre tabindex="0" aria-label="Run Umbod from PyPI with uvx"><code id="uvx-command">uvx --python 3.14 \
-  'umbod=={{ release.sdkVersion }}' local serve</code></pre></div>
-              <p class="step-note">uvx fetches Umbod from PyPI and starts it without installing a persistent command.</p>
-            </li>
-            <li>
-              <div class="step-heading"><h4>Or install the CLI to keep it</h4></div>
-              <div class="code-block"><div class="code-heading"><span>Terminal</span><button class="copy-btn" type="button" data-copy-target="uv-install-command" aria-label="Copy persistent install and serve commands">Copy</button></div><pre tabindex="0" aria-label="Install and serve Umbod with uv"><code id="uv-install-command">uv tool install --python 3.14 \
-  'umbod=={{ release.sdkVersion }}'
-umbod local serve</code></pre></div>
-              <p class="step-note">If your shell can’t find <code>umbod</code> after installation, run <code>uv tool update-shell</code> and reopen your terminal.</p>
-            </li>
-          </ul>
-          <p class="install-note">Open the workspace URL printed at startup. To connect an agent on this computer, use the printed MCP URL. Keep both endpoints private; do not expose or forward their ports.</p>
-          <div class="guide-links"><a class="text-link" href="/docs/self-host/local/">Local mode guide <span aria-hidden="true">↗</span></a><a class="text-link" href="/docs/use/connect-agents/#in-local-mode">Connect a local agent <span aria-hidden="true">↗</span></a></div>
+          <button type="button" role="tab" id="pip-install-tab" aria-controls="pip-install-panel">pip</button>
+          <button type="button" role="tab" id="uv-install-tab" aria-controls="uv-install-panel">uv</button>
+          <button type="button" role="tab" id="cluster-install-tab" aria-controls="cluster-install-panel">Helm</button>
         </div>
 
         <div class="install-panel" id="docker-install-panel">
           <div class="install-panel-heading">
             <h3>Run Umbod in one Docker container</h3>
             <p class="section-lead">Try the single-user workspace and MCP endpoint without Compose, Kubernetes, or a team account.</p>
-            <p class="requirements">You’ll need Docker Engine 28 or later, or Docker Desktop with an equivalent engine.</p>
-            <p class="install-note">Run Local mode only on a trusted workstation. Keep both host ports bound to <code>127.0.0.1</code> and don’t forward them. Other containers may still reach Umbod.</p>
+            <p class="requirements">You’ll need Docker Engine 28 or later, or Docker Desktop with an equivalent engine. Both ports (8000 and 8011) must be free.</p>
+            <p class="install-note">Keep both host ports bound to <code>127.0.0.1</code> and don’t forward them. Other containers may still reach Umbod.</p>
           </div>
           <ul class="install-steps">
             <li>
@@ -55,7 +31,43 @@ umbod local serve</code></pre></div>
             </li>
           </ul>
           <p class="install-note">Umbod shows its logs in this terminal. Press Ctrl+C to stop it. The <code>umbod-local</code> volume keeps your data.</p>
-          <div class="guide-links"><a class="text-link" href="/docs/use/connect-agents/#in-local-mode">Connect a local agent <span aria-hidden="true">↗</span></a></div>
+        </div>
+
+        <div class="install-panel" id="pip-install-panel">
+          <div class="install-panel-heading">
+            <h3>Install Umbod with pip</h3>
+            <p class="requirements">You’ll need Python 3.14 with venv and pip, and a Bash or Zsh terminal.</p>
+            <p class="install-note">Keep the version pin to avoid a placeholder package. Don’t upgrade an older SDK installation in place. If the pinned app is unavailable, use Docker.</p>
+          </div>
+          <ul class="install-steps">
+            <li>
+              <div class="step-heading"><h4>Start in a fresh virtual environment</h4></div>
+              <div class="code-block"><div class="code-heading"><span>Terminal</span><button class="copy-btn" type="button" data-copy-target="pip-install-command" aria-label="Copy pip setup and launch commands">Copy</button></div><pre tabindex="0" aria-label="Install and serve Umbod with pip"><code id="pip-install-command">python3.14 -m venv .venv
+source .venv/bin/activate
+python -m pip install 'umbod=={{ release.sdkVersion }}'
+umbod local serve</code></pre></div>
+              <p class="step-note">Start in a directory without an existing <code>.venv</code>. To run Umbod again, activate the environment and run <code>umbod local serve</code>.</p>
+            </li>
+          </ul>
+          <p class="install-note">Open the workspace URL printed at startup. Add the printed MCP URL to an agent on this computer and authorize the connection. Umbod picks a free port if 8000 or 8011 is busy. Press Ctrl+C to stop. Your data stays in <code>~/.umbod/local</code>.</p>
+        </div>
+
+        <div class="install-panel" id="uv-install-panel">
+          <div class="install-panel-heading">
+            <h3>Install Umbod with uv</h3>
+            <p class="requirements">You’ll need <a href="https://docs.astral.sh/uv/getting-started/installation/">uv</a>. It can download Python 3.14 for you.</p>
+            <p class="install-note">Keep the version pin to avoid a placeholder package. Don’t upgrade an older SDK installation in place. If the pinned app is unavailable, use Docker.</p>
+          </div>
+          <ul class="install-steps">
+            <li>
+              <div class="step-heading"><h4>Install the command in an isolated environment</h4></div>
+              <div class="code-block"><div class="code-heading"><span>Terminal</span><button class="copy-btn" type="button" data-copy-target="uv-install-command" aria-label="Copy persistent install and serve commands">Copy</button></div><pre tabindex="0" aria-label="Install and serve Umbod with uv"><code id="uv-install-command">uv tool install --python 3.14 \
+  'umbod=={{ release.sdkVersion }}'
+umbod local serve</code></pre></div>
+              <p class="step-note">If your shell can’t find <code>umbod</code> after installation, run <code>uv tool update-shell</code> and reopen your terminal.</p>
+            </li>
+          </ul>
+          <p class="install-note">Open the workspace URL printed at startup. Add the printed MCP URL to an agent on this computer and authorize the connection. Umbod picks a free port if 8000 or 8011 is busy. Press Ctrl+C to stop. Your data stays in <code>~/.umbod/local</code>.</p>
         </div>
 
         <div class="install-panel" id="cluster-install-panel">
@@ -102,6 +114,8 @@ kubectl --context kind-umbod create secret generic umbod-secrets \
           <div class="guide-links"><a class="text-link" href="/docs/self-host/install/">Full installation guide <span aria-hidden="true">↗</span></a><a class="text-link" href="/docs/reference/helm-values/">Helm values reference <span aria-hidden="true">↗</span></a></div>
           <div class="next-step"><span class="number">NEXT</span><div><h4>Connect a tool and test access.</h4><p>Set up a connector, publish its tools, and grant access to a group. Check that an agent can see the tools you allowed.</p><a class="text-link" href="/docs/use/connectors/">Connector setup <span aria-hidden="true">↗</span></a></div></div>
         </div>
+
+        <div class="guide-links"><a class="text-link" href="/docs/self-host/local/">Local mode guide <span aria-hidden="true">↗</span></a><a class="text-link" href="/docs/use/connect-agents/#in-local-mode">Connect a local agent <span aria-hidden="true">↗</span></a><a class="text-link" href="/docs/self-host/install/">Install for a team with Helm <span aria-hidden="true">↗</span></a></div>
 
         <p class="sr-only" id="copy-status" role="status" aria-live="polite"></p>
       </div>

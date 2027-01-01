@@ -1,21 +1,63 @@
 ---
-description: Try Umbod on your own computer with Python or Docker, or on a disposable Kubernetes cluster.
+description: Run a single-user Umbod workspace on your computer with Docker, pip, or uv.
 ---
 
 # Try it locally
 
-## Run the app locally
+Choose **one** way to start: [Docker](#run-one-docker-container), [pip](#install-with-pip), or [uv](#install-with-uv). You don't need a team account or Kubernetes.
 
-Once this version is published to PyPI, run in a fresh Python 3.14 virtual environment:
+Local mode trusts processes on your computer. Use a trusted workstation and never expose or forward the workspace or MCP port. For shared access, [install for a team with Helm](install.md).
+
+## Run one Docker container
+
+Use Docker Engine 28 or later, or Docker Desktop with an equivalent engine. Both host ports (8000 and 8011) must be free. This command pulls the nightly image from GitHub Container Registry and starts the single-user workspace, API, and MCP endpoint in Local mode. No source checkout, Compose, or separate database is needed.
 
 ```bash
-pip install 'umbod=={{ release.sdkVersion }}'
+docker run --rm --pull always --name umbod-local --stop-timeout 30 \
+  -p 127.0.0.1:8000:8000 \
+  -p 127.0.0.1:8011:8011 \
+  -v umbod-local:/data \
+  ghcr.io/computerlovetech/umbod:nightly
+```
+
+Open [the workspace](http://127.0.0.1:8000) and [connect your local agent](../use/connect-agents.md#in-local-mode) to `http://127.0.0.1:8011/mcp`. Use `127.0.0.1` rather than `localhost`.
+
+!!! warning "Local access only"
+    Local mode does not require team sign-in. Umbod listens on `0.0.0.0` inside the container; publishing ports on `127.0.0.1` limits host access but does not isolate Umbod from other containers. Run this only on a workstation where you trust local processes and container workloads. Do not use host networking, port forwarding, or a reverse proxy. Use [the team deployment](install.md) for shared access.
+
+Umbod runs in the foreground and shows its logs in your terminal. Press Ctrl+C to stop and remove the container. The `umbod-local` volume keeps your database, files, and generated root secret. Back up the volume before rerunning with a newer nightly image.
+
+## Run the app locally
+
+Use pip or uv with the exact app version below. An unpinned install can give you a placeholder. Older `umbod` releases contain the SDK, not the app. Start in a fresh environment rather than upgrading an SDK installation in place. If the pinned version is unavailable from your package index, [use Docker](#run-one-docker-container).
+
+### Install with pip
+
+You'll need Python 3.14 with venv and pip. In Bash or Zsh, start in a directory without an existing `.venv`:
+
+```bash
+python3.14 -m venv .venv
+source .venv/bin/activate
+python -m pip install 'umbod=={{ release.sdkVersion }}'
 umbod local serve
 ```
 
-Older `umbod` versions contain the SDK, not the app. If you reuse an environment that contains the old SDK, uninstall the old `umbod` package before installing the app; do not upgrade it in place.
+To restart in a new terminal, return to that directory, activate the environment and run `umbod local serve` again. [Open the workspace](#open-the-workspace).
 
-Open the workspace URL printed at startup. The **Local mode** workspace is for one user on this computer and does not require a team sign-in. The workspace and MCP endpoint listen on `127.0.0.1`. Do not expose either listener to the network or forward its port. Stop the app with Ctrl+C; local data is kept in `~/.umbod/local` unless you pass `--data-dir`.
+### Install with uv
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/). It can download Python 3.14 and installs the command in its own environment:
+
+```bash
+uv tool install --python 3.14 'umbod=={{ release.sdkVersion }}'
+umbod local serve
+```
+
+If your shell can't find `umbod` after installation, run `uv tool update-shell`, reopen your terminal and run `umbod local serve` again.
+
+### Open the workspace
+
+Open the workspace URL printed at startup. The **Local mode** workspace is for one user on this computer and does not require a team sign-in. The pip and uv installations share the same local data by default, separate from the Docker volume. The workspace and MCP endpoint listen on `127.0.0.1`. Do not expose either listener to the network or forward its port. Stop the app with Ctrl+C; local data is kept in `~/.umbod/local` unless you pass `--data-dir`.
 
 Umbod tries port `8000` for the workspace and API and `8011` for MCP. If either default is already in use, Umbod picks a free port for that listener and prints the actual URLs once both are ready. Use `--ui-port` or `--mcp-port` to require a specific port; Umbod reports an error if that port is unavailable.
 
@@ -44,25 +86,6 @@ Choose **Save connection** or, for settings alone, **Save settings**. Umbod save
 Before first publication you can save in stages, then choose **Publish** once setup is complete. For a published connector, even a credential rotation requires valid settings and every target to be configured. The previous configuration stays in use until approval succeeds. No publication step is needed. To [remove a binding](../use/connectors.md#remove-a-saved-http-destination), review removal separately.
 
 The link expires after 15 minutes. Closing it leaves the request pending; **Cancel setup** prevents later approval. If another edit changes the target, review the current configuration before requesting another link. Local mode trusts processes on your computer, so use it only on a trusted workstation.
-
-## Run one Docker container
-
-Use Docker Engine 28 or later, or Docker Desktop with an equivalent engine. This command pulls the nightly image from GitHub Container Registry and starts the single-user workspace, API, and MCP endpoint in Local mode. No source checkout, Compose, or separate database is needed.
-
-```bash
-docker run --rm --pull always --name umbod-local --stop-timeout 30 \
-  -p 127.0.0.1:8000:8000 \
-  -p 127.0.0.1:8011:8011 \
-  -v umbod-local:/data \
-  ghcr.io/computerlovetech/umbod:nightly
-```
-
-Open [the workspace](http://127.0.0.1:8000) and connect your local agent to `http://127.0.0.1:8011/mcp`. Use `127.0.0.1` rather than `localhost`.
-
-!!! warning "Local access only"
-    Local mode does not require team sign-in. Umbod listens on `0.0.0.0` inside the container; publishing ports on `127.0.0.1` limits host access but does not isolate Umbod from other containers. Run this only on a workstation where you trust local processes and container workloads. Do not use host networking, port forwarding, or a reverse proxy. Use [the team deployment](install.md) for shared access.
-
-Umbod runs in the foreground and shows its logs in your terminal. Press Ctrl+C to stop and remove the container. The named volume keeps your database, files, and generated root secret. Back up the volume before rerunning with a newer nightly image.
 
 ## Try it on Kubernetes instead
 

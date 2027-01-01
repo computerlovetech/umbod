@@ -101,7 +101,13 @@ async def _bearer(proxy: GoogleProvider, client_id: str) -> str:
 async def test_production_worker_requires_a_configured_approval_state_key(
     settings: AppConfig, telemetry: McpTelemetryDependencies,
 ) -> None:
-    settings.admin_authentication.environment = "production"
+    settings.runtime.profile = "production"
+    settings.runtime.auth = "google"
+    settings.admin_authentication.mode = "jwt"
+    settings.admin_authentication.jwks_url = "https://www.googleapis.com/oauth2/v3/certs"
+    settings.oidc.provider = "google"
+    settings.oidc.issuer_url = "https://accounts.google.com"
+    settings.oidc.audience = _UPSTREAM
     with pytest.raises(ValueError, match="approval state key is required"):
         async with application(settings, telemetry):
             pytest.fail("A production worker must not use a process-local key")

@@ -44,7 +44,6 @@ def local_api() -> Iterator[LocalApi]:
         connector_store={"type": "inmemory"},
         admin_authentication={
             "mode": "simulation",
-            "environment": "local",
             "simulated_user_id": "local-pat-user",
         },
         otlp_receiver=OtlpReceiverConfig(enabled=True),
@@ -100,7 +99,6 @@ def test_local_token_authenticates_collector_and_revocation_is_immediate(
         ("runtime", "profile", "production"),
         ("runtime", "auth", "oidc"),
         ("admin_authentication", "mode", "jwt"),
-        ("admin_authentication", "environment", "production"),
         ("admin_authentication", "simulated_user_id", " "),
     ],
 )

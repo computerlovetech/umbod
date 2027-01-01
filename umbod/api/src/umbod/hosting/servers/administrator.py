@@ -208,7 +208,7 @@ async def build_administrator_mcp(
 
     approval_state_key = settings.connector_security.approval_state_key
     if not approval_state_key:
-        if settings.admin_authentication.environment == "production":
+        if settings.runtime.profile != "local":
             raise ValueError("Connector approval state key is required in production")
         approval_state_key = secrets.token_urlsafe(48)
     mcp = FastMCP(

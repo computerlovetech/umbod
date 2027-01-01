@@ -257,17 +257,9 @@ class OperatorSettings(BaseSettings, PostgreSQLOperatorFields):
         default=False,
         validation_alias="UMBOD_MCP_AUTH_DEBUG_ENABLED",
     )
-    mcp_test_user_email: str = Field(
-        default=defaults.MCP_TEST_USER_EMAIL,
-        validation_alias="UMBOD_MCP_TEST_USER_EMAIL",
-    )
     mcp_test_bearer_token: str = Field(
         default=defaults.MCP_TEST_BEARER_TOKEN,
         validation_alias="UMBOD_MCP_TEST_BEARER_TOKEN",
-    )
-    mcp_test_user_group: str = Field(
-        default=defaults.MCP_TEST_USER_GROUP,
-        validation_alias="UMBOD_MCP_TEST_USER_GROUP",
     )
     mcp_administrator_hosting: Literal["shared", "separate"] = "separate"
     mcp_administrator_host: str = "127.0.0.1"

@@ -97,7 +97,7 @@ def _settings(*, administrator: bool) -> APISettings:
         rest={"metrics_enabled": False},
         endpoints={"site_base_url": _ORIGIN},
         admin_authentication={
-            "mode": "simulation", "environment": "local", "simulated_admin": administrator,
+            "mode": "simulation", "simulated_admin": administrator,
             "simulated_user_id": "workspace-administrator",
         },
     )

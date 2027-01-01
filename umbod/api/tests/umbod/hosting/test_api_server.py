@@ -213,7 +213,7 @@ def test_configured_frontend_preserves_api_authentication_and_collector_isolatio
         },
         "filesystem": {"preview_max_bytes": 1234},
         "admin_authentication": {
-            "mode": "jwt", "environment": "production", "jwt_header_name": "X-Auth-Request-Access-Token",
+            "mode": "jwt", "jwt_header_name": "X-Auth-Request-Access-Token",
             "jwks_url": "https://auth.example.org/jwks",
         },
         "oidc": {"issuer_url": "https://auth.example.org/", "audience": "umbod-api"},

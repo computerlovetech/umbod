@@ -63,9 +63,10 @@ class ActivityApi:
 @pytest.fixture
 def settings() -> AppConfig:
     return AppConfig(
+        runtime={"profile": "production", "auth": "auth0"},
         rest={"metrics_enabled": False},
         connector_store={"type": "inmemory"},
-        admin_authentication={"mode": "jwt", "environment": "production", "jwks_url": ISSUER + "jwks"},
+        admin_authentication={"mode": "jwt", "jwks_url": ISSUER + "jwks"},
         oidc={"issuer_url": ISSUER, "audience": "api"},
     )
 

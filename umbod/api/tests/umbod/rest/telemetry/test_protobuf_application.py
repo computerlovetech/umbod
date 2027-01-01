@@ -31,7 +31,7 @@ async def test_standalone_collector_retains_protobuf_logs_across_application_rec
         runtime=RuntimeConfig(profile="production", auth="auth0"),
         connector_store={"type": "inmemory"},
         admin_authentication={
-            "mode": "jwt", "environment": "production", "jwks_url": "https://issuer.example.test/jwks",
+            "mode": "jwt", "jwks_url": "https://issuer.example.test/jwks",
         },
         oidc={"issuer_url": "https://issuer.example.test/", "audience": "api"},
         otlp_receiver=OtlpReceiverConfig(enabled=True),

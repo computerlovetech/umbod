@@ -48,6 +48,9 @@ from umbod.mcp.context import PublicAppConfig, PublicAppRuntimeContext
 from umbod.mcp.public_app import build_starlette_app, create_runtime_context
 from umbod.mcp.settings import MCPAppSettings, MCPSettings
 CONNECTOR_ID = 'scope-test'
+LOCAL_GROUP = 'test'
+APPROVAL_GROUP = 'approval-reviewers'
+ISOLATION_GROUP = 'isolated-searchers'
 PUBLIC_PATH = '/mcp/proxies/scope-test'
 DOWNSTREAM_TOOL_NAMES = ('search_tools', 'execute_code')
 
@@ -97,7 +100,7 @@ async def test_proxy_request_scope_does_not_leak_into_direct_root_tools_list(
     if other_deferred:
         await seed_provider_exposure(persistence_runtime.database, {
             "internal:agent-behaviour": ProviderExposure(groups={
-                group: Exposure(mode="deferred") for group in ("test", "umbod-admins")
+                group: Exposure(mode="deferred") for group in (LOCAL_GROUP, "umbod-admins")
             }),
         })
     diagnostics = create_agent_behaviour_service(persistence_runtime.database)
@@ -112,10 +115,9 @@ async def test_proxy_request_scope_does_not_leak_into_direct_root_tools_list(
     app = await build_starlette_app(context)
     transport = httpx2.ASGITransport(app=app)
     async with app.router.lifespan_context(app):
-        for group in ('test', settings.mcp.test_user_group):
-            context.group_permission_runtime_state.grant_connector(group, CONNECTOR_ID)
-            for name in DOWNSTREAM_TOOL_NAMES:
-                context.group_permission_runtime_state.grant_tool(group, CONNECTOR_ID, name)
+        context.group_permission_runtime_state.grant_connector(LOCAL_GROUP, CONNECTOR_ID)
+        for name in DOWNSTREAM_TOOL_NAMES:
+            context.group_permission_runtime_state.grant_tool(LOCAL_GROUP, CONNECTOR_ID, name)
         token = await local_session(app, settings.endpoints.mcp_base_url)
         async with httpx2.AsyncClient(transport=transport, base_url='http://test', headers={'Authorization': f'Bearer {token}'}) as client:
             await initialize_session(client, PUBLIC_PATH)
@@ -260,8 +262,8 @@ async def downstream_approval_harness() -> AsyncIterator[DownstreamApprovalHarne
     ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
     context = await create_runtime_context(config, downstream_client_factory=InMemoryServerClientFactory(downstream), ciphers=ciphers)
     harness = DownstreamApprovalHarness(context, mutation, recorder)
-    await _grant_search(context, settings.mcp.test_user_group)
-    token = auth_context_var.set(AuthenticatedUser(AccessToken(token=settings.mcp.test_bearer_token, client_id='acceptance-user', scopes=[], claims={'sub': 'acceptance-user', 'groups': [settings.mcp.test_user_group]})))
+    await _grant_search(context, APPROVAL_GROUP)
+    token = auth_context_var.set(AuthenticatedUser(AccessToken(token=settings.mcp.test_bearer_token, client_id='acceptance-user', scopes=[], claims={'sub': 'acceptance-user', 'groups': [APPROVAL_GROUP]})))
     yield harness
     auth_context_var.reset(token)
 
@@ -306,8 +308,8 @@ async def test_separate_runtime_contexts_keep_injected_execution_factories_isola
             ciphers = ConnectorCiphers.from_settings(config.settings.connector_security)
             context = await create_runtime_context(config, downstream_client_factory=InMemoryServerClientFactory(downstream), ciphers=ciphers)
             contexts.append(context)
-            await _grant_search(context, settings.mcp.test_user_group)
-        token = auth_context_var.set(AuthenticatedUser(AccessToken(token=settings.mcp.test_bearer_token, client_id='isolation-user', scopes=[], claims={'sub': 'isolation-user', 'groups': [settings.mcp.test_user_group]})))
+            await _grant_search(context, ISOLATION_GROUP)
+        token = auth_context_var.set(AuthenticatedUser(AccessToken(token=settings.mcp.test_bearer_token, client_id='isolation-user', scopes=[], claims={'sub': 'isolation-user', 'groups': [ISOLATION_GROUP]})))
         try:
             for context, expected_counts in ((contexts[0], (1, 0)), (contexts[1], (1, 1)), (contexts[0], (2, 1))):
                 async with Client(context.mcp) as client:

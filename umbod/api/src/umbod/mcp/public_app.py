@@ -263,7 +263,7 @@ async def build_mcp_with_events(
     middleware: list[Middleware] = [McpCapabilityCompletionMiddleware(signals.capability_completed, McpAuditIdentityAdapter(), PublishingSignalFailureHandler(telemetry.application_failures), time.monotonic, time.time_ns), McpResponseMetadataMiddleware(), McpProtocolMetricsMiddleware(metrics_recorder, time.monotonic, telemetry.application_failures), McpAuditMiddleware(recorder=audit_recorder, identity_source=McpAuditIdentityAdapter(), exposure_mode="provider", sensitive_tool_names=reserved_builtin_names, administrator_tools_enabled=administrator_tools_enabled)]
     approval_state_key = settings.connector_security.approval_state_key
     if not approval_state_key:
-        if settings.admin_authentication.environment == 'production':
+        if settings.runtime.profile != 'local':
             raise ValueError('Connector approval state key is required in production')
         approval_state_key = secrets.token_urlsafe(48)
     mcp = FastMCP(name=settings.runtime.app_name, version=UMBOD_RELEASE, auth=auth_provider, middleware=middleware, lifespan=lifespan, request_state_security=RequestStateSecurity(keys=[approval_state_key], ttl=300.0, audience=f'{settings.runtime.app_name}:connector-approval'))
@@ -323,7 +323,7 @@ async def build_mcp_with_events(
     mcp.add_extension(PublishedSkillsExtension(skills, caller_snapshots))
     register_configured_agent_behaviour(
         mcp, tools.observed(publisher), persistence_runtime.database,
-        allow_local=settings.admin_authentication.environment != 'production',
+        allow_local=settings.runtime.profile == 'local',
         reporting_enabled_by_default=local_mcp_simulation_enabled(settings),
     )
     capability_authority = PersistedCapabilityAuthority(

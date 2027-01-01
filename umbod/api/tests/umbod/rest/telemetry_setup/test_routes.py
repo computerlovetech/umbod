@@ -69,7 +69,6 @@ def test_setup_unavailability_is_explicit_without_header_fallback(
         ("runtime", "profile", "production"),
         ("runtime", "auth", "oidc"),
         ("admin_authentication", "mode", "jwt"),
-        ("admin_authentication", "environment", "production"),
         ("admin_authentication", "simulated_user_id", " "),
     ],
 )
@@ -87,7 +86,8 @@ def test_setup_accepts_verified_nonadministrator_and_denies_missing_or_forged_lo
     signing_key: rsa.RSAPrivateKey,
 ) -> None:
     settings.admin_authentication.mode = "jwt"
-    settings.admin_authentication.environment = "production"
+    settings.runtime.profile = "production"
+    settings.runtime.auth = "auth0"
     settings.admin_authentication.jwks_url = ISSUER + "jwks"
     settings.oidc.issuer_url = ISSUER
     settings.oidc.audience = "api"

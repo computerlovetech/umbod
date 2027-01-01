@@ -110,7 +110,6 @@ def client(
         cors={"origins": [_WORKSPACE_ORIGIN]},
         admin_authentication={
             "mode": "jwt",
-            "environment": "production",
             "jwks_url": f"{_ISSUER}jwks",
         },
         oidc={"issuer_url": _ISSUER, "audience": _AUDIENCE},

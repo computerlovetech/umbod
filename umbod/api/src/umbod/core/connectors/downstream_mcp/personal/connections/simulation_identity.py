@@ -7,7 +7,6 @@ def local_personal_identity_enabled(policy: PersonalIdentityPolicy) -> bool:
         policy.runtime_profile == "local"
         and policy.runtime_auth == "simulation"
         and policy.authentication_mode == "simulation"
-        and policy.authentication_environment == "local"
         and policy.enabled
         and namespace == namespace.strip()
         and namespace.startswith("test:")

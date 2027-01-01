@@ -24,8 +24,8 @@ Record each result against the final candidate SHA. Re-run checks invalidated by
 | Shared analysis | `umbod` | `uv run semgrep scan --config ../.semgrep.yml --config ../.semgrep/production-design.yml --config ../.semgrep/test-correctness.yml --no-rewrite-rule-ids .`; apply repository remediation rules, never report findings as a clean scan |
 | API/MCP changes | Repository root | `bash umbod/tests/kind-runtime/run.sh`; inspect failing assertions and pod diagnostics |
 | Helm changes | Repository root | `umbod/deploy/helm/umbod/scripts/validate.sh` and `bash umbod/deploy/helm/umbod/scripts/kind-install-test.sh`; applicable negative schema checks |
-| UI changes | `umbod` | Required Docker Compose setup and browser verification at `http://localhost:3010` from `AGENTS.md` |
-| README changes | Repository root | All three source checks under `skills/development/write-module-readme/scripts/`, using that skill's requirements and the absolute repository root |
+| UI changes | `umbod` | Follow `AGENTS.md` for Local Compose preflight and browser verification at `http://127.0.0.1:8000` |
+| README changes | Repository root | All four source checks and bundled tests under `skills/development/write-module-readme/scripts/`, using that skill's requirements and the absolute repository root |
 
 Run the complete unit/build checks above for release preparation. Runtime/Helm/UI/README additions apply to the changed area; explain any skip. CI evidence may satisfy a check only when the exact candidate and required job actually ran successfully. A green CI workflow with a path-filtered Kind skip does not establish runtime verification when runtime changes require it.
 

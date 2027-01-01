@@ -45,7 +45,6 @@ class PersonalIdentityPolicy(_PersonalIdentityModel):
     enabled: StrictBool
     identity_namespace: str
     authentication_mode: str
-    authentication_environment: str
     runtime_profile: str
     runtime_auth: str
     provider: str

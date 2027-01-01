@@ -61,7 +61,7 @@ def settings() -> APISettings:
         runtime={"profile": "local", "auth": "simulation"},
         endpoints={"site_base_url": _ORIGIN},
         admin_authentication={
-            "mode": "simulation", "environment": "local", "simulated_admin": True,
+            "mode": "simulation", "simulated_admin": True,
             "simulated_user_id": "workspace-administrator",
         },
         personal_connections={"enabled": True, "identity_namespace": "test:catalogue"},

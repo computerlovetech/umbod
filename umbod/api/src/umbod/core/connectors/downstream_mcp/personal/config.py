@@ -35,27 +35,21 @@ class PersonalConnectionsConfig(ConfigModel):
             )
         if authentication.mode == "disabled" or mcp.auth_mode == "none":
             raise ValueError("Personal connections require REST and MCP authentication")
-        production = (
-            runtime.profile == "production"
-            or authentication.environment == "production"
-        )
-        insecure = (
+        if runtime.profile == "production" and (
             runtime.auth == "simulation"
-            or authentication.environment == "local"
             or authentication.mode == "simulation"
             or mcp.auth_mode == "single_test_user"
-        )
-        if production and insecure:
+        ):
             raise ValueError(
                 "Production personal connections require real JWT and MCP OIDC authentication"
             )
-        if insecure:
+        if runtime.profile == "local":
             if (
                 not namespace.startswith("test:")
                 or not namespace.removeprefix("test:").strip()
             ):
                 raise ValueError(
-                    "Simulated personal connections require a test: identity namespace"
+                    "Local personal connections require a test: identity namespace"
                 )
             return
         if authentication.mode != "jwt" or mcp.auth_mode != "oidc":

@@ -20,7 +20,6 @@ class CorsConfig(ConfigModel):
 
 
 class AdminAuthConfig(ConfigModel):
-    environment: Literal["local", "production"] = "local"
     mode: Literal["disabled", "jwt", "simulation"] = "simulation"
     jwt_header_name: str = defaults.ADMIN_JWT_HEADER_NAME
     jwks_url: str = ""
@@ -33,14 +32,8 @@ class AdminAuthConfig(ConfigModel):
     debug_enabled: bool = False
 
     def validate_runtime_authentication(self, runtime: RuntimeConfig) -> None:
-        if runtime.profile == "production" and (
-            runtime.auth not in OIDC_AUTH_RECIPES
-            or self.mode != "jwt"
-            or self.environment != "production"
-        ):
+        if runtime.profile == "production" and (runtime.auth not in OIDC_AUTH_RECIPES or self.mode != "jwt"):
             raise ValueError("Production REST requires real sign-in and production JWT authentication")
-        if self.environment == "production" and self.mode != "jwt":
-            raise ValueError("Production REST requires production JWT authentication")
 
 
 class UserProfileConfig(ConfigModel):
@@ -66,11 +59,13 @@ class UserProfileConfig(ConfigModel):
             raise ValueError("User profile claim mappings must not be blank")
         return value
 
-    def validate_authentication(self, authentication: AdminAuthConfig, oidc: OidcConfig) -> None:
+    def validate_authentication(
+        self, runtime: RuntimeConfig, authentication: AdminAuthConfig, oidc: OidcConfig,
+    ) -> None:
         if self.jwt_header_name.lower() == authentication.jwt_header_name.lower():
             raise ValueError("User profile and access JWT headers must be distinct")
         if self.mode == "id_token":
-            if authentication.mode != "jwt" or authentication.environment != "production":
+            if authentication.mode != "jwt" or runtime.profile != "production":
                 raise ValueError("ID-token profiles require real production JWT authentication")
             if not all(value.strip() for value in (oidc.issuer_url, oidc.client_id, authentication.jwks_url)):
                 raise ValueError("ID-token profiles require OIDC issuer, client ID and admin JWKS URL")

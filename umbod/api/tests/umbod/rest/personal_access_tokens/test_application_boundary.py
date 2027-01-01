@@ -36,12 +36,12 @@ def api(
     assert cache is not None
     cache.put({"keys": [key]})
     settings = AppConfig(
+        runtime={"profile": "production", "auth": "auth0"},
         rest={"metrics_enabled": False},
         connector_store={"type": "inmemory"},
         endpoints={"site_base_url": SITE},
         admin_authentication={
             "mode": "jwt",
-            "environment": "production",
             "jwks_url": ISSUER + "jwks",
         },
         oidc={"issuer_url": ISSUER, "audience": "api"},

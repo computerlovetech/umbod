@@ -145,7 +145,6 @@ def _build_admin_auth(operator: OperatorSettings, auth_recipe: str) -> AdminAuth
         else "jwt"
     )
     return AdminAuthConfig(
-        environment=operator.profile,
         mode=mode,
         jwt_header_name=operator.admin_jwt_header_name,
         jwks_url=_derived_jwks_url(operator, auth_recipe),
@@ -186,9 +185,7 @@ def _build_mcp(operator: OperatorSettings, auth_recipe: str) -> McpConfig:
             if auth_recipe == "simulation"
             else "oidc"
         ),
-        test_user_email=operator.mcp_test_user_email,
         test_bearer_token=operator.mcp_test_bearer_token if auth_recipe == "simulation" else "",
-        test_user_group=operator.mcp_test_user_group,
         permission_group_claim=_mcp_permission_claim(operator, auth_recipe),
         auth_debug_enabled=operator.mcp_auth_debug_enabled,
     )

@@ -40,7 +40,7 @@ def test_explicit_local_identity_selects_local_filesystem_issuer(issuer: str) ->
     ("runtime", {"profile": "production"}),
     ("runtime", {"auth": "auth0"}),
     ("admin_authentication", {"mode": "jwt"}),
-    ("admin_authentication", {"environment": "production"}),
+    ("admin_authentication", {"simulated_user_id": " padded "}),
     ("admin_authentication", {"simulated_user_id": " \t"}),
 ])
 def test_nonlocal_identity_preserves_exact_configured_filesystem_issuer(

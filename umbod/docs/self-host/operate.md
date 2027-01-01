@@ -8,7 +8,7 @@ Day-two tasks for a self-hosted installation. Commands assume the `umbod` namesp
 
 ## Configure MCP tool discovery
 
-Set the [tool exposure](../use/connectors.md#choose-how-agents-find-tools) default with `UMBOD_TOOL_EXPOSURE_DEFAULT_MODE` for both API and MCP processes. Docker Compose reads this variable from the environment or `.env`. In Helm, set `config.toolExposure.defaultMode`. Choose `direct` (default), `deferred` or `code_mode`, then redeploy both services.
+Set the [tool exposure](../use/connectors.md#choose-how-agents-find-tools) default in Helm with `config.toolExposure.defaultMode`. Choose `direct` (default), `deferred` or `code_mode`, then redeploy both services.
 
 This setting replaces previous per-provider defaults for built-in tools and connectors. Explicit group, user and agent overrides are preserved. Edit them under **Access → Permissions → Tool exposure** without restarting. Connectors with file upload tools always use Direct.
 
@@ -41,7 +41,7 @@ Each job has 5 seconds by default. Raise `UMBOD_CLEANUP_JOB_TIMEOUT_SECONDS` (up
 
 ## Back up and upgrade
 
-Umbod keeps its state in two places. Back them up together, because one is useless without the other:
+Back up the database and files together. Securely retain the matching `UMBOD_ROOT_SECRET` separately; without it, saved connector credentials cannot be decrypted.
 
 | State | Where |
 | --- | --- |
@@ -132,7 +132,7 @@ OAuth sign-ins get ordinary group permissions only from saved mappings. After de
 
 Umbod uses the configured OAuth issuer and `UMBOD_MCP_PERMISSION_CLAIM` for all mappings. Review saved mappings before changing either setting. Administrator membership is configured separately and does not depend on mappings. The Google MCP adapter does not currently expose the upstream issuer, so ordinary group mappings do not apply to those sign-ins.
 
-Saved changes take effect on subsequent REST and MCP requests without a restart. Removing the last pair keeps an empty override. To delete the override, choose **Reset to built-in default**, check the pairs and approve. Both leave ordinary OAuth users without mapped access. The API and MCP workers must share the same application database, as they do in the standard Helm and Compose installations.
+Saved changes take effect on subsequent REST and MCP requests without a restart. Removing the last pair keeps an empty override. To delete the override, choose **Reset to built-in default**, check the pairs and approve. Both leave ordinary OAuth users without mapped access. The API and MCP workers must share the same application database, as they do in the standard Helm installation.
 
 ## Grant access to one user
 

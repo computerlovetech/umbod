@@ -24,7 +24,7 @@ description: Kubernetes workloads, private listeners, networking, storage, and c
 
 **Read when working with:** Automated chart validation or rendered-resource invariants.
 
-- [Administrator MCP deployment](../../../docs/self-host/operate.md#administrator-mcp) — Private separate hosting by default, shared opt-in, environment settings, and Compose configuration.
+- [Administrator MCP deployment](../../../docs/self-host/operate.md#administrator-mcp) — Forward the private listener or configure shared hosting and callback URLs with Helm.
 - [Administrator listener Service](templates/mcp-administrator.yaml) — Private ClusterIP networking enabled only for separate, enabled administrator hosting.
 - [Administrator render validation](scripts/validate-mcp-administrator.py) — Hosting matrix, MCP ownership, ingress exclusion, and negative settings checks.
 - [Collector resources](templates/telemetry.yaml) — Optional private OTLP Service targeting the API container's collector listener.
@@ -37,7 +37,7 @@ Canonical `umbod-v` tag pushes publish the SDK and standalone app, then all thre
 
 ## Deployment model
 
-This chart deploys Umbod for development and evaluation. It runs API and MCP together in each Pod of a `Recreate` Deployment. Both containers share the same application database and data directory at `/app/data`. The frontend runs in a separate Deployment.
+Use this chart for integration environments and [Production installations](../../../docs/self-host/install.md). It runs API and MCP together in each Pod of a `Recreate` Deployment. Both containers share the same application database and data directory at `/app/data`. The frontend runs in a separate Deployment.
 
 ## Storage limitation
 

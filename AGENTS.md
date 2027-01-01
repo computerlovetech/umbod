@@ -57,7 +57,8 @@ After API or frontend changes, use [check-maintainability](skills/development/ch
 
 ### Frontend UI
 
-- From `umbod/`, run `docker compose build` and `docker compose up -d`, then verify UI changes with `agent_browser` at `http://localhost:3010` (not `file://`).
+- From `umbod/`, follow the [Local checkout preflight](umbod/README.md#run-local-mode-from-this-checkout). If port `8000` or `8011` is occupied or another project could be affected, stop and report the conflict. Do not stop or replace existing workloads.
+- Run `docker compose up --build -d` for Local UI checks only. Verify with `agent_browser` at `http://127.0.0.1:8000` (not `file://`). Use the Kind/Helm runtime suite for integration.
 - After a rebuild, prefer separate `open`, `snapshot`, and `screenshot` calls over the `qa` preset.
 
 ### Helm chart

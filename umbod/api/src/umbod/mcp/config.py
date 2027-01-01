@@ -40,8 +40,6 @@ class McpConfig(ConfigModel):
         default=defaults.MCP_DOWNSTREAM_DISCOVERY_MAXIMUM_BACKOFF_SECONDS, gt=0
     )
     auth_mode: Literal["none", "oidc", "single_test_user"] = "single_test_user"
-    test_user_email: str = defaults.MCP_TEST_USER_EMAIL
     test_bearer_token: str = defaults.MCP_TEST_BEARER_TOKEN
-    test_user_group: str = defaults.MCP_TEST_USER_GROUP
     permission_group_claim: str = defaults.PERMISSION_GROUP_CLAIM
     auth_debug_enabled: bool = False

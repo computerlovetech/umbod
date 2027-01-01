@@ -14,7 +14,6 @@ def personal_identity_policy_from_app_config(settings: AppConfig) -> PersonalIde
         enabled=settings.personal_connections.enabled,
         identity_namespace=settings.personal_connections.identity_namespace,
         authentication_mode=settings.admin_authentication.mode,
-        authentication_environment=settings.admin_authentication.environment,
         runtime_profile=settings.runtime.profile,
         runtime_auth=settings.runtime.auth,
         provider=settings.oidc.provider,

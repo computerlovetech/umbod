@@ -19,6 +19,7 @@ from umbod.rest.authentication.middleware import (
 )
 from umbod.rest.authentication.verifiers import (
     ProductionJwksJwtVerifier,
+    RejectingJwtVerifier,
     SemanticJwtVerifier,
     SimulatedJwtVerifier,
 )
@@ -26,8 +27,7 @@ from umbod.rest.authentication.verifiers import (
 
 @dataclass(frozen=True)
 class AdminAuthenticationSettings:
-    mode: Literal["jwt", "simulation"] = "jwt"
-    environment: Literal["local", "production"] = "local"
+    mode: Literal["disabled", "jwt", "simulation"] = "jwt"
     jwks_url: str = "https://identity.example.com/.well-known/jwks.json"
     membership_claim: str = "groups"
     required_membership: str = "admins"
@@ -188,17 +188,35 @@ def test_jwt_verifier_factory_uses_simulated_verifier_for_simulation() -> None:
     assert isinstance(verifier, SimulatedJwtVerifier)
 
 
-def test_jwt_verifier_factory_uses_semantic_verifier_outside_production() -> None:
-    settings = APISettings(AdminAuthenticationSettings(mode="jwt", environment="local"))
+def test_jwt_verifier_factory_uses_semantic_verifier_for_local_simulation() -> None:
+    settings = APISettings(AdminAuthenticationSettings(mode="jwt"))
 
     verifier = JwtVerifierFactory().create(settings)
 
     assert isinstance(verifier, SemanticJwtVerifier)
 
 
-def test_jwt_verifier_factory_uses_jwks_verifier_in_production() -> None:
-    settings = APISettings(AdminAuthenticationSettings(mode="jwt", environment="production"))
+@pytest.mark.parametrize("profile", ["local", "production"])
+def test_jwt_verifier_factory_uses_jwks_verifier_for_oidc(profile: str) -> None:
+    settings = APISettings(AdminAuthenticationSettings(), runtime=RuntimeConfig(profile=profile, auth="auth0"))
 
     verifier = JwtVerifierFactory().create(settings)
 
     assert isinstance(verifier, ProductionJwksJwtVerifier)
+
+
+@pytest.mark.parametrize(("auth", "mode", "oidc", "jwks_url"), [
+    ("simulation", "disabled", OidcSettings(), "https://identity.example.com/jwks"),
+    ("auth0", "simulation", OidcSettings(), "https://identity.example.com/jwks"),
+    ("auth0", "jwt", OidcSettings(), " "),
+    ("auth0", "jwt", OidcSettings(issuer_url=""), "https://identity.example.com/jwks"),
+    ("auth0", "jwt", OidcSettings(audience=""), "https://identity.example.com/jwks"),
+])
+def test_local_verifier_rejects_unsupported_or_incomplete_settings(
+    auth: str, mode: Literal["disabled", "jwt", "simulation"], oidc: OidcSettings, jwks_url: str,
+) -> None:
+    settings = APISettings(
+        AdminAuthenticationSettings(mode=mode, jwks_url=jwks_url), oidc, RuntimeConfig(profile="local", auth=auth),
+    )
+
+    assert isinstance(JwtVerifierFactory().create(settings), RejectingJwtVerifier)

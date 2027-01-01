@@ -57,7 +57,7 @@ def settings() -> AppConfig:
         connector_store={"type": "inmemory"},
         runtime={"profile": "local", "auth": "simulation"},
         admin_authentication={
-            "mode": "jwt", "environment": "local", "simulated_admin": True,
+            "mode": "jwt", "simulated_admin": True,
             "jwt_header_name": ACCESS_HEADER, "membership_claim": ADMIN_CLAIM,
             "required_membership": ADMIN_MEMBERSHIP,
         },

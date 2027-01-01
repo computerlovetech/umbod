@@ -77,17 +77,30 @@ test('production build preserves routes, metadata, shared navigation and release
       assert.ok(html.includes(`--version ${release.chartVersion}`));
       assert.ok(html.includes(`${release.chartVersion} chart`));
       assert.match(html, /role="tablist" aria-label="Installation method" hidden>/);
-      for (const [id, label] of [['local-install-panel', 'Local (PyPI)'], ['docker-install-panel', 'Docker'], ['cluster-install-panel', 'Kubernetes']]) {
+      const commands = new Map();
+      for (const label of ['Docker', 'pip', 'uv']) {
+        const id = label.toLowerCase() + '-install-panel';
         assert.ok(html.includes(`aria-controls="${id}">${label}</button>`));
-        assert.ok(html.includes(`<div class="install-panel" id="${id}">`), `${label} must be readable without JavaScript`);
+        const panel = html.split(`<div class="install-panel" id="${id}">`)[1]?.split('</ul>')[0];
+        assert.ok(panel, `${label} must be readable without JavaScript`);
+        const blocks = [...panel.matchAll(/<pre\b[^>]*><code id="([^"]+)">([\s\S]*?)<\/code><\/pre>/g)];
+        assert.equal(blocks.length, 1);
+        const [, target, command] = blocks[0];
+        assert.ok(panel.includes(`data-copy-target="${target}"`));
+        commands.set(label, command.replace(/\\\n[ \t]*/g, '').trim());
       }
-      assert.ok(html.includes(`uvx --python 3.14 \\\n  'umbod==${release.sdkVersion}' local serve`));
-      assert.ok(html.includes(`uv tool install --python 3.14 \\\n  'umbod==${release.sdkVersion}'\numbod local serve`));
-      const dockerPanel = html.match(/<div class="install-panel" id="docker-install-panel">([\s\S]*?)(?=<div class="install-panel" id="cluster-install-panel">)/)?.[1];
-      assert.ok(dockerPanel);
-      const commands = [...dockerPanel.matchAll(/<pre\b[^>]*><code\b[^>]*>([\s\S]*?)<\/code><\/pre>/g)];
-      assert.equal(commands.length, 1);
-      const dockerRun = commands[0][1].replace(/\\\n[ \t]*/g, '').trim();
+      const pin = `'umbod==${release.sdkVersion}'`;
+      assert.equal(commands.get('pip'), [
+        'python3.14 -m venv .venv',
+        'source .venv/bin/activate',
+        `python -m pip install ${pin}`,
+        'umbod local serve',
+      ].join('\n'));
+      assert.equal(commands.get('uv'), `uv tool install --python 3.14 ${pin}\numbod local serve`);
+      assert.match(html, /uv tool update-shell/);
+      assert.match(html, /href="\/docs\/self-host\/local\/"/);
+      assert.match(html, /href="\/docs\/use\/connect-agents\/#in-local-mode"/);
+      const dockerRun = commands.get('Docker');
       assert.equal(dockerRun, [
         'docker run --rm --pull always --name umbod-local --stop-timeout 30',
         '-p 127.0.0.1:8000:8000',
@@ -95,7 +108,10 @@ test('production build preserves routes, metadata, shared navigation and release
         '-v umbod-local:/data',
         'ghcr.io/computerlovetech/umbod:nightly',
       ].join(' '));
-      assert.match(html, /kind create cluster/);
+      assert.ok(html.includes('aria-controls="cluster-install-panel">Helm</button>'));
+      const helm = html.split('<div class="install-panel" id="cluster-install-panel">')[1]?.split('</ol>')[0];
+      assert.match(helm, /kind create cluster/);
+      assert.match(helm, /helm upgrade --install umbod/);
       for (const [, fragment] of html.matchAll(/href="#([^"]+)"/g)) assert.ok(html.includes(`id="${fragment}"`), `missing anchor ${fragment}`);
     }
     assert.match(pages[0], /Set up your<br><span>MCP servers once\.<\/span>/);

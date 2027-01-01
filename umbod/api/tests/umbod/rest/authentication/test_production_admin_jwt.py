@@ -69,7 +69,7 @@ def client(
     settings = APISettings(
         runtime={"profile": "production", "auth": "auth0"},
         rest={"metrics_enabled": False},
-        admin_authentication={"mode": "jwt", "environment": "production", "jwt_header_name": "X-Auth-Request-Access-Token", "jwks_url": "https://identity.example.com/jwks"},
+        admin_authentication={"mode": "jwt", "jwt_header_name": "X-Auth-Request-Access-Token", "jwks_url": "https://identity.example.com/jwks"},
         oidc={"issuer_url": "https://identity.example.com/", "audience": "umbod-api"},
     )
     app = create_app(settings)
@@ -280,7 +280,11 @@ def test_forwarded_access_token_takes_precedence_over_wrong_audience_id_token(
 def test_production_admin_configuration_requires_issuer_and_audience(
     issuer: str, audience: str
 ) -> None:
-    settings = APISettings(admin_authentication={"mode": "jwt", "environment": "production"}, oidc={"issuer_url": issuer, "audience": audience})
+    settings = APISettings(
+        runtime={"profile": "production", "auth": "auth0"},
+        admin_authentication={"mode": "jwt", "jwks_url": "https://identity.example.com/jwks"},
+        oidc={"issuer_url": issuer, "audience": audience},
+    )
     with pytest.raises(ValueError, match="issuer and audience"):
         create_app(settings)
 

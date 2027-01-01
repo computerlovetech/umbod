@@ -57,7 +57,6 @@ def _summary_view(data: dict[str, Any]) -> dict[str, Any]:
         "endpoints": data["endpoints"],
         "connector_store": {"type": data["connector_store"]["type"]},
         "admin_authentication": {
-            "environment": data["admin_authentication"]["environment"],
             "mode": data["admin_authentication"]["mode"],
             "required_membership": data["admin_authentication"]["required_membership"],
         },

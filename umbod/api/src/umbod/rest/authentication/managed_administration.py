@@ -48,7 +48,6 @@ def get_managed_administrator(
         caller.authentication is AuthenticationProvenance.LOCAL_SEMANTIC
         and local_simulation_runtime(config.runtime)
         and authentication.mode == "jwt"
-        and authentication.environment == "local"
     ):
         return ManagedAdministrator(administrator, can_edit_opt_ins=False)
     raise HTTPException(status_code=401, detail="Unauthorized")

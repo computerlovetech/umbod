@@ -23,7 +23,6 @@ def local_simulation_identity_enabled(settings: AppConfig) -> bool:
     return (
         local_simulation_runtime(settings.runtime)
         and settings.admin_authentication.mode == "simulation"
-        and settings.admin_authentication.environment == "local"
         and bool(settings.admin_authentication.simulated_user_id)
         and settings.admin_authentication.simulated_user_id == settings.admin_authentication.simulated_user_id.strip()
     )

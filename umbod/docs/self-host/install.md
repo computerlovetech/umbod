@@ -4,7 +4,7 @@ description: Install Umbod on a shared Kubernetes cluster with OIDC sign-in, HTT
 
 # Install for a team
 
-Install Umbod on a Kubernetes cluster with your identity provider, HTTPS, and persistent storage. To try it first, [run it locally](local.md).
+Use Helm on Kubernetes for shared access. Both Standalone and Cluster support the Production profile with your identity provider, HTTPS, and persistent storage. To try it first, [run it locally](local.md).
 
 !!! warning "Early beta"
     The chart defaults to one core replica in both modes. Standalone requires exactly one replica. Multiple replicas are restricted to isolated cluster tests with the local profile and ingress disabled. Cluster mode requires external PostgreSQL and S3-compatible file storage but does not enable high availability.
@@ -20,6 +20,8 @@ Install Umbod on a Kubernetes cluster with your identity provider, HTTPS, and pe
 | A sign-in gateway | For example [oauth2-proxy](https://oauth2-proxy.github.io/oauth2-proxy/). The chart does not install one. See [step 3](#3-put-a-sign-in-gateway-in-front) |
 
 ## 1. Create the secret
+
+The command below generates a root secret **only for a new store**. If [migrating from split Compose](standalone.md), securely provision the original matching root secret instead.
 
 ```bash
 kubectl create namespace umbod
@@ -130,8 +132,6 @@ Leave these routes open, without gateway sign-in. Umbod authenticates them itsel
 | `PUT /api/filesystem/uploads/{upload_id}/transfer` | File uploads from agents |
 
 Do not add path rewrites to the ingress, and never expose `/v1/*` or ports `8001`, `8012`, `8013`, and `4318`.
-
-For Compose, review the [Production routing and upgrade settings](standalone.md#production-routing-and-upgrades) before enabling the oauth2-proxy and Traefik setup in [`docker-compose.yml`](https://github.com/computerlovetech/umbod/blob/main/umbod/docker-compose.yml) in the repository.
 
 ## 4. Install
 

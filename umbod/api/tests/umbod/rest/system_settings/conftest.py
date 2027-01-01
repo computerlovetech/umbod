@@ -36,7 +36,6 @@ def jwt_settings() -> APISettings:
         rest={"metrics_enabled": False},
         admin_authentication={
             "mode": "jwt",
-            "environment": "local",
             "jwt_header_name": "Authorization",
         },
         endpoints={"site_base_url": "https://site.example.com"},

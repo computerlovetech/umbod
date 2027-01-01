@@ -163,7 +163,7 @@ def test_admin_and_mcp_claims_are_independent(monkeypatch: MonkeyPatch) -> None:
 def test_default_load_is_zero_config_local() -> None:
     config = load_app_config_without_env_file()
 
-    assert config.admin_authentication.environment == "local"
+    assert config.runtime.profile == "local"
     assert config.admin_authentication.mode == "simulation"
     assert config.admin_authentication.simulated_admin is True
     assert config.mcp.auth_mode == "single_test_user"

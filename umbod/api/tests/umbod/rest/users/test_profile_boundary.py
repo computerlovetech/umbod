@@ -37,10 +37,10 @@ def client(
 
     monkeypatch.setattr(urllib.request, "build_opener", build_opener)
     config = AppConfig(
+        runtime={"profile": "production", "auth": "auth0"},
         rest={"metrics_enabled": False},
         admin_authentication={
             "mode": "jwt",
-            "environment": "production",
             "jwks_url": ISSUER + "jwks",
             "jwt_header_name": "X-Access",
         },

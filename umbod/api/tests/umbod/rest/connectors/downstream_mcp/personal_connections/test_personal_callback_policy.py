@@ -23,7 +23,7 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.refresh.provider_ports 
 def callback_settings() -> AppConfig:
     return AppConfig(
         runtime={"profile": "local", "auth": "simulation"},
-        admin_authentication={"mode": "simulation", "environment": "local", "simulated_user_id": "test-user"},
+        admin_authentication={"mode": "simulation", "simulated_user_id": "test-user"},
         personal_connections={"enabled": True, "identity_namespace": "test:callbacks"},
     )
 
@@ -41,7 +41,6 @@ def test_only_explicit_local_simulation_settings_select_http_callback_policy(cal
     ("runtime", {"auth": "none"}),
     ("admin_authentication", {"mode": "jwt"}),
     ("admin_authentication", {"mode": "disabled"}),
-    ("admin_authentication", {"environment": "production"}),
     ("admin_authentication", {"simulated_user_id": " "}),
     ("personal_connections", {"enabled": False}),
     ("personal_connections", {"identity_namespace": ""}),

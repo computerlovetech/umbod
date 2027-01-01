@@ -105,7 +105,7 @@ Find `Downstream MCP discovery failed` in the MCP logs. Group warnings by `conne
 | `discovery.downstream.http.status_code` | The downstream status, if an HTTP response was available |
 | `exception.type`, `exception.stacktrace` | Sanitized exception type and stack frames, if an exception was caught |
 
-Set `UMBOD_LOG_DETAIL_PROFILE=concise` in the server process environment to omit stack frames from downstream MCP discovery warnings on stdout. All other fields and log events are unchanged. The default, `standard`, keeps the frames. Unsupported values prevent startup. This setting is independent of `UMBOD_LOG_LEVEL`. For Docker Compose, recreate the affected containers after changing it. For Helm, set it in `core.mcp.env` for the MCP container.
+Set `UMBOD_LOG_DETAIL_PROFILE=concise` in the server process environment to omit stack frames from downstream MCP discovery warnings on stdout. All other fields and log events are unchanged. The default, `standard`, keeps the frames. Unsupported values prevent startup. This setting is independent of `UMBOD_LOG_LEVEL`. For Helm, set it in `core.mcp.env` for the MCP container.
 
 For failures affecting the whole periodic job, filter on `operation=periodic_discovery`. `persistence_busy` means storage was temporarily unavailable during connector listing or the sweep; discovery will try again on the next scheduled sweep. `unexpected_task_exit` appears at `ERROR` as `Periodic downstream MCP discovery stopped`; check the MCP instance before relying on its discovery results.
 
@@ -129,11 +129,11 @@ If MCP returns `503` with `Runtime synchronization unavailable`, look for `MCP r
 
 By default, application logs omit sensitive content such as credentials, request or response bodies, tool arguments or results, OAuth callback queries, personal data, and signed URLs. In `standard` and `concise`, `UMBOD_LOG_LEVEL=debug` makes known Uvicorn startup and shutdown messages readable without exposing their arguments or other framework messages. Apply the same privacy rules to your gateway and log pipeline.
 
-The local Docker Compose stack defaults to `raw` at `info`. All profiles show recognized FastMCP OAuth failures as fixed messages without provider text or credential values. Even in `raw`, Umbod suppresses unsafe authentication and transport messages and recognizable credentials. MCP audit, tool invocation, and capability logs correlate sessions using `mcp.session.id_hash`, not the original session ID.
+All profiles show recognized FastMCP OAuth failures as fixed messages without provider text or credential values. Even in `raw`, Umbod suppresses unsafe authentication and transport messages and recognizable credentials. MCP audit, tool invocation, and capability logs correlate sessions using `mcp.session.id_hash`, not the original session ID.
 
-Use `UMBOD_LOG_LEVEL=debug` if you also need debug records. Raw logs can still contain unrecognized secrets or personal data from other sources. Keep `raw` local; use `UMBOD_LOG_DETAIL_PROFILE=standard` for production and forwarded logs. Recreate API and MCP after changing Compose settings.
+Use `UMBOD_LOG_LEVEL=debug` if you also need debug records. Raw logs can still contain unrecognized secrets or personal data from other sources. Keep `raw` local; use `UMBOD_LOG_DETAIL_PROFILE=standard` for production and forwarded logs. Roll out changes to both API and MCP through Helm.
 
-HTTP access logs are disabled by default. Start `umbod local serve --log-level info --access-log` in Local mode, or set `UMBOD_ACCESS_LOG_ENABLED=true` for a configured API, MCP, or telemetry server and restart it. For Docker Compose, recreate the API and MCP containers after changing the setting. Use `--no-access-log` or set the variable to `false` to turn them off without changing application logging.
+HTTP access logs are disabled by default. Start `umbod local serve --log-level info --access-log` in Local mode, or set `UMBOD_ACCESS_LOG_ENABLED=true` for a configured API, MCP, or telemetry server and restart it. Use `--no-access-log` or set the variable to `false` to turn them off without changing application logging.
 
 Suppress query strings and full request URLs in reverse proxy, ingress, CDN and tracing logs, including error logs. The `token` query parameter on `/api/filesystem/downloads/{node_id}/transfer` is a bearer credential. Forward it to Umbod but never record it. Anyone with the URL can download the file repeatedly for up to five minutes, subject to current file policy and revision. For user logins, group claims come from issuance; signing out does not revoke the URL. Agent downloads depend on current membership and the original token remaining valid.
 

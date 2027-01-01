@@ -63,7 +63,7 @@ def test_local_namespace_resolution_is_repeatable_without_mutating_operator() ->
     assert operator.model_dump() == original
 
 
-def test_empty_compose_environment_resolves_shared_api_and_mcp_authority(
+def test_local_environment_resolves_shared_api_and_mcp_authority(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("UMBOD_PROFILE", "local")
@@ -173,7 +173,6 @@ def test_unauthenticated_operator_configuration_cannot_enable_personal_connectio
         {"mcp": {"auth_mode": "none"}},
         {"personal_connections": {"enabled": True, "identity_namespace": "authority"}},
         {"runtime": {"profile": "production"}},
-        {"admin_authentication": {"environment": "production"}},
     ],
 )
 def test_manual_app_configuration_cannot_bypass_identity_validation(
@@ -187,50 +186,39 @@ def test_manual_app_configuration_cannot_bypass_identity_validation(
         AppConfig.model_validate(data)
 
 
+def _local_oidc(namespace: str) -> AppConfig:
+    return AppConfig(
+        runtime=RuntimeConfig(profile="local", auth="google"),
+        admin_authentication=AdminAuthConfig(mode="jwt", jwks_url="https://upstream/keys"),
+        mcp=McpConfig(auth_mode="oidc"),
+        oidc=OidcConfig(provider="google", issuer_url="https://upstream/", audience="api"),
+        personal_connections=PersonalConnectionsConfig(enabled=True, identity_namespace=namespace),
+    )
+
+
 @pytest.mark.parametrize(
-    "profile,namespace,error",
+    "namespace,message",
     [
-        ("production", "authority", "Production personal connections"),
-        ("production", "test:local", "Production personal connections"),
-        ("local", "authority", "test: identity namespace"),
+        ("authority", "Local personal connections require a test: identity namespace"),
+        ("test:", "Local personal connections require a test: identity namespace"),
+        ("test:  ", "Personal connections require a nonblank identity namespace"),
+        (" test:local", "Personal connections require a nonblank identity namespace"),
+        ("test:local ", "Personal connections require a nonblank identity namespace"),
     ],
 )
-def test_manual_local_jwt_environment_cannot_bypass_identity_isolation(
-    profile: str, namespace: str, error: str
-) -> None:
-    with pytest.raises(ValidationError, match=error):
-        AppConfig(
-            runtime=RuntimeConfig(profile=profile, auth="google"),
-            admin_authentication=AdminAuthConfig(
-                mode="jwt", environment="local", jwks_url="https://upstream/keys"
-            ),
-            mcp=McpConfig(auth_mode="oidc"),
-            oidc=OidcConfig(
-                provider="google", issuer_url="https://upstream/", audience="api"
-            ),
-            personal_connections=PersonalConnectionsConfig(
-                enabled=True, identity_namespace=namespace
-            ),
-        )
+def test_local_oidc_requires_an_explicit_test_namespace(namespace: str, message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        _local_oidc(namespace)
 
 
-def test_local_oidc_jwt_environment_allows_explicit_test_namespace() -> None:
-    settings = AppConfig(
-        runtime=RuntimeConfig(profile="local", auth="google"),
-        admin_authentication=AdminAuthConfig(mode="jwt", environment="local"),
-        mcp=McpConfig(auth_mode="oidc"),
-        personal_connections=PersonalConnectionsConfig(
-            enabled=True, identity_namespace="test:local"
-        ),
-    )
-    assert settings.personal_connections.enabled
+def test_local_oidc_allows_explicit_test_namespace() -> None:
+    assert _local_oidc("test:local").personal_connections.enabled
 
 
 def _production() -> dict[str, object]:
     return {
         "runtime": {"profile": "production", "auth": "google"},
         "admin_authentication": {
-            "environment": "production",
             "mode": "jwt",
             "jwks_url": "https://upstream/keys",
         },

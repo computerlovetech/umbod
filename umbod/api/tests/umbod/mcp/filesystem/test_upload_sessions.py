@@ -98,7 +98,8 @@ async def test_shared_inmemory_local_storage_mcp_begin_capability_only_rest_put_
 ) -> None:
     content_config = LocalContentConfig(type="local", directory=tmp_path / "content")
     settings = AppConfig(
-        rest={"metrics_enabled": False}, runtime={"profile": "test"},
+        rest={"metrics_enabled": False}, runtime={"profile": "local"},
+        admin_authentication={"mode": "jwt"},
         connector_store={"type": "inmemory"},
         filesystem={"content": {"type": "local", "directory": str(content_config.directory)}, "upload_max_bytes": 20_971_520},
     )

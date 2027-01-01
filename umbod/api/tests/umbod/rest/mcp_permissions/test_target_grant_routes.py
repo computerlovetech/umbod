@@ -164,7 +164,7 @@ def test_readiness_failure_is_sanitized(domain: str) -> None:
         rest={"metrics_enabled": False},
         connector_store={"type": "inmemory"},
         admin_authentication={
-            "mode": "simulation", "environment": "local", "simulated_admin": True,
+            "mode": "simulation", "simulated_admin": True,
         },
     )
     runtime = AppPersistenceRuntime(create_inmemory_runtime().database, FailingReadiness())

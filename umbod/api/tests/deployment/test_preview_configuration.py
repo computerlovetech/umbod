@@ -1,34 +1,9 @@
 import json
-import os
 import subprocess
 
 import pytest
 
-from tests.deployment.compose import FRONTEND_ROOT, authentication_compose_configuration
-from umbod.config import defaults
-
-
-def test_compose_preview_limit_is_shared_by_backend_and_browser(
-    subtests: pytest.Subtests,
-) -> None:
-    key = "UMBOD_FILESYSTEM_PREVIEW_MAX_BYTES"
-    configuration = authentication_compose_configuration({key: "2097152"})
-    for service in ("api", "mcp", "frontend"):
-        with subtests.test(service=service):
-            assert configuration["services"][service]["environment"][key] == "2097152"
-
-
-def test_compose_default_preview_limit_matches_backend_configuration(
-    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    key = "UMBOD_FILESYSTEM_PREVIEW_MAX_BYTES"
-    if key in os.environ:
-        monkeypatch.delenv(key)
-        configuration = authentication_compose_configuration()
-    else:
-        configuration = json.loads(request.getfixturevalue("default_compose_json"))
-    for service in ("api", "mcp", "frontend"):
-        assert configuration["services"][service]["environment"][key] == str(defaults.FILESYSTEM_PREVIEW_MAX_BYTES)
+from tests.deployment.paths import FRONTEND_ROOT
 
 
 @pytest.mark.parametrize("maximum_bytes", [1, 2097152, 9007199254740991])

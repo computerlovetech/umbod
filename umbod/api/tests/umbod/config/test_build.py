@@ -10,7 +10,7 @@ _ROOT_SECRET = "production-root-secret-with-sufficient-entropy"
 def test_implicit_local_uses_simulation_and_single_test_user(monkeypatch: MonkeyPatch) -> None:
     config = _config(monkeypatch)
 
-    assert config.admin_authentication.environment == "local"
+    assert config.runtime.profile == "local"
     assert config.admin_authentication.mode == "simulation"
     assert config.mcp.auth_mode == "single_test_user"
     assert config.rest.port == 8000
@@ -110,7 +110,7 @@ def test_auth0_recipe_derives_discovery_and_jwks(monkeypatch: MonkeyPatch) -> No
     assert config.endpoints.mcp_base_url == "https://umbod.computerlove.tech"
     assert config.permissions.user_grants_enabled is True
     assert config.admin_authentication.mode == "jwt"
-    assert config.admin_authentication.environment == "production"
+    assert config.runtime.profile == "production"
     assert (
         config.admin_authentication.jwks_url == "https://example.eu.auth0.com/.well-known/jwks.json"
     )

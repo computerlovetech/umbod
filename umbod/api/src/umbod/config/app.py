@@ -137,7 +137,7 @@ class AppConfig(ConfigModel):
 
     @model_validator(mode="after")
     def validate_user_profile(self) -> "AppConfig":
-        self.user_profile.validate_authentication(self.admin_authentication, self.oidc)
+        self.user_profile.validate_authentication(self.runtime, self.admin_authentication, self.oidc)
         return self
 
     @model_validator(mode="after")

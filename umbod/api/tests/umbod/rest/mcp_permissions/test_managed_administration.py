@@ -48,7 +48,7 @@ def semantic_admin() -> Iterator[TestClient]:
     config = AppConfig(
         rest={"metrics_enabled": False}, connector_store={"type": "inmemory"},
         runtime={"profile": "local", "auth": "simulation"},
-        admin_authentication={"mode": "jwt", "environment": "local"},
+        admin_authentication={"mode": "jwt"},
         oidc={"issuer_url": "https://identity.example/", "audience": "umbod-api"},
     )
     token = json.dumps({"signature": "trusted", "claims": {
@@ -88,7 +88,7 @@ def test_local_semantic_administrator_can_replace_only_connectors(semantic_admin
 def simulated_admin() -> tuple[AppConfig, AdministratorPrincipal, CallerContext]:
     config = AppConfig(
         runtime={"profile": "local", "auth": "simulation"},
-        admin_authentication={"mode": "simulation", "environment": "local", "simulated_admin": True},
+        admin_authentication={"mode": "simulation", "simulated_admin": True},
     )
     authentication = config.admin_authentication
     admin = AdministratorPrincipal(memberships=(authentication.required_membership,))
@@ -100,6 +100,29 @@ def simulated_admin() -> tuple[AppConfig, AdministratorPrincipal, CallerContext]
     )
     assert require_managed_editor(get_managed_administrator(admin, caller, config)) == admin
     return config, admin, caller
+
+
+@pytest.mark.parametrize(("profile", "auth", "mode"), [
+    ("production", "simulation", "jwt"),
+    ("local", "auth0", "jwt"),
+    ("local", "simulation", "simulation"),
+])
+def test_semantic_administrator_requires_local_simulation_with_jwt(
+    profile: str, auth: str, mode: str,
+) -> None:
+    config = AppConfig(admin_authentication={"mode": "jwt"})
+    admin = AdministratorPrincipal(memberships=(config.admin_authentication.required_membership,))
+    caller = CallerContext(
+        authentication=AuthenticationProvenance.LOCAL_SEMANTIC, subject=UnavailableSubject(kind="unavailable"),
+    )
+    assert not get_managed_administrator(admin, caller, config).can_edit_opt_ins
+    changed = config.model_copy(update={
+        "runtime": config.runtime.model_copy(update={"profile": profile, "auth": auth}),
+        "admin_authentication": config.admin_authentication.model_copy(update={"mode": mode}),
+    })
+    with pytest.raises(HTTPException) as denied:
+        get_managed_administrator(admin, caller, changed)
+    assert (denied.value.status_code, denied.value.detail) == (401, "Unauthorized")
 
 
 @pytest.mark.parametrize("provenance", [

@@ -4,6 +4,7 @@ from pydantic import BaseModel, ValidationError
 
 import pytest
 
+from umbod.core.callers import LOCAL_SIMULATION_ISSUER
 from umbod.core.connectors.downstream_mcp.personal.connections.identity_models import (
     AbsentIssuer, DeclaredIssuer, MalformedIssuer, ObservedIdentityString,
     UnavailableIdentityString, PersonalIdentityFacts, PersonalIdentityPolicy,
@@ -24,10 +25,9 @@ def policy() -> PersonalIdentityPolicy:
     return PersonalIdentityPolicy(
         enabled=True,
         identity_namespace="namespace",
-        authentication_mode="oidc",
-        authentication_environment="production",
+        authentication_mode="jwt",
         runtime_profile="production",
-        runtime_auth="oidc",
+        runtime_auth="google",
         provider="google",
         expected_issuer="issuer",
         expected_tenant="tenant",
@@ -47,7 +47,10 @@ def facts() -> PersonalIdentityFacts:
 
 
 def simulation_policy() -> PersonalIdentityPolicy:
-    return replace(policy(), identity_namespace="test:local", authentication_mode="simulation", authentication_environment="local", runtime_profile="local", runtime_auth="simulation")
+    return replace(
+        policy(), identity_namespace="test:local", authentication_mode="simulation",
+        runtime_profile="local", runtime_auth="simulation",
+    )
 
 
 def simulated_facts() -> PersonalIdentityFacts:
@@ -88,7 +91,7 @@ def test_only_google_allows_absent_issuer() -> None:
 
 @pytest.mark.parametrize("updates", [
     {"runtime_profile": "production"}, {"runtime_auth": "google"},
-    {"authentication_mode": "disabled"}, {"authentication_environment": "production"},
+    {"authentication_mode": "disabled"},
     {"enabled": False}, {"identity_namespace": "test:"},
     {"identity_namespace": "test: "}, {"identity_namespace": " test:local"},
     {"identity_namespace": "test:local "}, {"identity_namespace": "namespace"},
@@ -96,6 +99,14 @@ def test_only_google_allows_absent_issuer() -> None:
 ])
 def test_typed_local_simulation_requires_every_gate(updates: dict[str, object]) -> None:
     assert isinstance(resolver(replace(simulation_policy(), **updates), simulated_facts()), UnresolvedPersonalIdentity)
+
+
+def test_local_google_with_test_namespace_rejects_simulated_issuer() -> None:
+    configured = replace(policy(), runtime_profile="local", identity_namespace="test:local")
+    simulated = replace(simulated_facts(), issuer=DeclaredIssuer(value=LOCAL_SIMULATION_ISSUER))
+    assert resolver(configured, simulated) == UnresolvedPersonalIdentity(
+        reason=PersonalIdentityRejection.ISSUER,
+    )
 
 
 def test_typed_local_simulation_preserves_configured_subject() -> None:

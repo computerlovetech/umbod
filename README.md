@@ -26,16 +26,25 @@ Connect your internal APIs and MCP servers to the agents your teams use. Umbod g
 
 ## Get started
 
-Try the Umbod beta in a fresh Python 3.14 virtual environment:
+From a clone, use Docker Engine 28+ and Compose v2 on a trusted workstation. Follow the [checkout preflight](umbod/README.md#run-local-mode-from-this-checkout) first, especially if you have an [older Compose installation](umbod/docs/self-host/standalone.md).
 
 ```bash
-pip install 'umbod==0.2.0b5'
+cd umbod
+docker compose up --build
+```
+
+Open [the workspace](http://127.0.0.1:8000) and authorize your local agent at `http://127.0.0.1:8011/mcp`. Press Ctrl+C to stop. The project volume keeps your data and generated secret.
+
+Without a checkout, see [Docker, pip and uv options](https://umbod.ai/docs/self-host/local/). Once the app version below is available on PyPI, you can use a fresh Python 3.14 virtual environment:
+
+```bash
+python -m pip install 'umbod==0.2.0b5'
 umbod local serve
 ```
 
 Older `umbod` releases contain the SDK, not the app. Open the workspace URL printed at startup. The app runs in **Local mode** on your computer without a team sign-in. To connect an agent, use the printed MCP URL and authorize the connection in your client. The separate `umbod-sdk` package is for connector authors.
 
-Working from a clone? [Build and run this checkout in Local mode](umbod/README.md#run-local-mode-from-this-checkout) instead of installing the published package.
+For integration tests, run the [Kind and Helm runtime suite](umbod/README.md#integration-and-production). For shared access, [install with Helm on Kubernetes](https://umbod.ai/docs/self-host/install/).
 
 ### Try it on Kubernetes
 
@@ -78,7 +87,7 @@ Need a custom integration? **[Build a connector →](https://umbod.ai/docs/exten
 
 | | |
 | --- | --- |
-| [Try it locally](https://umbod.ai/docs/self-host/local/) | Run the packaged app in Local mode or try Umbod on a local Kubernetes cluster. |
+| [Try it locally](https://umbod.ai/docs/self-host/local/) | Run the Local workspace with Docker, pip or uv. |
 | [Install for a team](https://umbod.ai/docs/self-host/install/) | Set up sign-in, HTTPS, and storage on a shared cluster. |
 | [Codex CLI plugin](umbod/docs/use/connect-agents.md) | Install Umbod's MCP connection and the `run-diagnostics` and `create-sdk-connector` skills through a local marketplace. |
 | [Files](https://umbod.ai/docs/use/files/) | Upload, share, and access files through the workspace or MCP. |

@@ -10,8 +10,8 @@ Umbod gives your AI agents one MCP endpoint for your company's APIs, MCP servers
 
 | You want to | Go to |
 | --- | --- |
-| Try Umbod in Local mode without a team sign-in | [Try it locally](self-host/local.md) |
-| Run Umbod for your organization | [Install for a team](self-host/install.md) |
+| Run a single-user workspace with Docker, pip, or uv | [Try it locally](self-host/local.md) |
+| Deploy Umbod for your organization with Helm on Kubernetes | [Install for a team](self-host/install.md) |
 | Set up a workspace that is already running | [Set up a workspace](#set-up-a-workspace) |
 
 ## Set up a workspace

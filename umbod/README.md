@@ -4,29 +4,32 @@ For an overview and a quick start, see the [project README](../README.md).
 
 ## Run Local mode from this checkout
 
-Clone the full repository. From its root, use Docker Engine 28 or later (or equivalent Docker Desktop) to build the workspace, SDK and app together. No `.env`, secret or prebuilt frontend is needed.
+Use Docker Engine 28 or later (or equivalent Docker Desktop) and Compose v2 on a trusted workstation. From `umbod/` in a full checkout, build the app, SDK and workspace together. No settings, secret or prebuilt frontend are required.
+
+Before starting, check `docker compose ls -a`, `docker ps` and host listeners (for example, `lsof -nP -iTCP:8000 -iTCP:8011 -sTCP:LISTEN` on macOS). Both ports must be free. If an existing workload owns either port or the target project, do not replace it. See [migration from split Compose](docs/self-host/standalone.md) before touching an old installation.
+
+Use a clean checkout without legacy auto-loaded `.env` or override files. Preserve old configuration securely. Clear Compose overrides in your shell and avoid `-p` or `-f` so you use the intended project and file:
 
 ```bash
-docker build -f umbod/api/Dockerfile -t umbod:checkout .
-docker run --rm --name umbod-checkout --stop-timeout 30 \
-  -p 127.0.0.1:8000:8000 -p 127.0.0.1:8011:8011 \
-  -v umbod-checkout:/data umbod:checkout
+unset COMPOSE_PROJECT_NAME COMPOSE_FILE COMPOSE_PROFILES COMPOSE_ENV_FILES
+docker compose up --build
 ```
 
-The image runs `umbod local serve --container --data-dir /data` as an unprivileged user. Wait for both URLs, then open the printed workspace URL (use `127.0.0.1`, not `localhost`). Add the printed MCP URL as an HTTP server in a client on this computer and authorize it with access to all groups. The same endpoint serves regular and administrator tools; check for `admin_discover`.
+The `umbod-local-dev` project runs one `umbod` service with the image's non-root Local launcher. Open [the workspace and API](http://127.0.0.1:8000) and [connect your local agent](docs/use/connect-agents.md#in-local-mode) to `http://127.0.0.1:8011/mcp`. Use `127.0.0.1`, not `localhost`. Authorize access to all groups for administrator tools on the same endpoint.
 
-Use a trusted workstation: other containers may reach the listeners. Keep publications on loopback and match each host port to its container port. Stop conflicting services first. Press Ctrl+C to stop; rebuild after changes and repeat the run command. The named volume keeps SQLite, files and the private root secret together. Back it up as a unit. The launcher ignores operator environment and dotenv settings. Don't attach existing Compose data to it.
+Local simulates an administrator. Keep both ports on loopback; other containers may still reach the listeners. Never forward or proxy them. Press Ctrl+C to stop and repeat the command to rebuild. The project-scoped `local-data` volume keeps SQLite, files and the generated root secret together at `/data`. Back it up as a unit. It is separate from the [nightly Docker and Python stores](docs/self-host/local.md). Compose does not forward operator settings.
 
-## Configured service integration
+## Integration and Production
 
-Use these paths for integration work, not as prerequisites for Local mode. Run commands below from `umbod/` unless noted.
+From the repository root, run the deployed integration suite with Kind and Helm:
 
-- **Split containers:** follow [Docker Compose setup](docs/self-host/standalone.md#install) with Compose v2 and a persistent operator secret. The workspace runs on `http://localhost:3010`, API health on `http://localhost:18010/system/health`, and MCP on `http://localhost:8011/mcp`. Administrator MCP uses `http://localhost:8013/mcp` unless you [select shared hosting](docs/self-host/standalone.md#sign-in).
-- **Identity:** see [Local migration and non-admin testing](docs/self-host/local.md#local-administrator-identity) or [OIDC and shared access](docs/self-host/standalone.md#sign-in). Existing Production installations must review [host bindings and Traefik opt-ins](docs/self-host/standalone.md#production-routing-and-upgrades) before upgrading.
-- **Storage:** use [bundled or external PostgreSQL](docs/self-host/standalone.md#use-postgresql) and [S3](docs/self-host/s3.md) when testing those integrations. Changing storage settings does not move data.
-- **Kubernetes:** use the [Kind installation test](#helm-chart-validation) for this checkout, or [try a published chart](docs/self-host/local.md#try-it-on-kubernetes-instead).
+```bash
+bash umbod/tests/kind-runtime/run.sh
+```
 
-### Reload individual services
+Use [chart validation](#helm-chart-validation) for installation checks. For shared access, [install with Helm on Kubernetes](docs/self-host/install.md) with Production authentication, HTTPS and persistent secrets. Both Standalone and Cluster support Production. Cluster requires PostgreSQL and [S3](docs/self-host/s3.md).
+
+## Develop individual services
 
 For backend work use Python 3.14 and [uv](https://docs.astral.sh/uv/). Stop competing listeners. In `umbod/api/`, create a private `.env` **only for a new store**; otherwise reuse its existing secret. Leave `UMBOD_AUTH` unset for Local mode.
 
@@ -36,14 +39,14 @@ uv sync
 uv run umbod config validate
 ```
 
-Run each command in its own terminal from `umbod/api/` so both read the same settings and relative data paths:
+For a reload loop, start only the process you are working on from `umbod/api/`:
 
 ```bash
-uv run umbod api serve --host 127.0.0.1 --port 18010 --reload
+uv run umbod api serve --host 127.0.0.1 --port 8000 --reload
 uv run umbod mcp serve --host 127.0.0.1 --reload
 ```
 
-For frontend work, run `bun install --frozen-lockfile` then `bun run dev` in `umbod/frontend/`. Vite and editable Python installs do not bundle a workspace for the Local launcher. For end-to-end browser checks use the built workspace or Compose; a split frontend needs same-origin `/api` routing and matching [public origins](docs/self-host/standalone.md#serve-the-workspace-from-the-api).
+For frontend work, run `bun install --frozen-lockfile` then `bun run dev` in `umbod/frontend/`. Vite and editable Python installs do not bundle a workspace for the Local launcher. Use Local Compose for browser checks and the Kind suite for integration.
 
 ### Checks
 
@@ -61,11 +64,11 @@ The static solution documentation is maintained in `docs/` and built with MkDocs
 
 ```bash
 uv sync --only-group docs
-uv run --only-group docs mkdocs serve
+uv run --only-group docs mkdocs serve --dev-addr 127.0.0.1:8080
 uv run --only-group docs mkdocs build --strict
 ```
 
-The authoring server is available at `http://127.0.0.1:8000`.
+The authoring server is available at `http://127.0.0.1:8080`.
 
 ### Helm chart validation
 
@@ -85,14 +88,14 @@ The installation test requires Docker, Helm, Kind, and kubectl. It creates and r
 
 ## Configuration
 
-Configuration is driven by a small set of intent-based environment variables. The pydantic
+For configured services only, configuration is driven by a small set of intent-based environment variables. The pydantic
 `OperatorSettings` model is the only user-facing surface; it is mapped into an internal
 `AppConfig` domain model that the API and MCP server consume.
 
 - `UMBOD_PROFILE` selects `local` (default) or `production`. Omit `UMBOD_AUTH` entirely for Local simulation. Remove retired `UMBOD_AUTH=dev` entries; do not leave a blank value. Production requires `auth0`, `entra` or `google` with provider settings. Explicit Local OIDC or `none` does not simulate a user.
 - `UMBOD_DEPLOYMENT_MODE` selects `standalone` or `cluster` independently of profile. Cluster requires PostgreSQL and S3-compatible file storage.
 - `UMBOD_PUBLIC_SITE_ORIGIN`, `UMBOD_PUBLIC_API_ORIGIN`, `UMBOD_PUBLIC_MCP_ORIGIN` and `UMBOD_INTERNAL_API_ORIGIN` determine browser and service routing.
-- Configured API and MCP processes require the same nonblank persistent `UMBOD_ROOT_SECRET`. Unlike the launcher, they do not generate it. `.env.example` is a Production checklist.
+- Configured API and MCP processes require the same nonblank persistent `UMBOD_ROOT_SECRET`. Unlike the launcher, they do not generate it. [Operator settings](.env.example) are not inputs to Local Compose.
 
 In Local mode with implicit simulation, personal connections are enabled automatically with the default namespace `test:umbod-local`. REST and authenticated Local MCP sessions use the same owner. Preserve the existing namespace and `UMBOD_ADMIN_SIMULATED_USER_ID` across restarts. Set `UMBOD_PERSONAL_CONNECTIONS_ENABLED=false` to opt out. Explicit enablement and real providers require an explicit namespace. Publication, grants, user enablement, OAuth consent and discovery are still required. See [personal connectors](docs/self-host/operate.md#personal-connectors).
 
@@ -118,14 +121,12 @@ By default, administrators can manage users with upstream authentication (Admin 
 and a configured issuer. The administrator's verified issuer must match exactly. Setting `true`
 does not bypass these requirements. Simulated Local users have no Users picker, even with `true`.
 
-Set the same value for API and MCP in the environment or Compose `.env`. For Helm, set it as
-a string in both `core.api.env` and `core.mcp.env`. Recreate both Compose services with
-`docker compose up -d api mcp` or roll out the change to every replica. Until the rollout
+In Helm, set the same string in both `core.api.env` and `core.mcp.env` and roll out the change to every replica. Until the rollout
 finishes, old replicas still enforce the previous policy.
 
 ## Client architecture
 
-The administration frontend is a static SvelteKit SPA served by nginx, without a Node application server. Browser requests use the same-origin `/api` backend API; local static hosting proxies this prefix, while production Ingress routes it directly to Python. Public runtime addresses are delivered through `/app-config.json`.
+The administration frontend is a static SvelteKit SPA served by the Local launcher or by nginx on Kubernetes. Browser requests use the same-origin `/api` backend API; Production ingress routes it directly to Python. Public runtime addresses are delivered through `/app-config.json`.
 
 Native clients can use the same API with bearer credentials. Production JWT verification requires the configured issuer, audience, and administrator membership. Browser login remains the responsibility of an external authentication gateway; API failures must not be replaced with login HTML. Cookie-bearing writes require a trusted Origin and `X-Umbod-Web-Request: 1`.
 

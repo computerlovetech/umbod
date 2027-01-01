@@ -29,7 +29,7 @@ def test_admin_authentication_production_jwt_derives_jwks_url(monkeypatch: Monke
         UMBOD_ADMIN_GROUP="admin",
     )
 
-    assert settings.admin_authentication.environment == "production"
+    assert settings.runtime.profile == "production"
     assert settings.admin_authentication.mode == "jwt"
     assert (
         settings.admin_authentication.jwks_url

@@ -88,7 +88,7 @@ def test_inspector_returns_effective_typed_values() -> None:
             downstream_discovery_enabled=True,
         ),
         oidc=OidcConfig(provider="auth0", required_scopes=["openid", "profile"]),
-        admin_authentication=AdminAuthConfig(mode="jwt", environment="production"),
+        admin_authentication=AdminAuthConfig(mode="jwt"),
     )
 
     entries = {entry.variable: entry for entry in _entries(config)}

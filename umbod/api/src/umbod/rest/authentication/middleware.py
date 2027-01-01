@@ -39,7 +39,6 @@ class AdminAuthenticationModeSettingsPort(Protocol):
 
 
 class AdminJwtVerifierSettingsPort(AdminAuthenticationModeSettingsPort, Protocol):
-    environment: Literal["local", "production"]
     jwks_url: str
 
 
@@ -98,7 +97,7 @@ class JwtVerifierFactory:
         authentication_settings = settings.admin_authentication
         local_simulation = local_simulation_runtime(settings.runtime)
         if authentication_settings.mode == "simulation":
-            if not local_simulation or authentication_settings.environment != "local":
+            if not local_simulation:
                 return RejectingJwtVerifier()
             return SimulatedJwtVerifier(
                 authentication_settings.simulated_user_id,
@@ -110,9 +109,9 @@ class JwtVerifierFactory:
             )
         if authentication_settings.mode != "jwt":
             return RejectingJwtVerifier()
-        if local_simulation and authentication_settings.environment == "local":
+        if local_simulation:
             return SemanticJwtVerifier()
-        if authentication_settings.environment == "production" or all(value.strip() for value in (
+        if settings.runtime.profile == "production" or all(value.strip() for value in (
             authentication_settings.jwks_url, settings.oidc.issuer_url, settings.oidc.audience,
         )):
             return ProductionJwksJwtVerifier(

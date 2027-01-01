@@ -69,7 +69,7 @@ Umbod attributes exports to the verified issuer and subject, not to names in the
 
 To keep the original log batches so you can reprocess them, set `UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_ENABLED=true` in `core.api.env`. Batches are kept for 30 days (`UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_RETENTION_DAYS`).
 
-To also retain metrics and traces, explicitly set `UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_ALL_SIGNALS=true` alongside the raw archive and analytics settings. The application defaults both archive switches to false. Docker Compose defaults log archival to the analytics setting (enabled unless overridden), but still requires an explicit opt-in for traces and metrics. With all signals enabled, the collector acknowledges nonempty exports only after the database commits. If storage is unavailable, the collector returns `503`; it does not fall back to stdout. Empty exports create no receipt.
+To also retain metrics and traces, explicitly set `UMBOD_TELEMETRY_ANALYTICS_RAW_ARCHIVE_ALL_SIGNALS=true` alongside the raw archive and analytics settings. The application defaults both archive switches to false. With all signals enabled, the collector acknowledges nonempty exports only after the database commits. If storage is unavailable, the collector returns `503`; it does not fall back to stdout. Empty exports create no receipt.
 
 Raw batches contain the full decompressed OTLP body, which can include prompts, tool arguments, results and identifiers. Before enabling capture, approve the data and retention policy, restrict file access, encrypt the analytics volume and backups, and provision capacity for the expanded archive. The collector does not encrypt SQLite files itself. Turning capture off stops new archival; it does not erase existing batches.
 
