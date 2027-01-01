@@ -122,7 +122,7 @@ async def test_duplicate_identity_rejects_snapshot_and_retries(
         update={} if equal_duplicate else {"title": "Different title"}, deep=True,
     )
     source = AsyncMock(spec=CapabilityCatalog)
-    source.list_capabilities.side_effect = [(capability, duplicate), (capability,)]
+    source.list_capabilities.return_value = (capability, duplicate)
     underlying: CapabilityCatalog = source
     catalog: CapabilityCatalog = cached_catalog(underlying)
 
@@ -130,9 +130,14 @@ async def test_duplicate_identity_rejects_snapshot_and_retries(
     with pytest.raises(CapabilityIdentityConflictError) as caught:
         await attempt
     assert caught.value.identity == capability.identity
-    assert await catalog.resolve(capability.identity) == capability
-    assert await catalog.list_capabilities() == (capability,)
-    assert source.list_capabilities.await_count == 2
+    source.list_capabilities.assert_awaited_once_with()
+
+    corrected = capability.model_copy(update={"title": "Corrected"})
+    source.list_capabilities.reset_mock()
+    source.list_capabilities.return_value = (corrected,)
+    assert await catalog.resolve(capability.identity) == corrected
+    assert await catalog.list_capabilities() == (corrected,)
+    source.list_capabilities.assert_awaited_once_with()
     source.resolve.assert_not_awaited()
 
 
@@ -141,15 +146,22 @@ async def test_failed_snapshot_load_propagates_and_retries(
     capability: NormalizedCapability,
 ) -> None:
     source = AsyncMock(spec=CapabilityCatalog)
-    source.list_capabilities.side_effect = [RuntimeError("unavailable"), (capability,)]
+    failure = RuntimeError("unavailable")
+    source.list_capabilities.side_effect = failure
     underlying: CapabilityCatalog = source
     catalog: CapabilityCatalog = cached_catalog(underlying)
 
-    with pytest.raises(RuntimeError, match="unavailable"):
+    with pytest.raises(RuntimeError) as caught:
         await catalog.resolve(capability.identity)
+    assert caught.value is failure
+    source.list_capabilities.assert_awaited_once_with()
+
+    source.list_capabilities.reset_mock()
+    source.list_capabilities.side_effect = None
+    source.list_capabilities.return_value = (capability,)
     assert await catalog.list_capabilities() == (capability,)
     assert await catalog.resolve(capability.identity) == capability
-    assert source.list_capabilities.await_count == 2
+    source.list_capabilities.assert_awaited_once_with()
     source.resolve.assert_not_awaited()
 
 
@@ -212,18 +224,24 @@ async def test_wrappers_are_isolated_with_shared_typed_cache(
 ) -> None:
     changed = capability.model_copy(update={"title": "Changed"})
     source = AsyncMock(spec=CapabilityCatalog)
-    source.list_capabilities.side_effect = [(capability,), (changed,)]
+    source.list_capabilities.return_value = (capability,)
     underlying: CapabilityCatalog = source
     cache: AsyncRequestCache[UUID, CapabilityCatalogSnapshot] = create_request_cache()
     first: CapabilityCatalog = CachedCapabilityCatalog(underlying, cache)
     second: CapabilityCatalog = CachedCapabilityCatalog(underlying, cache)
 
+    assert await first.list_capabilities() == (capability,)
+    source.list_capabilities.assert_awaited_once_with()
+
+    source.list_capabilities.reset_mock()
+    source.list_capabilities.return_value = (changed,)
+    assert await second.list_capabilities() == (changed,)
     for _ in range(2):
-        assert await first.list_capabilities() == (capability,)
-        assert await second.list_capabilities() == (changed,)
         assert await first.resolve(capability.identity) == capability
         assert await second.resolve(capability.identity) == changed
-    assert source.list_capabilities.await_count == 2
+    assert await first.list_capabilities() == (capability,)
+    assert await second.list_capabilities() == (changed,)
+    source.list_capabilities.assert_awaited_once_with()
     source.resolve.assert_not_awaited()
 
 
@@ -233,12 +251,13 @@ async def test_fresh_request_cache_captures_current_catalog(
 ) -> None:
     changed = capability.model_copy(update={"title": "Changed"})
     source = AsyncMock(spec=CapabilityCatalog)
-    source.list_capabilities.side_effect = [(capability,), (changed,)]
     underlying: CapabilityCatalog = source
 
     for expected in (capability, changed):
+        source.list_capabilities.reset_mock()
+        source.list_capabilities.return_value = (expected,)
         catalog: CapabilityCatalog = cached_catalog(underlying)
         assert await catalog.list_capabilities() == (expected,)
         assert await catalog.resolve(expected.identity) == expected
-    assert source.list_capabilities.await_count == 2
+        source.list_capabilities.assert_awaited_once_with()
     source.resolve.assert_not_awaited()

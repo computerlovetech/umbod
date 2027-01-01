@@ -359,37 +359,59 @@ async def test_runtime_target_distinguishes_active_and_expired_refresh_exchange(
     assert caught.value.diagnostic == PERSONAL_RUNTIME_FAILURE
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("dependency", ["configuration", "grant", "target_connection"])
-async def test_delegated_runtime_failure_retains_class_and_diagnostic(
-    runtime_case: RuntimeCase, monkeypatch: pytest.MonkeyPatch, dependency: str
-) -> None:
-    failure = PersonalAuthorizationRequired(
+@pytest.fixture
+def delegated_failure() -> PersonalAuthorizationRequired:
+    return PersonalAuthorizationRequired(
         "rejected",
         diagnostic=InvocationFailureDiagnostic(
             execution_mode="personal", stage="authorization", reason="authorization_rejected"
         ),
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dependency", ["configuration", "grant"])
+async def test_delegated_runtime_failure_retains_class_and_diagnostic(
+    runtime_case: RuntimeCase, monkeypatch: pytest.MonkeyPatch, dependency: str,
+    delegated_failure: PersonalAuthorizationRequired,
+) -> None:
     if dependency == "configuration":
         monkeypatch.setattr(
             personal_runtime_authorizations,
             "load_personal_oauth_configuration",
-            AsyncMock(side_effect=failure),
-        )
-    elif dependency == "grant":
-        monkeypatch.setattr(
-            personal_runtime_authorizations, "validated_bound_grant", Mock(side_effect=failure)
+            AsyncMock(side_effect=delegated_failure),
         )
     else:
-        connection = await runtime_case.bundle.personal_connections.get(runtime_case.query.key)
         monkeypatch.setattr(
-            personal_runtime_authorizations,
-            "load_personal_connection",
-            AsyncMock(side_effect=[connection, failure]),
+            personal_runtime_authorizations, "validated_bound_grant", Mock(side_effect=delegated_failure)
         )
     with pytest.raises(PersonalAuthorizationRequired) as caught:
         await runtime_case.store.resolve(runtime_case.query)
-    assert caught.value is failure
+    assert caught.value is delegated_failure
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("phase", ["health", "prepare"])
+async def test_admitted_connection_failure_retains_class_and_diagnostic(
+    runtime_case: RuntimeCase, monkeypatch: pytest.MonkeyPatch, phase: str,
+    delegated_failure: PersonalAuthorizationRequired,
+) -> None:
+    admission = await runtime_case.bundle.personal_tool_access.admit_discovery(runtime_case.query)
+    cipher = AuthenticatedTextCipher("runtime-secret")
+    policy = personal_runtime_authorizations.SavedOAuthPersonalBindingPolicy(cipher)
+    strategy = personal_runtime_authorizations.SavedOAuthPersonalCredentialStrategy(runtime_case.database, cipher)
+    monkeypatch.setattr(
+        personal_runtime_authorizations, "load_personal_connection", AsyncMock(side_effect=delegated_failure)
+    )
+    async with runtime_case.database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+        operation = (
+            policy.require_usable(session, runtime_case.query, admission.binding)
+            if phase == "health"
+            else strategy.prepare(session, admission.binding)
+        )
+        with pytest.raises(PersonalAuthorizationRequired) as caught:
+            await operation
+    assert caught.value is delegated_failure
 
 
 @pytest.mark.asyncio

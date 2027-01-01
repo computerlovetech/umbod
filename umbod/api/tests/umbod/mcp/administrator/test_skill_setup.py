@@ -1,6 +1,6 @@
 from datetime import datetime
 from typing import Any
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import ANY, AsyncMock, Mock
 from uuid import UUID, uuid4
 
 import pytest
@@ -166,7 +166,9 @@ async def test_uncertain_prepare_recovers_saved_receipt_without_resubmitting(
     saved = Saved(setup_id=uuid4(), status="saved", source_id=uuid4(), configuration_version=3)
     prepare = AsyncMock(return_value=SetupFailure.UNCONFIRMED)
     monkeypatch.setattr(SkillSourceSetup, "prepare", prepare)
-    monkeypatch.setattr(SkillSourceSetup, "recover", AsyncMock(side_effect=[SetupFailure.UNAVAILABLE, saved]))
+    key = UUID(request["idempotency_key"])
+    recovery = AsyncMock(return_value=SetupFailure.UNAVAILABLE)
+    monkeypatch.setattr(SkillSourceSetup, "recover", recovery)
     async with skill_source_client(telemetry) as (client, _):
         failed = await client.call_tool("admin_apply", {"request": request}, raise_on_error=False)
         assert failed.meta["computerlove.tech/umbod"]["guidance"]["recovery"]["retry"] == "inspect_before_retry"
@@ -174,6 +176,11 @@ async def test_uncertain_prepare_recovers_saved_receipt_without_resubmitting(
         recover = {"request": {**READ, "idempotency_key": request["idempotency_key"]}}
         unavailable = await client.call_tool("admin_inspect", recover, raise_on_error=False)
         assert unavailable.meta["computerlove.tech/umbod"]["guidance"]["recovery"]["retry"] == "after_backoff"
+        recovery.assert_awaited_once_with(key)
+
+        recovery.reset_mock()
+        recovery.return_value = saved
         recovered = await client.call_tool("admin_inspect", recover)
+        recovery.assert_awaited_once_with(key)
         assert recovered.structured_content["result"]["result"] == saved.model_dump(mode="json")
-        prepare.assert_awaited_once()
+        prepare.assert_awaited_once_with(ANY, key, ANY)

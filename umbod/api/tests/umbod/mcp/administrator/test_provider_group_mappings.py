@@ -1,3 +1,4 @@
+import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -40,7 +41,6 @@ UPDATE = "update_provider_group_mappings"
 PAIR = {"external_value": ' Team "A"\n', "group_id": " ops "}
 OTHER = {"external_value": "team", "group_id": " ops "}
 SHARED = {"external_value": PAIR["external_value"], "group_id": "admin"}
-UNKNOWN = {"external_value": "other", "group_id": "unregistered"}
 ISSUER = "https://issuer.example.test"
 CLAIM = "provider_roles"
 REVISION = "a" * 64
@@ -194,11 +194,9 @@ async def test_mapping_results_match_published_schemas_and_preserve_explicit_emp
 async def test_edit_preserves_exact_pairs_and_last_removal_does_not_reset(telemetry: McpTelemetryDependencies) -> None:
     async with client_with_groups(telemetry) as mapping_client:
         initial = await snapshot(mapping_client)
-        saved = await apply(mapping_client, update(initial["revision"], "set", mappings=[PAIR, OTHER]))
-        reordered = await apply(mapping_client, update(saved["revision"], "set", mappings=[OTHER, PAIR]))
-        assert saved["revision"] != reordered["revision"]
+        saved = await apply(mapping_client, update(initial["revision"], "set", mappings=[OTHER, PAIR]))
         added = {**OTHER, "group_id": "admin"}
-        edited = await apply(mapping_client, update(reordered["revision"], "edit", remove=[OTHER], add=[SHARED, added]))
+        edited = await apply(mapping_client, update(saved["revision"], "edit", remove=[OTHER], add=[SHARED, added]))
         assert edited["mappings"] == [PAIR, SHARED, added]
         assert edited == await snapshot(mapping_client)
         empty = await apply(mapping_client, update(edited["revision"], "edit", remove=edited["mappings"]))
@@ -206,49 +204,66 @@ async def test_edit_preserves_exact_pairs_and_last_removal_does_not_reset(teleme
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("operation, field, pairs, code", [
-    ("set", "mappings", [OTHER, UNKNOWN], "unregistered_group"),
-    ("edit", "add", [OTHER, UNKNOWN], "unregistered_group"),
-    ("edit", "add", [OTHER, PAIR], "invalid_provider_group_mappings_edit"),
-    ("edit", "remove", [PAIR, OTHER], "invalid_provider_group_mappings_edit"),
-])
 async def test_invalid_batch_reports_offending_input_and_leaves_snapshot_untouched(
-    telemetry: McpTelemetryDependencies, operation: str, field: str, pairs: list[dict[str, str]], code: str,
+    telemetry: McpTelemetryDependencies, subtests: pytest.Subtests,
 ) -> None:
+    existing = {**PAIR, "external_value": "private-existing"}
+    other = {**OTHER, "external_value": "private-other"}
+    unknown = {"external_value": "private-unknown", "group_id": "private-group"}
     async with client_with_groups(telemetry) as mapping_client:
         initial = await snapshot(mapping_client)
-        saved = await apply(mapping_client, update(initial["revision"], "set", mappings=[PAIR]))
-        request = update(saved["revision"], operation, **{field: pairs})
-        failure = await mapping_client.call_tool("admin_apply", {"request": request}, raise_on_error=False)
-        assert failure.is_error
-        guidance = failure.meta["computerlove.tech/umbod"]["guidance"]
-        assert guidance["error"]["code"] == code
-        assert guidance["recovery"]["retry"] == "after_correction"
-        issue, = guidance["error"]["issues"]
-        suffix = ".group_id" if code == "unregistered_group" else ""
-        assert issue["field"] == f"request.change.{field}.1{suffix}"
-        assert issue["correction"]
-        assert guidance["operation_state"] == "not_started"
+        saved = await apply(mapping_client, update(initial["revision"], "set", mappings=[existing]))
+        revision = saved["revision"]
+        for request, path, reason, correction in (
+            (update(revision, "set", mappings=[other, unknown]), "mappings.1.group_id", "unregistered_group", "list_groups"),
+            (update(revision, "edit", add=[other, unknown]), "add.1.group_id", "unregistered_group", "list_groups"),
+            (update(revision, "edit", add=[other, existing]), "add.1", "already_mapped", "already mapped"),
+            (update(revision, "edit", remove=[existing, other]), "remove.1", "not_mapped", "not mapped"),
+        ):
+            with subtests.test(path=path, reason=reason):
+                failure = await mapping_client.call_tool("admin_apply", {"request": request}, raise_on_error=False)
+                assert failure.is_error and failure.structured_content is None
+                public = json.dumps(failure.meta) + "".join(block.model_dump_json() for block in failure.content)
+                assert "private-" not in public and revision not in public
+                guidance = failure.meta["computerlove.tech/umbod"]["guidance"]
+                code = "unregistered_group" if reason == "unregistered_group" else "invalid_provider_group_mappings_edit"
+                assert guidance["error"]["code"] == code
+                issue, = guidance["error"]["issues"]
+                assert issue["field"] == f"request.change.{path}"
+                assert issue["reason"] == reason
+                assert correction in issue["correction"].lower()
+                if reason == "unregistered_group":
+                    assert "registered group id" in issue["correction"].lower()
+                assert guidance["recovery"]["retry"] == "after_correction"
+                assert guidance["operation_state"] == "not_started"
         assert await snapshot(mapping_client) == saved
 
 
 @pytest.mark.asyncio
-async def test_invalid_changes_cannot_mutate_an_override(telemetry: McpTelemetryDependencies) -> None:
+async def test_invalid_changes_cannot_mutate_an_override(
+    telemetry: McpTelemetryDependencies, subtests: pytest.Subtests,
+) -> None:
+    other = {**OTHER, "external_value": "private-other"}
+    numeric = {"external_value": "private-number", "group_id": 987654321}
     async with client_with_groups(telemetry) as mapping_client:
         initial = await snapshot(mapping_client)
         saved = await apply(mapping_client, update(initial["revision"], "set", mappings=[PAIR]))
         revision = saved["revision"]
-        for request in (
-            update(revision, "edit"), update(revision, "edit", add=[OTHER], remove=[OTHER]),
-            update(revision, "edit", add=[OTHER, OTHER]), update(revision, "set", mappings=[OTHER], unknown=True),
-            update(revision, "set", mappings=[OTHER, {**PAIR, "group_id": 1}]),
-            update(revision, "set", mappings=[OTHER, {**PAIR, "external_value": " "}]),
+        for case, request in (
+            ("overlap", update(revision, "edit", add=[other], remove=[other])),
+            ("extra", update(revision, "set", mappings=[other], private_key="private-value")),
+            ("numeric", update(revision, "set", mappings=[other, numeric])),
+            ("blank", update(revision, "set", mappings=[other, {**PAIR, "external_value": " "}])),
         ):
-            result = await mapping_client.call_tool("admin_apply", {"request": request}, raise_on_error=False)
-            assert result.is_error
-            assert await snapshot(mapping_client) == saved
-        with pytest.raises(ValidationError):
-            TypeAdapter(APPLY.request_type).validate_python(update(revision, "edit", add=[{**OTHER, "external_value": "\ud800"}]))
+            with subtests.test(case=case):
+                failure = await mapping_client.call_tool("admin_apply", {"request": request}, raise_on_error=False)
+                assert failure.is_error and failure.structured_content is None
+                guidance = failure.meta["computerlove.tech/umbod"]["guidance"]
+                assert guidance["error"]["code"] == "invalid_arguments"
+                public = json.dumps(failure.meta) + "".join(block.model_dump_json() for block in failure.content)
+                for sentinel in ("private-", "private_key", str(numeric["group_id"]), revision):
+                    assert sentinel not in public
+        assert await snapshot(mapping_client) == saved
 
 
 @pytest.mark.asyncio

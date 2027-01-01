@@ -17,6 +17,7 @@ from umbod.core.system_settings import SettingsPermissionDenied, SettingsSource
 from umbod.core.system_settings.provider_group_mappings import (
     EditProviderGroupMappings,
     EffectiveProviderGroupMappings,
+    InvalidProviderGroupMappingsEdit,
     PreparedMappingReset,
     ProviderGroupMapping,
     ProviderGroupMappings,
@@ -37,11 +38,22 @@ _SECOND = ProviderGroupMapping(external_value="staff", group_id="other")
 _THIRD = ProviderGroupMapping(external_value=" Ståff ", group_id="team")
 
 
-@pytest.mark.parametrize("revision", [None, 42, "a" * 63, "a" * 65, "A" * 64, "g" * 64, "a" * 64 + "\n"])
-def test_set_mappings_rejects_malformed_revision(revision: object) -> None:
+@pytest.mark.parametrize(
+    ("revision", "error_type"),
+    [
+        pytest.param(None, "string_type", id="null"),
+        pytest.param(42, "string_type", id="number"),
+        pytest.param("a" * 63, "string_pattern_mismatch", id="short"),
+        pytest.param("a" * 65, "string_pattern_mismatch", id="long"),
+        pytest.param("A" * 64, "string_pattern_mismatch", id="uppercase"),
+        pytest.param("g" * 64, "string_pattern_mismatch", id="non-hex"),
+        pytest.param("a" * 64 + "\n", "string_pattern_mismatch", id="trailing-newline"),
+    ],
+)
+def test_set_mappings_rejects_malformed_revision(revision: object, error_type: str) -> None:
     with pytest.raises(ValidationError) as caught:
         SetProviderGroupMappings.model_validate({"operation": "set", "expected_revision": revision, "mappings": []})
-    assert [error["loc"] for error in caught.value.errors()] == [("expected_revision",)]
+    assert [(error["loc"], error["type"]) for error in caught.value.errors()] == [(("expected_revision",), error_type)]
 
 
 @pytest_asyncio.fixture
@@ -114,6 +126,71 @@ async def test_edit_preserves_survivors_and_appends_exact_pairs_in_order(service
     assert isinstance(result, EffectiveProviderGroupMappings)
     assert result.mappings == (_THIRD, _RULE, new, another)
     assert result == await service.get(_ADMINISTRATOR)
+
+
+@pytest.mark.asyncio
+async def test_set_rejects_all_unregistered_groups_without_saving_valid_prefix(
+    service: ProviderGroupMappingsService,
+) -> None:
+    saved = await set_mappings(service, (_RULE,))
+    mappings = (
+        _SECOND,
+        ProviderGroupMapping(external_value="staff", group_id="missing"),
+        ProviderGroupMapping(external_value="staff", group_id="unknown"),
+    )
+    change = SetProviderGroupMappings(operation="set", expected_revision=saved.revision, mappings=mappings)
+    assert await service.update(_ADMINISTRATOR, change) == UnregisteredMappingGroups((1, 2), "mappings")
+    assert await service.get(_ADMINISTRATOR) == saved
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("add", "remove", "expected"),
+    [
+        pytest.param(
+            (_SECOND, ProviderGroupMapping(external_value="staff", group_id="missing")), (),
+            UnregisteredMappingGroups((1,), "add"), id="add-unregistered",
+        ),
+        pytest.param(
+            (_SECOND, _RULE), (), InvalidProviderGroupMappingsEdit("add", (1,), "already_mapped"), id="add-existing",
+        ),
+        pytest.param(
+            (), (_RULE, _SECOND), InvalidProviderGroupMappingsEdit("remove", (1,), "not_mapped"), id="remove-absent",
+        ),
+    ],
+)
+async def test_invalid_edit_reports_original_index_without_applying_valid_prefix(
+    service: ProviderGroupMappingsService,
+    add: ProviderGroupMappings,
+    remove: ProviderGroupMappings,
+    expected: UnregisteredMappingGroups | InvalidProviderGroupMappingsEdit,
+) -> None:
+    saved = await set_mappings(service, (_RULE, _THIRD))
+    edit = EditProviderGroupMappings(operation="edit", expected_revision=saved.revision, add=add, remove=remove)
+    assert await service.update(_ADMINISTRATOR, edit) == expected
+    assert await service.get(_ADMINISTRATOR) == saved
+
+
+@pytest.mark.asyncio
+async def test_stale_revision_precedes_identical_set_and_edit_validation(service: ProviderGroupMappingsService) -> None:
+    initial = await service.get(_ADMINISTRATOR)
+    saved = await set_mappings(service, (_RULE,))
+    identical = SetProviderGroupMappings(operation="set", expected_revision=initial.revision, mappings=saved.mappings)
+    invalid = EditProviderGroupMappings(operation="edit", expected_revision=initial.revision, add=(_RULE,))
+    for change in (identical, invalid):
+        assert await service.update(_ADMINISTRATOR, change) == ProviderGroupMappingsRevisionConflict()
+        assert await service.get(_ADMINISTRATOR) == saved
+
+
+@pytest.mark.asyncio
+async def test_removing_last_pair_saves_empty_override(service: ProviderGroupMappingsService) -> None:
+    saved = await set_mappings(service, (_RULE,))
+    edit = EditProviderGroupMappings(operation="edit", expected_revision=saved.revision, remove=(_RULE,))
+    result = await service.update(_ADMINISTRATOR, edit)
+    assert isinstance(result, EffectiveProviderGroupMappings)
+    assert result.mappings == ()
+    assert result.source is SettingsSource.ADMIN_OVERRIDE
+    assert await service.get(_ADMINISTRATOR) == result
 
 
 @pytest.mark.asyncio

@@ -1,15 +1,16 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import cast
-from unittest.mock import Mock, call, create_autospec
+from unittest.mock import Mock, create_autospec
 from uuid import uuid4
 
 import pytest
 from pydantic import ValidationError
 
 from umbod.core.callers import CallerSnapshot
-from umbod.core.filesystem import MissingNode, NamespaceDriver, Node, Permission, StorageFailure
+from umbod.core.filesystem import MissingNode, Node, NodeId, Permission, StorageFailure
 from umbod.core.filesystem.authorization import FilesystemAuthorization, FilesystemIdentityResolver, PermissionDenied
+from umbod.core.filesystem.ports import NamespaceReader
 from umbod.core.filesystem.transactions import FilesystemTransactions
 from umbod.core.filesystem.browsing import BrowsingService, FilesystemBrowsing, NodeSummary, summary
 from umbod.core.filesystem.namespace import initial_root
@@ -26,13 +27,13 @@ class BrowsingMocks:
 
 @pytest.fixture
 def browsing_mocks() -> BrowsingMocks:
-    namespace = create_autospec(NamespaceDriver, instance=True, spec_set=True)
+    namespace = create_autospec(NamespaceReader, instance=True, spec_set=True)
     authorization = create_autospec(FilesystemAuthorization, instance=True, spec_set=True)
     root = initial_root()
     namespace.get_node.return_value = root
     namespace.list_children.return_value = []
     browsing: FilesystemBrowsing = BrowsingService(
-        cast(NamespaceDriver, namespace), cast(FilesystemAuthorization, authorization),
+        cast(NamespaceReader, namespace), cast(FilesystemAuthorization, authorization),
         create_autospec(FilesystemIdentityResolver, instance=True, spec_set=True),
         create_autospec(FilesystemTransactions, instance=True, spec_set=True),
     )
@@ -53,12 +54,13 @@ async def test_browsing_uses_only_discover_and_necessary_namespace_reads(
     context = browsing_mocks
     result = await observe(context, operation)
     assert len(result) == (0 if operation == "list" else 1)
-    assert context.authorization.mock_calls == [call.require(caller("alice"), context.root.id, Permission.DISCOVER)]
-    expected = {
-        "node": [call.get_node(context.root.id)],
-        "list": [call.get_node(context.root.id), call.list_children(context.root.id)],
-    }
-    assert context.namespace.mock_calls == expected[operation]
+    context.authorization.require.assert_awaited_once_with(caller("alice"), context.root.id, Permission.DISCOVER)
+    context.authorization.decide.assert_not_called()
+    context.namespace.get_node.assert_awaited_once_with(context.root.id)
+    if operation == "list":
+        context.namespace.list_children.assert_awaited_once_with(context.root.id)
+    else:
+        context.namespace.list_children.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -132,40 +134,57 @@ async def test_authorization_faults_are_not_mistaken_for_namespace_absence(
     assert caught.value is failure
 
 
+def arrange_child_failure(
+    context: BrowsingMocks, position: int, failure: Exception,
+) -> tuple[Node, list[Node], set[NodeId]]:
+    visible = [context.root.model_copy(update={"id": uuid4(), "name": name}) for name in ("A", "C")]
+    target = context.root.model_copy(update={"id": uuid4(), "name": "B"})
+    children = visible.copy()
+    children.insert(position, target)
+    context.namespace.list_children.return_value = children
+    allowed_ids = {context.root.id, *(child.id for child in children)}
+    checked: set[NodeId] = set()
+    expected_caller = caller("alice")
+
+    async def require(caller: CallerSnapshot, node_id: NodeId, permission: Permission) -> None:
+        assert caller == expected_caller
+        assert permission == Permission.DISCOVER
+        assert node_id in allowed_ids
+        checked.add(node_id)
+        if node_id == target.id:
+            raise failure
+
+    context.authorization.require.side_effect = require
+    return target, visible, checked
+
+
 @pytest.mark.asyncio
+@pytest.mark.parametrize("position", [0, 1, 2], ids=["first", "middle", "last"])
 @pytest.mark.parametrize("failure_type", [StorageFailure, RuntimeError, MissingNode])
 async def test_child_authorization_fault_aborts_without_returning_partial_results(
-    browsing_mocks: BrowsingMocks, failure_type: type[Exception],
+    browsing_mocks: BrowsingMocks, failure_type: type[Exception], position: int,
 ) -> None:
     context = browsing_mocks
-    first = context.root.model_copy(update={"id": uuid4(), "name": "A"})
-    second = context.root.model_copy(update={"id": uuid4(), "name": "B"})
-    third = context.root.model_copy(update={"id": uuid4(), "name": "C"})
-    context.namespace.list_children.return_value = [first, second, third]
     failure = failure_type("child authorization failed")
-    context.authorization.require.side_effect = [None, None, failure]
+    target, _, checked = arrange_child_failure(context, position, failure)
     with pytest.raises(failure_type) as caught:
         await context.browsing.list_children(caller("alice"), context.root.id)
     assert caught.value is failure
-    assert context.authorization.require.await_args_list == [
-        call(caller("alice"), node.id, Permission.DISCOVER)
-        for node in (context.root, first, second)
-    ]
+    assert {context.root.id, target.id} <= checked
+    context.authorization.decide.assert_not_called()
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("position", [0, 1, 2], ids=["first", "middle", "last"])
 async def test_child_denial_is_omitted_without_skipping_later_children(
-    browsing_mocks: BrowsingMocks,
+    browsing_mocks: BrowsingMocks, position: int,
 ) -> None:
     context = browsing_mocks
-    first = context.root.model_copy(update={"id": uuid4(), "name": "A"})
-    hidden = context.root.model_copy(update={"id": uuid4(), "name": "B"})
-    last = context.root.model_copy(update={"id": uuid4(), "name": "C"})
-    context.namespace.list_children.return_value = [first, hidden, last]
-    context.authorization.require.side_effect = [None, None, PermissionDenied("denied"), None]
+    hidden, visible, checked = arrange_child_failure(context, position, PermissionDenied("denied"))
     result = await context.browsing.list_children(caller("alice"), context.root.id)
-    assert [item.id for item in result] == [first.id, last.id]
-    assert context.authorization.require.await_count == 4
+    assert [item.id for item in result] == [node.id for node in visible]
+    assert checked == {context.root.id, hidden.id, *(node.id for node in visible)}
+    context.authorization.decide.assert_not_called()
 
 
 @pytest.mark.asyncio

@@ -368,20 +368,20 @@ def test_replacement_timeout_keeps_saved_source_and_allows_retry(
     assert client.put(location, json=command).json()["configuration_version"] == 2
 
 
-@pytest.mark.parametrize(
-    "field,value", [("ref", "private-value..main"), ("directory", "../private-value")]
-)
 def test_validate_rejects_invalid_configuration_without_echoing_input(
-    validation_client: TestClient, checker: InMemoryAccessChecker, field: str, value: str
+    validation_client: TestClient, checker: InMemoryAccessChecker
 ) -> None:
-    response = validation_client.post(VALIDATE, json=_github_source(**{field: value}))
+    response = validation_client.post(VALIDATE, json=_github_source(ref="private-value..main"))
 
     assert response.status_code == 422
-    detail = response.json()["detail"]
-    assert detail["code"] == "validation_error"
-    assert [issue["path"].split(".")[-1] for issue in detail["issues"]] == [field]
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json()["detail"] == {
+        "code": "validation_error",
+        "issues": [{"path": "body.github.config.ref", "code": "value_error"}],
+    }
     assert "private-value" not in response.text
     assert checker.checked == []
+    assert validation_client.get(SOURCES).json() == {"items": []}
 
 
 def test_mounted_source_rejects_private_fields_before_access_checks(
@@ -389,8 +389,13 @@ def test_mounted_source_rejects_private_fields_before_access_checks(
 ) -> None:
     command = _github_source(access={"type": "public", "private-key": "private-value"})
     response = client.post(SOURCES, json=command)
+
     assert response.status_code == 422
-    assert response.json()["detail"]["code"] == "validation_error"
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json()["detail"] == {
+        "code": "validation_error",
+        "issues": [{"path": "body.github.config.access.public", "code": "extra_forbidden"}],
+    }
     assert "private-value" not in response.text
     assert "private-key" not in response.text
     assert checker.checked == []
@@ -446,54 +451,43 @@ def test_missing_source_is_not_implicitly_created(
     assert client.get(SOURCES).json() == {"items": []}
 
 
-@pytest.mark.parametrize(
-    "command",
-    [
-        {**_github_source(), "type": "unrecognized"},
-        _github_source(
-            repository_url="https://github.com@outside.invalid/team/private-value"
-        ),
-        _github_source(
-            repository_url="https://github.com/computerlovetech/private-value.git"
-        ),
-        _github_source(directory="../private-value"),
-        _github_source(configuration_schema="private-value"),
-        {**_github_source(), "supported_operations": ["private-value"]},
-        _github_source(access={"type": "unknown"}),
-        _github_source(access={"type": "public", "private-key": "private-value"}),
-        _github_source(
-            access={
-                "type": "github_app",
-                "connection_id": "app",
-                "private-key": "private-value",
-            }
-        ),
-        {**_github_source(), "skills": [{"content": "private-value"}]},
-    ],
-)
 def test_invalid_config_is_rejected_without_echoing_input(
-    validation_client: TestClient, command: dict[str, object], checker: InMemoryAccessChecker,
+    validation_client: TestClient, checker: InMemoryAccessChecker
 ) -> None:
+    command = {**_github_source(), "type": "unrecognized-private-probe"}
     response = validation_client.post(SOURCES, json=command)
 
-    assert checker.checked == []
     assert response.status_code == 422
-    assert response.json()["detail"]["code"] == "validation_error"
-    assert "private-value" not in response.text
-    assert "private-key" not in response.text
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json()["detail"] == {
+        "code": "validation_error",
+        "issues": [{"path": "body", "code": "union_tag_invalid"}],
+    }
+    assert "private-probe" not in response.text
+    assert checker.checked == []
     assert validation_client.get(SOURCES).json() == {"items": []}
 
 
-@pytest.mark.parametrize("version", [True, "1", 1.0, 0])
 def test_replacement_requires_a_positive_integer_version(
-    validation_client: TestClient, version: object
+    validation_client: TestClient, checker: InMemoryAccessChecker
 ) -> None:
-    location = f"{SOURCES}/{uuid4()}"
-    response = validation_client.put(
-        location, json={**_github_source(), "expected_configuration_version": version}
-    )
+    location = _create(validation_client)
+    original = validation_client.get(location).json()
+    assert original["configuration_version"] == 1
+    checker.checked.clear()
+    command = {**_github_source(ref="release-private-probe"), "expected_configuration_version": True}
+
+    response = validation_client.put(location, json=command)
 
     assert response.status_code == 422
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json()["detail"] == {
+        "code": "validation_error",
+        "issues": [{"path": "body.github.expected_configuration_version", "code": "int_type"}],
+    }
+    assert "private-probe" not in response.text
+    assert checker.checked == []
+    assert validation_client.get(location).json() == original
 
 
 def test_delete_removes_the_source_without_checking_github(

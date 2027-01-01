@@ -228,12 +228,39 @@ async def test_agent_receives_validation_error_for_missing_required_tool_argumen
 
 @pytest.mark.asyncio
 async def test_agent_cannot_distinguish_unknown_tool_from_unauthorized_tool(runtime_resources: AsyncExitStack) -> None:
-    (app, token, _context, _echo, _) = await build_public_app(runtime_resources)
-    async with app.router.lifespan_context(app):
-        async with Client(_http_transport(app, token)) as client:
-            with pytest.raises(ToolError) as rejection:
-                await client.call_tool('unknown_tool', {})
-    assert str(rejection.value) == "Authorization failed for tool 'unknown_tool': not found or not authorized"
+    app, token, context, echo, group = await build_public_app(runtime_resources)
+    name = echo.route("echo_message")
+    missing = echo.route("missing_message")
+    arguments = {"message": "private-echo-payload"}
+    private_values = (
+        token, "agent@example.com", group.group_id, group.instance_id, echo.identity,
+        str(echo.identifier), echo.identifier.hex, arguments["message"],
+    )
+
+    async def denial(client: Client, requested: str) -> str:
+        with pytest.raises(ToolError) as rejection:
+            await client.call_tool(requested, arguments)
+        text = str(rejection.value)
+        if not text.strip():
+            pytest.fail("Tool denial was empty")
+        normalized = text.replace(requested, "<tool>")
+        if any(value.casefold() in normalized.casefold() for value in private_values):
+            pytest.fail("Tool denial exposed private details")
+        return normalized
+
+    async with app.router.lifespan_context(app), Client(_http_transport(app, token)) as client:
+        assert missing not in await _wait_for_echo_discovery(client, name, visible=True)
+        result = await client.call_tool(name, arguments)
+        if result.structured_content != {"result": arguments}:
+            pytest.fail("Authorized echo did not return the supplied message")
+        baseline = await denial(client, missing)
+
+        await _revoke_echo_permission(context, group, echo.identity)
+        await _wait_for_echo_discovery(client, name, visible=False)
+        revoked_denial = await denial(client, name)
+        missing_denial = await denial(client, missing)
+        if not baseline == revoked_denial == missing_denial:
+            pytest.fail("Tool denials differed from the pre-revocation missing-tool denial")
 
 @pytest.mark.asyncio
 async def test_admin_changes_routes_for_an_open_client(

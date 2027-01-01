@@ -1,3 +1,4 @@
+from typing import Never
 from uuid import uuid4
 
 import pytest
@@ -6,9 +7,9 @@ from pydantic import ValidationError
 from umbod.core.callers import AuthenticationProvenance
 from umbod.core.filesystem import AccessGrant, Permission, Principal, PrincipalType
 from umbod.core.filesystem.authorization import PermissionDenied, VerifiedIdentityResolver
-from tests.support.filesystem.group_sharing import sharing_node
+from tests.support.filesystem.group_sharing import EmptyManagedDirectory, sharing_node
 from umbod.core.filesystem.sharing import (
-    GroupSharingRecipient, SharingRecipientSearchQuery, SharingRecipientType,
+    ALL_RECIPIENT_TYPES, GroupSharingRecipient, SharingRecipientSearchQuery, SharingRecipientType,
     SharingScope, SharingService, UserSharingRecipient,
 )
 from umbod.core.groups import RegisterGroupMetadata
@@ -95,11 +96,21 @@ async def test_group_matching_is_normalized_literal_id_or_label_and_reuses_eligi
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("types", [GROUP, USER, BOTH])
-@pytest.mark.parametrize("permissions", [set(), {Permission.DISCOVER}, {Permission.SHARE}])
+@pytest.mark.parametrize(
+    "types", [GROUP, USER, BOTH, frozenset({"managed"}), ALL_RECIPIENT_TYPES],
+    ids=["group", "user", "group-and-user", "managed", "all-recipients"],
+)
+@pytest.mark.parametrize(
+    "permissions", [set(), {Permission.DISCOVER}, {Permission.SHARE}],
+    ids=["no-permissions", "discover-only", "share-only"],
+)
 async def test_authority_precedes_all_catalogue_and_directory_reads_even_for_missing_nodes(
-    types: frozenset[SharingRecipientType], permissions: set[Permission],
+    types: frozenset[SharingRecipientType], permissions: set[Permission], monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    async def forbidden_search(self: EmptyManagedDirectory, query: str, limit: int) -> Never:
+        raise AssertionError("Managed directory must not be searched")
+
+    monkeypatch.setattr(EmptyManagedDirectory, "search", forbidden_search)
     ports = transactions()
     ports.users = UnreadableUsers()
     node_id = sharing_node().id

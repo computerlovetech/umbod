@@ -1,3 +1,6 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import datetime, timezone
 from unittest.mock import AsyncMock, Mock
 
@@ -32,12 +35,13 @@ from umbod.core.group_grants.registry import (
     GrantTargetRegistry,
     ManagedCredential,
 )
-from umbod.core.group_grants.sources import GrantTargetNotFound, resolve_grant_sources
+from umbod.core.group_grants.sources import GrantTargetNotFound
 from umbod.core.groups import GroupDeleted, GroupInstance
 from umbod.core.persistence import (
     Database,
     DatabaseSession,
     PersistenceOperationError,
+    ReadSession,
     TransactionMode,
 )
 from umbod.core.skills import DatabasePublishedSkillReader, SkillRef
@@ -48,7 +52,7 @@ from umbod.core.skills.deletion import (
     delete_prepared_skill_source_in_session,
     prepare_delete_skill_source_in_session,
 )
-from umbod.core.skills.grant_store import DatabaseSkillGrantService
+from umbod.core.skills.grant_store import DatabaseSkillGrantService, SkillGrantDelta
 from umbod.core.skills.snapshot_store import DatabaseSkillSnapshotStore
 from umbod.core.skills.store import DatabaseSkillSourceConfigurationStore
 from umbod.core.skills.target_grants import (
@@ -118,17 +122,25 @@ async def test_expiry_during_skills_projection_denies_approved_content(
     )
     current = ManagedCredential(agent.target, rotated.metadata.credential_id, agent.audience)
     reader = DatabasePublishedSkillReader(database, registry=DEFAULT_TARGET_REGISTRY)
-    assert len(await reader.list_for_credential(current)) == 1
-    clock = Mock(side_effect=[datetime.now(timezone.utc), expiry])
+    clock = Mock(return_value=datetime(2098, 12, 31, tzinfo=timezone.utc))
     monkeypatch.setattr(SystemCredentialClock, "now", clock)
+    approved = await reader.list_for_credential(current)
+    assert [item.skill.name for item in approved] == [ref.name]
+    read_session = database.read_session
+
+    @asynccontextmanager
+    async def expiring_session() -> AsyncIterator[ReadSession]:
+        async with read_session() as session:
+            yield session
+        clock.return_value = expiry
+
+    monkeypatch.setattr(database, "read_session", expiring_session)
     with pytest.raises(InvalidManagedCredential):
         await reader.list_for_credential(current)
+    assert clock.return_value == expiry
 
 
-@pytest.mark.asyncio
-async def test_multiple_skill_additions_resolve_live_target_once_per_batch(
-    database: Database, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def _skill_batch(database: Database) -> tuple[GrantTarget, tuple[SkillRef, ...]]:
     group = await register_skill_group(database, "team")
     agent = await _issue(database, group)
     source = await configure_skill_source(database)
@@ -137,19 +149,36 @@ async def test_multiple_skill_additions_resolve_live_target_once_per_batch(
         DatabaseSkillSnapshotStore(database, registry=DEFAULT_TARGET_REGISTRY), source, "approved", *names
     )
     refs = tuple(SkillRef(source_id=source.id, name=name) for name in names)
+    return agent.target, refs
+
+
+@pytest.mark.asyncio
+async def test_three_skill_grants_can_be_removed_and_restored(database: Database) -> None:
+    target, refs = await _skill_batch(database)
     service = SkillGrantManagementService(database, _ACCESS, registry=DEFAULT_TARGET_REGISTRY)
-    current = await service.read(_ADMIN, agent.target)
-    resolve = AsyncMock(wraps=resolve_grant_sources)
-    monkeypatch.setattr("umbod.core.group_grants.store.resolve_grant_sources", resolve)
+    current = await service.read(_ADMIN, target)
+    for direct in (refs, (), refs):
+        saved = await service.replace(_ADMIN, target, current.etag, False, direct)
+        current = await service.read(_ADMIN, target)
+        assert saved.direct == current.direct == direct
 
-    saved = await service.replace(_ADMIN, agent.target, current.etag, False, refs)
 
-    assert resolve.await_count == 1
-    assert (await service.read(_ADMIN, agent.target)).direct == refs
-    removed = await service.replace(_ADMIN, agent.target, saved.etag, False, ())
-    assert resolve.await_count == 1
-    await service.replace(_ADMIN, agent.target, removed.etag, False, refs)
-    assert resolve.await_count == 2
+@pytest.mark.asyncio
+async def test_multiple_skill_additions_resolve_live_target_once_per_batch(database: Database) -> None:
+    target, refs = await _skill_batch(database)
+    agent = DEFAULT_TARGET_REGISTRY.adapter(target)
+    resolve = AsyncMock(wraps=agent.resolve)
+    registry = GrantTargetRegistry(tuple(
+        replace(adapter, resolve=resolve) if adapter is agent else adapter
+        for adapter in DEFAULT_TARGET_REGISTRY.adapters
+    ))
+    add = SkillGrantDelta(frozenset(refs), frozenset())
+    remove = SkillGrantDelta(frozenset(), frozenset(refs))
+    for delta, budget in ((add, 1), (remove, 0), (add, 1)):
+        resolve.reset_mock()
+        async with database.session(mode=TransactionMode.SERIALIZED_WRITE) as session:
+            await delta.apply(session, target, registry=registry)
+        assert resolve.await_count == budget
 
 
 @pytest.mark.asyncio

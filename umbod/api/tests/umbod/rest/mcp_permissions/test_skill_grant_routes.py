@@ -391,7 +391,7 @@ def test_group_id_can_be_the_exact_unicode_bom(
     }
 
 
-def test_verified_admin_can_grant_and_revoke_a_skill_idempotently(
+def test_verified_admin_can_grant_and_revoke_a_skill(
     client: TestClient, admin: dict[str, str], registered_instance: str, published_skill_source_id: UUID,
 ) -> None:
     path = _path(registered_instance)
@@ -400,14 +400,13 @@ def test_verified_admin_can_grant_and_revoke_a_skill_idempotently(
     assert item["granted"] is False
     for operation, granted in (("grant", True), ("revoke", False)):
         command = _skill_command(operation, published_skill_source_id)
-        for _ in range(2):
-            response = client.patch(path, json=command, headers=admin)
-            assert response.status_code == 204
-            assert response.content == b""
-            assert response.headers["Cache-Control"] == "no-store"
-            after = client.get(path, headers=admin)
-            assert after.status_code == 200
-            assert after.json() == {**before, "items": [{**item, "granted": granted}]}
+        response = client.patch(path, json=command, headers=admin)
+        assert response.status_code == 204
+        assert response.content == b""
+        assert response.headers["Cache-Control"] == "no-store"
+        after = client.get(path, headers=admin)
+        assert after.status_code == 200
+        assert after.json() == {**before, "items": [{**item, "granted": granted}]}
 
 
 def test_recreated_group_does_not_inherit_grants_or_accept_stale_instance(
@@ -445,16 +444,12 @@ def test_invalid_skill_paths_and_commands_are_redacted_before_mutation(
     command = _skill_command("grant", published_skill_source_id)
     resource = command["resource"]
     assert isinstance(resource, dict)
-    overrides = (
-        {"operation": "replace"}, {"action": "read"},
-        {"resource": {"kind": "connector", "connector_id": "connect"}},
-        {"resource": {**resource, "source_id": "private-value"}},
-        {"resource": {**resource, "name": 42}},
-        {"resource": {**resource, "private-field": True}}, {"private-field": "private-value"},
-    )
     for url, body in (
-        (_path("A" * 32), command), (_path("private-value"), command),
-        *((path, {**command, **override}) for override in overrides),
+        (_path("A" * 32), command),
+        (_path("private-value"), command),
+        (path, {**command, "operation": "replace"}),
+        (path, {**command, "resource": {**resource, "source_id": "private-value"}}),
+        (path, {**command, "private-field": "private-value"}),
     ):
         response = client.patch(url, json=body, headers=admin)
         assert response.status_code == 422

@@ -8,7 +8,7 @@ from umbod.logging import create_application_failure_signal
 from umbod.mcp.listeners import create_mcp_signals, register_mcp_listeners
 from umbod.mcp.logging import McpAuditRecorder, McpToolInvocationLogSink
 from tests.support import InMemoryMcpMetricsRecorder
-from umbod.mcp.metrics import InvocationScope, McpMetricsRecorder
+from umbod.mcp.metrics import InvocationScope, McpMetricsRecorder, ToolInvocationMetricIdentity
 from umbod.mcp.signals import McpInvocationPublisher, McpSignals, McpToolIdentity, McpToolInvocationCompleted, ToolInventoryObserved
 
 
@@ -81,10 +81,20 @@ def test_inventory_repeated_observations_initialize_zero_series_without_completi
 def test_inventory_failure_does_not_skip_remaining_identities(ports: tuple[Mock, Mock, Mock]) -> None:
     application_failures = create_application_failure_signal()
     log, metrics, audit = ports
-    metrics.initialize_invocation.side_effect = [RuntimeError("failure"), None]
-    signals = create_mcp_signals(log, metrics, audit, application_failures=application_failures)
-    signals.tool_inventory_observed.send(ToolInventoryObserved((McpToolIdentity("first", None, None), McpToolIdentity("second", None, None))))
-    assert metrics.initialize_invocation.call_count == 2
+    failed = McpToolIdentity("first", None, None)
+    successful = McpToolIdentity("second", None, None)
+    attempted: list[str] = []
+
+    def initialize(identity: ToolInvocationMetricIdentity) -> None:
+        attempted.append(identity.tool_name)
+        if identity.tool_name == failed.tool_name:
+            raise RuntimeError("failure")
+
+    metrics.initialize_invocation.side_effect = initialize
+    signals = create_mcp_signals(log, metrics, audit, application_failures)
+    signals.tool_inventory_observed.send(ToolInventoryObserved((failed, successful)))
+
+    assert sorted(attempted) == sorted([failed.tool_name, successful.tool_name])
 
 
 @pytest.mark.parametrize("connector_id,scope", [(None, InvocationScope.REQUEST), ("connector", InvocationScope.CONNECTOR)])

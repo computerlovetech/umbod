@@ -150,10 +150,10 @@ async def test_root_evaluation_denies_without_owner_or_grant_reads(
         node_id=node_id, principal=principal("alice", PrincipalType.USER, "provider"), permissions={Permission.READ}, recursive=True,
     )]
     assert not (await authorization.decide(caller("alice"), node_id, Permission.READ)).allowed
-    assert namespace.mock_calls == [("get_node", (node_id,), {})]
-    assert policies.mock_calls == [
-        ("list_namespace_policies", (), {}),
-    ]
+    policies.get_owner.assert_not_called()
+    policies.find_owner.assert_not_called()
+    policies.list_grants.assert_not_called()
+    policies.list_granted_node_ids.assert_not_called()
 
 
 @pytest.mark.asyncio

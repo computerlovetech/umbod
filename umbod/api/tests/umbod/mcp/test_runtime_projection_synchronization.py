@@ -521,13 +521,14 @@ async def test_empty_poll_reports_only_failed_recovery_without_saving(
     failures.events.clear()
     store.get_last_processed_sequence.side_effect = None
     error = RuntimeError("recovery failed")
-    reconcile.side_effect = [error, DEFAULT]
+    reconcile.side_effect = error
 
     with pytest.raises(RuntimeError) as raised:
         await synchronizer.poll_once()
     assert raised.value is error
     event = _projection_failure(failures, "poll", "reconcile", 0)
     assert health.failed and not health.ready
+    reconcile.side_effect = None
     assert not await synchronizer.poll_once()
     assert health.ready and not health.failed
     assert failures.events == [event]

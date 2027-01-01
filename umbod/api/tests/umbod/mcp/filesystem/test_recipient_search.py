@@ -202,17 +202,15 @@ async def test_retained_tool_rechecks_current_identity_before_directory_reads(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("permissions", [set(), {Permission.DISCOVER}, {Permission.SHARE}])
-async def test_both_node_permissions_precede_directory_lookup(
-    filesystem_invocation_mcp: FilesystemMcp, monkeypatch: pytest.MonkeyPatch, permissions: set[Permission],
+async def test_discover_only_recipient_search_returns_denied_without_directory_lookup(
+    filesystem_invocation_mcp: FilesystemMcp, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     async with Client(filesystem_invocation_mcp.server) as client:
         node_id = await create_node(client, await root_id(client), "private", "file")
-    if permissions:
-        await create_access_control_driver(database=filesystem_invocation_mcp.database).add_grant(AccessGrant(
-            node_id=UUID(node_id), principal=Principal(type=PrincipalType.USER, issuer="https://issuer", id="bob"),
-            permissions=permissions, recursive=False,
-        ))
+    await create_access_control_driver(database=filesystem_invocation_mcp.database).add_grant(AccessGrant(
+        node_id=UUID(node_id), principal=Principal(type=PrincipalType.USER, issuer="https://issuer", id="bob"),
+        permissions={Permission.DISCOVER}, recursive=False,
+    ))
     search = AsyncMock(side_effect=AssertionError("directory lookup before node authority"))
     monkeypatch.setattr(SessionObservedUsers, "search_user_names", search)
     filesystem_invocation_mcp.callers.current.set(caller_snapshot(

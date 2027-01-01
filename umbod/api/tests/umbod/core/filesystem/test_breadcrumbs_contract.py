@@ -127,7 +127,14 @@ async def test_missing_node_after_successful_authorization_is_storage_failure(co
 
 @pytest.mark.asyncio
 async def test_missing_ancestor_before_authorization_denies_target(context: BreadcrumbMocks) -> None:
-    context.namespace.get_node.side_effect = [context.target, MissingNode("private")]
+    nodes = {context.target.id: context.target, ROOT_ID: initial_root()}
+
+    async def get_node(node_id: NodeId) -> Node:
+        if node_id == context.target.parent_id:
+            raise MissingNode("private")
+        return nodes[node_id]
+
+    context.namespace.get_node.side_effect = get_node
     with pytest.raises(PermissionDenied):
         await context.service.get_breadcrumbs(caller("alice"), context.target.id)
 

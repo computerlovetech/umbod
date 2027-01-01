@@ -14,7 +14,7 @@ from umbod.core.invocation.tools.execution import PreparedToolExecution, ToolExe
 from umbod.logging import OpenTelemetryJsonFormatter, create_application_failure_signal
 from umbod.mcp.listeners import create_mcp_signals
 from umbod.mcp.logging import McpAuditRecorder, McpToolInvocationLogSink
-from umbod.mcp.metrics import McpMetricsRecorder
+from umbod.mcp.metrics import McpMetricsRecorder, ToolInvocationMetricIdentity
 from umbod.mcp.signals import McpToolIdentity, McpToolInvocationCompleted, SignalToolExecutionPipelineFactory, ToolInventoryObserved
 
 
@@ -130,17 +130,20 @@ def test_inventory_receiver_failure_publishes_and_continues_with_remaining_ident
     log = Mock(spec=McpToolInvocationLogSink)
     metrics = Mock(spec=McpMetricsRecorder)
     audit = Mock(spec=McpAuditRecorder)
-    metrics.initialize_invocation.side_effect = [RuntimeError("private-token"), None]
+    failed = McpToolIdentity("private-first", "private-connector", "private-operation")
+    successful = McpToolIdentity("private-second", None, None)
+    attempted: list[str] = []
+
+    def initialize(identity: ToolInvocationMetricIdentity) -> None:
+        attempted.append(identity.tool_name)
+        if identity.tool_name == failed.tool_name:
+            raise RuntimeError("private-token")
+
+    metrics.initialize_invocation.side_effect = initialize
     signals = create_mcp_signals(log, metrics, audit, application_failures)
+    signals.tool_inventory_observed.send(ToolInventoryObserved((failed, successful)))
 
-    signals.tool_inventory_observed.send(ToolInventoryObserved((
-        McpToolIdentity("private-first", "private-connector", "private-operation"),
-        McpToolIdentity("private-second", None, None),
-    )))
-
-    assert [call.args[0].tool_name for call in metrics.initialize_invocation.call_args_list] == [
-        "private-first", "private-second",
-    ]
+    assert sorted(attempted) == sorted([failed.tool_name, successful.tool_name])
     assert len(failures.events) == 1
     event = failures.events[0]
     assert dict(event.attributes)["receiver.name"] == "mcp.inventory.metrics"

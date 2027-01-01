@@ -9,11 +9,16 @@ from tests.support.connector_permissions import patch_group_permissions
 from tests.support.groups import delete_group
 from umbod.core.administrator.connector_configuration import AdministratorPrincipal
 from umbod.core.group_grants import GroupGrantTarget
-from umbod.core.group_grants.sources import StaleGrantSources, GrantTargetNotFound
+from umbod.core.group_grants.sources import GrantSources, StaleGrantSources, GrantTargetNotFound
 from umbod.core.permissions.management import ConnectorGrantManagementService
 from umbod.core.group_grants.authorization import InvalidManagedCredential
-from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY, ManagedCredential
-from umbod.core.permissions.authority import ConnectorGrantSnapshot, connector_snapshot_in_session
+from umbod.core.group_grants.registry import DEFAULT_TARGET_REGISTRY, GrantTargetRegistry, ManagedCredential
+from umbod.core.permissions import authority
+from umbod.core.permissions.authority import (
+    ConnectorGrantSnapshot,
+    ConnectorProjectionUnavailable,
+    connector_snapshot_in_session,
+)
 from umbod.core.agent_tokens.schema import AGENT_CREDENTIAL_TABLE
 from umbod.core.groups.stores.schema import GROUP_TABLE
 from umbod.core.agent_tokens import (
@@ -35,7 +40,7 @@ from umbod.core.permissions.domain import (
     ConnectorToolRef,
     ConnectorPermissionPatch,
 )
-from umbod.core.persistence import Database, ReadSession
+from umbod.core.persistence import Database, PersistenceOperationError, ReadSession
 
 from .targets import PROMPT, TOOL, target_for
 
@@ -205,11 +210,34 @@ async def test_expiry_during_connector_projection_denies_snapshot(
         admin, RotateAgentCredential(agent_id=identity.agent_id, expires_at=expiry)
     )
     current = await credentials.verify_for_public_mcp(rotated.token)
+    clock = Mock(return_value=datetime(2098, 12, 31, tzinfo=timezone.utc))
+    monkeypatch.setattr(SystemCredentialClock, "now", clock)
+    project = authority.connector_snapshot_for_sources
+    failure = PersistenceOperationError("Capability storage unavailable")
+    advance = False
+
+    async def projection(
+        session: ReadSession, sources: GrantSources, *, registry: GrantTargetRegistry,
+    ) -> ConnectorGrantSnapshot:
+        snapshot = await project(session, sources, registry=registry)
+        if advance:
+            clock.return_value = expiry
+        if unavailable:
+            raise failure
+        return snapshot
+
+    monkeypatch.setattr(authority, "connector_snapshot_for_sources", projection)
     if unavailable:
-        monkeypatch.setattr("umbod.core.permissions.authority.read_capability_rows", AsyncMock(side_effect=RuntimeError))
-    monkeypatch.setattr(SystemCredentialClock, "now", Mock(side_effect=[datetime.now(timezone.utc), expiry]))
+        with pytest.raises(ConnectorProjectionUnavailable) as caught:
+            await _snapshot(database, current)
+        assert caught.value.__cause__ is failure
+    else:
+        assert (await _snapshot(database, current)).target == target_for(current)
+
+    advance = True
     with pytest.raises(InvalidManagedCredential):
         await _snapshot(database, current)
+    assert clock.return_value == expiry
 
 
 class InterleavedDatabase:

@@ -94,7 +94,8 @@ async def test_lost_commit_acknowledgement_is_safely_deduplicated_on_retry(datab
     lossy = AgentBehaviourService(DatabaseAgentBehaviourStore(LostAcknowledgementDatabase(database), get_default_configuration()), clock, uuid4)
     with pytest.raises(StorageUnavailable) as captured:
         await lossy.submit_report(caller, submission)
-    assert str(captured.value) == "storage_unavailable"
+    assert captured.value.code == "storage_unavailable"
+    assert str(captured.value) == captured.value.code
     receipt = await service.submit_report(caller, submission)
     assert receipt.duplicate is True
     assert (await service.list_reports(ReportQuery())).total == 1

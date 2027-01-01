@@ -251,6 +251,8 @@ async def test_legacy_mcp_factories_delegate_to_hosting(
     monkeypatch.setattr("umbod.hosting.create_mcp_app", build)
     monkeypatch.setattr(public_app, "load_server_app_config", lambda path: settings)
     assert await public_app.create_production_app() is build.return_value
+    build.assert_awaited_once_with(settings, auth_provider=None, group_permission_runtime_state=None, invocation_log_sink=None)
+
+    build.reset_mock()
     assert await public_app.create_configured_production_app(settings) is build.return_value
-    assert build.await_count == 2
-    build.assert_awaited_with(settings, auth_provider=None, group_permission_runtime_state=None, invocation_log_sink=None)
+    build.assert_awaited_once_with(settings, auth_provider=None, group_permission_runtime_state=None, invocation_log_sink=None)

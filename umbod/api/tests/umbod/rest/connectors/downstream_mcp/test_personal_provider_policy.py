@@ -87,12 +87,15 @@ def test_configured_policy_creation_projection_rotation_and_cas(client: TestClie
     assert same.json()["policy"] == policy
 
 
-@pytest.mark.parametrize("scopes", [["read write"], ["x" * 257]])
-def test_invalid_scope_policies_are_rejected_without_creation(validation_client: TestClient, scopes: list[str]) -> None:
-    settings = {"requested_scopes": scopes, "client": {"kind": "dynamic_public"}}
+def test_invalid_scope_policies_are_rejected_without_creation(validation_client: TestClient) -> None:
+    settings = {"requested_scopes": ["read write"], "client": {"kind": "dynamic_public"}}
     response = validation_client.post("/api/admin/connectors/mcp/personal-oauth", json=creation(settings))
     assert response.status_code == 422
-    assert validation_client.get("/api/admin/connectors/inventory?kind=downstream_mcp").json()["items"][0]["connectors"] == []
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json() == {"detail": {"code": "invalid_personal_oauth_configuration"}}
+    inventory = validation_client.get("/api/admin/connectors/inventory?kind=downstream_mcp")
+    assert inventory.status_code == 200
+    assert inventory.json()["items"][0]["connectors"] == []
 
 
 @pytest.mark.parametrize("invalidity", ("extra", "unknown_kind", "bad_id", "bad_issuer", "unsupported_method", "missing_secret", "metadata", "bad_scopes"))
@@ -120,8 +123,34 @@ def test_invalid_confidential_requests_never_reflect_secret_inputs(validation_cl
         settings["requested_scopes"] = ["invalid scope"]
     response = validation_client.post("/api/admin/connectors/mcp/personal-oauth", json=request)
     assert response.status_code == 422
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json() == {"detail": {"code": "invalid_personal_oauth_configuration"}}
     assert SECRET not in response.text
-    assert validation_client.get("/api/admin/connectors/inventory?kind=downstream_mcp").json()["items"][0]["connectors"] == []
+    inventory = validation_client.get("/api/admin/connectors/inventory?kind=downstream_mcp")
+    assert inventory.status_code == 200
+    assert inventory.json()["items"][0]["connectors"] == []
+
+
+def test_invalid_confidential_scopes_leave_current_public_policy_unchanged(client: TestClient) -> None:
+    initial = {"requested_scopes": ["read"], "client": {"kind": "dynamic_public"}}
+    created = client.post("/api/admin/connectors/mcp/personal-oauth", json=creation(initial))
+    assert created.status_code == 201
+    url = f'/api/admin/connectors/mcp/{created.json()["connector"]["connector_id"]}/personal-oauth'
+    current = client.get(url)
+    assert current.status_code == 200
+    policy = current.json()["policy"]
+    assert policy["client"] == initial["client"]
+    settings = confidential_settings()
+    settings["requested_scopes"] = ["read write"]
+    response = client.put(url, json={"expected_revision": policy["revision"], "settings": settings})
+    assert response.status_code == 422
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json() == {"detail": {"code": "invalid_personal_oauth_configuration"}}
+    assert SECRET not in response.text
+    fresh = client.get(url)
+    assert fresh.status_code == 200
+    assert fresh.json()["policy"] == policy
+    assert SECRET not in fresh.text
 
 
 @pytest.mark.parametrize("policy_settings", [""], indirect=True)

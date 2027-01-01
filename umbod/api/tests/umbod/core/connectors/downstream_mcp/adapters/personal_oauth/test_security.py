@@ -20,6 +20,9 @@ from umbod.core.connectors.downstream_mcp.personal.oauth.authorization.models im
 )
 from umbod.core.connectors.downstream_mcp.personal.oauth.authorization.ports import PersonalOAuthProvider
 
+from umbod.core.connectors.downstream_mcp.personal.oauth.failures import OAuthFailureEvidence
+from umbod.core.invocation.diagnostics import NoDownstreamResponse
+
 from .conftest import response
 from .test_network import MemoryNetwork, MemoryStream, request
 
@@ -60,7 +63,10 @@ async def test_browser_authorization_cannot_target_private_or_mapped_literals(
 async def test_factory_private_endpoint_fails_without_dns(
     preparation: PreparePersonalOAuth, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    lookups: list[str] = []
+
     async def unexpected_dns(host: str, port: int, *, type: int) -> list[object]:
+        lookups.append(host)
         raise AssertionError("DNS must not run for a private literal")
 
     monkeypatch.setattr(anyio, "getaddrinfo", unexpected_dns)
@@ -70,6 +76,10 @@ async def test_factory_private_endpoint_fails_without_dns(
     async with configured_personal_oauth_provider(CallbackURLPolicy.STRICT, InMemoryPersonalOAuthApplicationStore(lambda: datetime.now(UTC)), require_public_ip=True) as provider:
         with pytest.raises(PersonalOAuthProviderUnsupported) as caught:
             await provider.prepare(preparation.model_copy(update={"endpoint_url": "https://127.0.0.1/mcp"}))
+    assert not lookups
+    assert caught.value.evidence == OAuthFailureEvidence(
+        stage="discovery", reason="invalid_response", downstream_response=NoDownstreamResponse(),
+    )
     assert str(caught.value) == "Personal OAuth provider is unsupported"
 
 
@@ -88,15 +98,19 @@ async def test_whole_response_timeout_is_bounded_and_post_is_not_retried(
     @contextmanager
     def short_deadline(delay: Optional[float]) -> Iterator[anyio.CancelScope]:
         budgets.append(delay)
-        with real_fail_after(0.01) as scope:
+        with real_fail_after(0.05 if delay == 20 else delay) as scope:
             yield scope
 
     monkeypatch.setattr(anyio, "fail_after", short_deadline)
     network = MemoryNetwork(stream=SlowStream(content=b""))
     async with httpcore2.AsyncConnectionPool(network_backend=PublicAddressNetworkBackend(backend=network), retries=0) as pool:
         transport: OAuthHttpTransport = SafeOAuthHttpTransport(pool=pool, address_policy=McpAddressPolicy(require_public_ip=True))
-        with pytest.raises(PersonalOAuthProviderFailure) as caught:
+        with real_fail_after(2), pytest.raises(PersonalOAuthProviderFailure) as caught:
             await transport.request(request("https://issuer.example/token"))
+    assert caught.value.evidence == OAuthFailureEvidence(
+        stage="discovery", reason="timeout", downstream_response=NoDownstreamResponse(),
+    )
     assert str(caught.value) == "Personal OAuth provider request failed"
-    assert budgets[0] == 20
+    assert 20 in budgets
     assert len(network.targets) == 1
+    assert network.stream.written.count(b"POST /token HTTP/") == 1

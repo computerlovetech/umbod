@@ -19,6 +19,13 @@ from umbod.core.invocation.diagnostics import DownstreamHttpResponse
 from .conftest import ProviderCase, response
 
 
+_METADATA_GETS = [
+    ("GET", "https://resource.example/.well-known/oauth-protected-resource/mcp"),
+    ("GET", "https://issuer.example/.well-known/oauth-authorization-server/tenant"),
+]
+_SCOPES = [f"scope{index:02d}" for index in range(65)]
+
+
 def discovery_command(case: ProviderCase) -> DiscoverPersonalOAuthSetup:
     return DiscoverPersonalOAuthSetup(
         endpoint_url=case.preparation.endpoint_url,
@@ -37,14 +44,14 @@ def setup_provider(transport: InMemoryOAuthHttpTransport) -> PersonalOAuthSetupP
 
 @pytest.mark.asyncio
 async def test_discovery_only_reads_metadata_and_leaves_advertised_permissions_unapproved(provider_case: ProviderCase) -> None:
-    provider_case.resource_metadata["scopes_supported"] = ["documents.read"]
-    provider_case.server_metadata["scopes_supported"] = ["documents.write", "documents.read"]
+    provider_case.resource_metadata["scopes_supported"] = ["documents.read", *_SCOPES[31:62]]
+    provider_case.server_metadata["scopes_supported"] = ["documents.write", "documents.read", *_SCOPES[:31]]
     transport = InMemoryOAuthHttpTransport([response(provider_case.resource_metadata), response(provider_case.server_metadata)])
     command = discovery_command(provider_case)
     result = await setup_provider(transport).discover(command)
-    assert result.available_scopes == ("documents.read", "documents.write")
+    assert result.available_scopes == ("documents.read", "documents.write", *_SCOPES[:62])
     assert command.policy.requested_scopes == ()
-    assert [request.method for request in transport.requests] == ["GET", "GET"]
+    assert [(request.method, request.url) for request in transport.requests] == _METADATA_GETS
     assert {destination.url for destination in transport.destinations} == {
         "https://issuer.example/authorize", "https://issuer.example/token", "https://issuer.example/register",
     }
@@ -204,13 +211,25 @@ async def test_ambiguous_issuer_is_not_silently_selected(provider_case: Provider
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("scopes", [["bad scope"], ["same", "same"], ["x" * 257], [f"scope{index}" for index in range(65)]])
-async def test_invalid_scope_advertisements_do_not_become_configuration(provider_case: ProviderCase, scopes: list[str]) -> None:
-    provider_case.server_metadata["scopes_supported"] = scopes
+@pytest.mark.parametrize("resource_scopes,server_scopes", [
+    pytest.param([], ["bad scope"], id="embedded-space"),
+    pytest.param([], ["same", "same"], id="duplicate-server-scope"),
+    pytest.param([], _SCOPES, id="65-server-scopes"),
+    pytest.param(_SCOPES[33:], _SCOPES[:33], id="65-merged-scopes"),
+])
+async def test_invalid_scope_advertisements_do_not_become_configuration(
+    provider_case: ProviderCase, resource_scopes: list[str], server_scopes: list[str],
+) -> None:
+    provider_case.resource_metadata["scopes_supported"] = resource_scopes
+    provider_case.server_metadata["scopes_supported"] = server_scopes
     transport = InMemoryOAuthHttpTransport([response(provider_case.resource_metadata), response(provider_case.server_metadata)])
-    with pytest.raises(PersonalOAuthProviderUnsupported):
-        await setup_provider(transport).discover(discovery_command(provider_case))
-    assert len(transport.requests) == 2
+    command = discovery_command(provider_case)
+    with pytest.raises(PersonalOAuthProviderUnsupported) as caught:
+        await setup_provider(transport).discover(command)
+    assert caught.value.evidence.stage == "discovery"
+    assert caught.value.evidence.reason == "invalid_response"
+    assert command.policy.requested_scopes == ()
+    assert [(request.method, request.url) for request in transport.requests] == _METADATA_GETS
 
 
 @pytest.mark.asyncio

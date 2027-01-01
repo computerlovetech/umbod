@@ -86,15 +86,17 @@ def test_local_serve_selects_only_explicit_sources_and_preserves_existing_files(
 
     initial = CliRunner().invoke(app, command)
     assert initial.exit_code == 0, initial.output
+    serve.assert_awaited_once()
     assert serve.await_args.args[0].installed_connectors is None
     prior = data / "connectors.json"
     assert not prior.exists()
     prior.write_bytes(b"not valid json")
     secret = (data / "root-secret").read_bytes()
 
+    serve.reset_mock()
     selected = CliRunner().invoke(app, [*command, "--installed-connectors", str(selection)])
     assert selected.exit_code == 0, selected.output
-    assert serve.await_count == 2
+    serve.assert_awaited_once()
     settings = serve.await_args.args[0]
     assert settings.installed_connectors == document
     row, = _inventory(settings)

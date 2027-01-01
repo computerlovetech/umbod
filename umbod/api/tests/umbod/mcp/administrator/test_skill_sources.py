@@ -1,3 +1,4 @@
+import json
 from datetime import datetime
 from typing import Any
 from unittest.mock import AsyncMock
@@ -221,49 +222,76 @@ async def test_publish_requires_exact_pending_candidate_and_does_not_refetch(
 ) -> None:
     async with skill_source_client(telemetry) as (client, source_id):
         first = await client.call_tool("admin_apply", {"request": _preview(source_id)})
+        reader.read_snapshot.assert_awaited_once()
+        reader.read_snapshot.reset_mock()
         second = await client.call_tool("admin_apply", {"request": _preview(source_id)})
+        reader.read_snapshot.assert_awaited_once()
+        reader.read_snapshot.reset_mock()
         publish = {"operation": "publish_skill_source", "source_id": source_id, "candidate_id": second.structured_content["result"]["result"]["candidate_id"]}
         for stale in ({**publish, "candidate_id": first.structured_content["result"]["result"]["candidate_id"]}, {**publish, "source_id": str(uuid4())}):
             failed = await client.call_tool("admin_apply", {"request": stale}, raise_on_error=False)
             assert failed.is_error
+            reader.read_snapshot.assert_not_awaited()
         result = await client.call_tool("admin_apply", {"request": publish})
+        reader.read_snapshot.assert_not_awaited()
         status = await client.call_tool("admin_inspect", {"request": _read(source_id)})
+        reader.read_snapshot.assert_not_awaited()
         assert result.structured_content["result"]["result"] == status.structured_content["result"]["result"]["sync"]["published"] == {
             "kind": "published", "configuration_version": 2, "publication_version": 1, "commit_id": COMMIT, "skill_count": 1,
         }
         replay = await client.call_tool("admin_apply", {"request": publish}, raise_on_error=False)
         assert replay.is_error
-        assert reader.read_snapshot.await_count == 2
+        reader.read_snapshot.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("verified_identity")
 async def test_validate_accepts_only_nonsecret_definitions_and_does_not_save(
-    telemetry: McpTelemetryDependencies, reader: AsyncMock,
+    telemetry: McpTelemetryDependencies, reader: AsyncMock, subtests: pytest.Subtests,
 ) -> None:
     definition = skill_source_definition("new")
     source = definition.model_dump()
+    config = source["config"]
+    access = {**config["access"], "private_key": "private-probe"}
+    credential_url = "https://private-probe@github.com/owner/private-repo-probe"
+    cases: tuple[tuple[dict[str, object], str, str], ...] = (
+        ({"type": "unregistered-private-probe"}, "request.source.type", "invalid_option"),
+        ({"config": {**config, "access": access}}, "request.source.config.access", "undeclared_field"),
+        ({"config": {**config, "repository_url": credential_url}}, "request.source.config.repository_url", "invalid_value"),
+        ({"config": {**config, "token": "private-probe"}}, "request.source.config", "undeclared_field"),
+    )
     request = {"operation": "validate_skill_source", "source": source}
     async with skill_source_client(telemetry) as (client, source_id):
-        unknown = {**request, "source": {**source, "type": "unregistered"}}
-        rejected = await client.call_tool("admin_inspect", {"request": unknown}, raise_on_error=False)
-        assert rejected.is_error
-        for config in (
-            {"access": {**source["config"]["access"], "private_key": "private-probe"}},
-            {"repository_url": "https://private-probe@github.com/owner/repo"},
-            {"token": "private-probe"},
-        ):
-            invalid = {**request, "source": {**source, "config": {**source["config"], **config}}}
-            failed = await client.call_tool("admin_inspect", {"request": invalid}, raise_on_error=False)
-            assert failed.is_error
-            assert "private-probe" not in repr(failed)
+        for change, field, reason in cases:
+            with subtests.test(field=field):
+                invalid = {**request, "source": {**source, **change}}
+                failed = await client.call_tool("admin_inspect", {"request": invalid}, raise_on_error=False)
+                assert failed.is_error
+                content = [block.model_dump(mode="json") for block in failed.content]
+                public = json.dumps([failed.meta, failed.structured_content, content])
+                for marker in ("private-probe", "private-repo-probe", "private_key", "config.token", '"token"', r'\"token\"'):
+                    assert marker not in public
+                guidance = failed.meta["computerlove.tech/umbod"]["guidance"]
+                assert guidance["error"]["code"] == "invalid_arguments"
+                assert guidance["operation_state"] == "not_started"
+                assert guidance["recovery"]["retry"] == "after_correction"
+                issue, = guidance["error"]["issues"]
+                assert issue["field"] == field
+                assert issue["reason"] == reason
         reader.verify_access.assert_not_awaited()
+        reader.read_snapshot.assert_not_awaited()
         result = await client.call_tool("admin_inspect", {"request": request})
         assert result.structured_content["result"]["result"] == {"accessible": True}
         reader.verify_access.assert_awaited_once_with(definition.config)
-        reader.read_snapshot.assert_not_awaited()
+        listed = await client.call_tool("admin_discover", {"request": SOURCES})
+        page = listed.structured_content["result"]["result"]
+        assert page["total"] == 1
+        assert [item["id"] for item in page["items"]] == [source_id]
         saved = await client.call_tool("admin_inspect", {"request": _read(source_id)})
-        assert saved.structured_content["result"]["result"]["source"]["config"]["ref"] == "release"
+        assert saved.structured_content["result"]["result"]["source"] == {
+            **skill_source_definition("release").model_dump(mode="json"), "id": source_id, "configuration_version": 2,
+        }
+        reader.read_snapshot.assert_not_awaited()
 
 
 @pytest.mark.asyncio

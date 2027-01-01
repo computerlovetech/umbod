@@ -8,6 +8,20 @@ description: Pytest test design, ownership, typing, fixtures, in-memory adapters
 
 Follow these practices when writing or changing Python tests in this repository (and similar projects using pytest). This skill covers test design and organization, not test execution, runner configuration or benchmarking.
 
+## Test behavior, not the implementation
+
+- Exercise the public operation and observe its result, resulting state or externally visible effects. A different traversal, query plan or helper structure should not require new assertions.
+- Prefer real domain logic and existing in-memory adapters. Configure fakes by input or state, not call position. For authorization, deny a specific node rather than the third lookup.
+- Keep interaction assertions when the interaction is the guarantee, such as preventing duplicate dispatch. Test explicit performance budgets separately from correctness; allow faster implementations.
+- Control time with a clock that advances on demand. Coordinate concurrent operations with events or barriers and bounded waits, not sleeps that assume overlap.
+- Keep rejection assertions precise. Prefer stable error types or codes over prose. When existence must stay private, compare denied and missing responses and verify that neither leaks sensitive details.
+
+### Review potential coupling
+
+From the skill directory, run `python3 scripts/check_test_coupling.py PATH [PATH ...]` on Python files or directories with the scanned project’s Python version (Umbod backend: 3.14). The scanner checks syntax without resolving aliases. Findings are review prompts, not a gate; a clean scan does not prove independence.
+
+Review scripted responses (TC01), ordered histories (TC02), exact counts (TC03) and exception wording (TC04). Ask whether a different implementation could honor the contract and still fail the test. Keep checks that enforce a guarantee, such as bounded reads (ADR-009) or request-local coordination (ADR-010).
+
 ## 1. Mirror source-module ownership
 
 The test tree must mirror the source package tree. Within the API, paths below `src/` map to the same package paths below `tests/`. Preserve module boundaries such as REST, MCP, core, infrastructure, configuration, hosting and CLI.

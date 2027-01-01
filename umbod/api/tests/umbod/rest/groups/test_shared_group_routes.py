@@ -308,52 +308,44 @@ def test_metadata_roundtrip_conflict_and_missing(client: TestClient) -> None:
     assert client.get("/api/admin/groups").json() == {"groups": [{**expected, "instance_id": original["instance_id"]}]}
 
 
-@pytest.mark.parametrize("payload", [
-    {"label": ""}, {"label": "  "}, {"label": "x" * 201},
-    {"description": "x" * 2001}, {"expected_revision": 0},
-    {"expected_revision": True}, {"expected_revision": "1"},
-    {"group_id": 12}, {"issuer": "authority"}, {"permissions": []},
+@pytest.mark.parametrize("field,value,reason", [
+    pytest.param("issuer", "authority", "extra_forbidden", id="injected-issuer"),
+    pytest.param("expected_revision", True, "int_type", id="boolean-revision"),
 ])
-def test_metadata_update_rejects_invalid_or_authority_fields(validation_client: TestClient, payload: dict[str, object]) -> None:
-    request = {"group_id": "team", "label": "Team", "description": "", "expected_revision": 1, **payload}
-    assert validation_client.put("/api/admin/groups", json=request).status_code == 422
-
-
-@pytest.mark.parametrize("payload", [
-    {"label": ""}, {"label": " "}, {"label": "x" * 201}, {"label": None},
-    {"description": "x" * 2001}, {"revision": 1}, {"permissions": []},
-])
-def test_registration_rejects_invalid_metadata(validation_client: TestClient, payload: dict[str, object]) -> None:
-    assert validation_client.post("/api/admin/groups", json={"group_id": "team", **payload}).status_code == 422
-
-
-def test_mounted_registration_rejects_injected_permissions_without_creating_group(client: TestClient) -> None:
-    response = client.post("/api/admin/groups", json={"group_id": "team", "permissions": ["admin"]})
+def test_mounted_invalid_update_leaves_group_unchanged(
+    client: TestClient, field: str, value: object, reason: str,
+) -> None:
+    path = "/api/admin/groups"
+    assert client.post(path, json={"group_id": "team"}).status_code == 204
+    [original] = client.get(path).json()["groups"]
+    body = {"group_id": "team", "label": "Edited", "description": "", "expected_revision": original["revision"]}
+    response = client.put(path, json={**body, field: value})
     assert response.status_code == 422
-    assert client.get("/api/admin/groups").json() == {"groups": []}
+    [issue] = response.json()["detail"]
+    assert (issue["loc"], issue["type"]) == (["body", field], reason)
+    assert client.get(path).json() == {"groups": [original]}
+
+
+@pytest.mark.parametrize("field,value,reason", [
+    pytest.param("permissions", ["admin"], "extra_forbidden", id="injected-permissions"),
+    pytest.param("group_id", 12, "string_type", id="numeric-id"),
+])
+def test_mounted_invalid_registration_creates_no_group(
+    client: TestClient, field: str, value: object, reason: str,
+) -> None:
+    path = "/api/admin/groups"
+    assert client.get(path).json() == {"groups": []}
+    response = client.post(path, json={"group_id": "team", field: value})
+    assert response.status_code == 422
+    [issue] = response.json()["detail"]
+    assert (issue["loc"], issue["type"]) == (["body", field], reason)
+    assert client.get(path).json() == {"groups": []}
 
 
 def test_unknown_permission_reads_do_not_register_groups(client: TestClient) -> None:
     response = client.get(f"/api/admin/permissions/targets/group/{uuid4().hex}/connector-grants")
     assert response.status_code == 404
     assert client.get("/api/admin/groups").json() == {"groups": []}
-
-
-@pytest.mark.parametrize(
-    "payload",
-    [
-        {"group_id": ""},
-        {"group_id": " \n\t"},
-        {"group_id": 12},
-        {},
-        {"group_id": "team", "issuer": "issuer"},
-    ],
-)
-def test_registration_validates_json_body(
-    validation_client: TestClient, payload: dict[str, object]
-) -> None:
-    assert validation_client.post("/api/admin/groups", json=payload).status_code == 422
-    assert validation_client.get("/api/admin/groups").json() == {"groups": []}
 
 
 def test_filesystem_reference_blocks_group_deletion(

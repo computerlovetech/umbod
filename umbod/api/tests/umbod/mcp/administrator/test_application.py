@@ -267,7 +267,10 @@ async def test_public_registry_search_uses_the_admin_contract_and_preserves_pagi
         name="dev.svelte/mcp", title="Svelte MCP", description="Svelte documentation", version="1.0",
         endpoints=(RegistryEndpoint(url="https://mcp.svelte.dev/mcp", required_headers=()),),
     ),), next_cursor="")
-    registry.search.side_effect = [RegistryPage(servers=(), next_cursor="next+/="), page, RegistryUnavailable()]
+    initial = RegistrySearch(term="svelte")
+    continuation = RegistrySearch(term="svelte", cursor="next+/=", limit=10)
+    pages = {initial: RegistryPage(servers=(), next_cursor="next+/="), continuation: page}
+    registry.search.side_effect = pages.__getitem__
 
     @asynccontextmanager
     async def open_registry() -> AsyncIterator[McpRegistry]:
@@ -283,10 +286,13 @@ async def test_public_registry_search_uses_the_admin_contract_and_preserves_pagi
         registry.search.assert_not_awaited()
         first = await client.call_tool("admin_discover", {"request": request})
         assert first.structured_content["result"]["result"] == {"servers": [], "next_cursor": "next+/="}
-        registry.search.assert_awaited_once_with(RegistrySearch(term="svelte"))
+        registry.search.assert_awaited_once_with(initial)
         second = await client.call_tool("admin_discover", {"request": {**request, "cursor": "next+/=", "limit": 10}})
         assert second.structured_content["result"] == {"operation": "search_mcp_registry", "result": page.model_dump(mode="json")}
-        registry.search.assert_awaited_with(RegistrySearch(term="svelte", cursor="next+/=", limit=10))
+        registry.search.assert_awaited_with(continuation)
+
+        registry.search.side_effect = None
+        registry.search.return_value = RegistryUnavailable()
         failed = await client.call_tool("admin_discover", {"request": request}, raise_on_error=False)
         assert failed.is_error
         guidance = failed.meta["computerlove.tech/umbod"]["guidance"]

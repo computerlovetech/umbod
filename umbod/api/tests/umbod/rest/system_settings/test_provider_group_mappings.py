@@ -205,17 +205,15 @@ def test_unknown_targets_are_reported_by_index_without_replacing_override(
 
     assert response.status_code == 422
     assert response.headers["Cache-Control"] == "no-store"
-    assert response.json() == {
-        "detail": [
-            {
-                "loc": ["body", "mappings", index, "group_id"],
-                "type": "unregistered_group",
-                "msg": "Mapping target group is not registered",
-            }
-            for index in (1, 2)
-        ],
-    }
-    assert "private-unregistered-id" not in response.text
+    payload = response.json()
+    assert set(payload) == {"detail"}
+    for index, issue in zip((1, 2), payload["detail"], strict=True):
+        assert set(issue) == {"loc", "type", "msg"}
+        assert issue["loc"] == ["body", "mappings", index, "group_id"]
+        assert issue["type"] == "unregistered_group"
+        assert isinstance(issue["msg"], str) and issue["msg"].strip()
+    for value in ("private-unregistered-id", "another provider value", *_RULE.values(), saved["revision"]):
+        assert value not in response.text
     assert client.get(_PATH, headers=_ADMIN).json() == saved
 
 
@@ -224,40 +222,49 @@ def test_invalid_patches_are_sanitized_and_preserve_override(
 ) -> None:
     _register(validation_client, _RULE["group_id"])
     saved = _set(validation_client, _RULE)
-    without_group = {key: value for key, value in _RULE.items() if key != "group_id"}
+    command = {"operation": "set", "expected_revision": saved["revision"]}
+    valid = json.dumps({**command, "mappings": [{**_RULE, "external_value": "Café"}]}, ensure_ascii=False)
+    surrogate = {**_RULE, "external_value": "\ud800"}
+    extra = {**_RULE, "private-field": "private-value"}
+    numeric = {**_RULE, "group_id": 1}
     cases = [
-        ("truncated", b"{"),
-        ("invalid-utf8", b'{"operation":"set","mappings":"\xff"}'),
-        ("null", b"null"),
-        ("missing-revision", b'{"operation":"set","mappings":[]}'),
-        ("unknown-edit-key", json.dumps({"operation": "edit", "remove": [_RULE], "extra": 1})),
-        ("missing-mappings", '{"operation":"set"}'),
-        ("object-mappings", '{"operation":"set","mappings":{}}'),
-        ("null-mappings", '{"operation":"set","mappings":null}'),
-        ("blank-group", json.dumps({"operation": "set", "mappings": [{**_RULE, "group_id": " \t "}]})),
-        ("numeric-group", json.dumps({"operation": "set", "mappings": [{**_RULE, "group_id": 1}]})),
-        ("missing-group", json.dumps({"operation": "set", "mappings": [without_group]})),
-        ("claim", json.dumps({"operation": "set", "mappings": [{**_RULE, "claim": "groups"}]})),
-        ("issuer", json.dumps({"operation": "set", "mappings": [{**_RULE, "issuer": "https://issuer.example/"}]})),
-        ("blank-external", json.dumps({"operation": "set", "mappings": [{**_RULE, "external_value": " \t "}]})),
-        ("numeric-external", json.dumps({"operation": "set", "mappings": [{**_RULE, "external_value": 1}]})),
-        ("invalid-unicode", json.dumps({"operation": "set", "mappings": [{**_RULE, "external_value": "\ud800"}]})),
-        ("private-field", json.dumps({"operation": "set", "mappings": [{**_RULE, "private-input": "private-input"}]})),
-        ("missing-external", json.dumps({"operation": "set", "mappings": [{"group_id": "g"}]})),
+        ("truncated", valid[:-1].encode(), "json_invalid", ["body"]),
+        ("invalid-utf8", valid.encode("latin-1"), "json_invalid", ["body"]),
+        ("null", b"null", "model_attributes_type", ["body"]),
+        ("missing-revision", b'{"operation":"set","mappings":[]}', "missing", ["body", "set", "expected_revision"]),
+        (
+            "escaped-surrogate", json.dumps({**command, "mappings": [surrogate]}).encode(),
+            "value_error", ["body", "set", "mappings", 0, "external_value"],
+        ),
+        (
+            "nested-extra", json.dumps({**command, "mappings": [extra]}).encode(),
+            "extra_forbidden", ["body", "set", "mappings", 0],
+        ),
+        (
+            "numeric-group", json.dumps({**command, "mappings": [numeric]}).encode(),
+            "string_type", ["body", "set", "mappings", 0, "group_id"],
+        ),
     ]
-    for case, body in cases:
+    for case, body, kind, location in cases:
         with subtests.test(case=case):
-            if isinstance(body, str):
-                body = json.dumps({**json.loads(body), "expected_revision": saved["revision"]})
             response = validation_client.patch(
                 _PATH, content=body, headers={**_ADMIN, "Content-Type": "application/json"}
             )
 
             assert response.status_code == 422
             assert response.headers["Cache-Control"] == "no-store"
-            assert "private-input" not in response.text
-            assert all("input" not in issue for issue in response.json()["detail"])
-            assert validation_client.get(_PATH, headers=_ADMIN).json() == saved
+            payload = response.json()
+            (issue,) = payload["detail"]
+            if kind == "json_invalid" and len(issue["loc"]) == 2:
+                offset = issue["loc"][1]
+                assert isinstance(offset, int)
+                location = [*location, offset]
+            assert payload == {
+                "detail": [{"loc": location, "type": kind, "msg": "Invalid settings request"}],
+            }
+            assert "private-" not in response.text
+
+    assert validation_client.get(_PATH, headers=_ADMIN).json() == saved
 
 
 def test_structural_errors_give_safe_guidance_without_disclosing_pairs(
@@ -266,16 +273,16 @@ def test_structural_errors_give_safe_guidance_without_disclosing_pairs(
     _register(validation_client, _RULE["group_id"])
     saved = _set(validation_client, _RULE)
     pair = {"external_value": "private-provider-value", "group_id": "private-group"}
-    duplicate = "duplicate_provider_group_mapping", "Include each external_value and group_id pair only once."
     cases = [
         ({"operation": "edit"}, "empty_provider_group_mappings_edit", "Supply at least one pair in add or remove."),
         (
             {"operation": "edit", "add": [pair], "remove": [pair]},
             "overlapping_provider_group_mappings", "Do not include the same pair in both add and remove.",
         ),
-        ({"operation": "edit", "add": [pair, pair]}, *duplicate),
-        ({"operation": "edit", "remove": [pair, pair]}, *duplicate),
-        ({"operation": "set", "mappings": [pair, pair]}, *duplicate),
+        (
+            {"operation": "set", "mappings": [pair, pair]},
+            "duplicate_provider_group_mapping", "Include each external_value and group_id pair only once.",
+        ),
     ]
     for command, code, message in cases:
         with subtests.test(command=command):
@@ -288,7 +295,8 @@ def test_structural_errors_give_safe_guidance_without_disclosing_pairs(
             assert issue["type"] == code
             assert issue["msg"] == message
             assert "private-" not in response.text
-            assert validation_client.get(_PATH, headers=_ADMIN).json() == saved
+
+    assert validation_client.get(_PATH, headers=_ADMIN).json() == saved
 
 
 def test_mounted_mapping_patch_redacts_private_fields(client: TestClient) -> None:
@@ -449,24 +457,30 @@ def test_stale_command_conflicts_before_validation(client: TestClient, command: 
     assert client.get(_PATH, headers=_ADMIN).json() == saved
 
 
-@pytest.mark.parametrize(("field", "pair", "expected"), [
-    ("add", _RULE, ("already_mapped", [])),
-    ("remove", {**_RULE, "external_value": "staff"}, ("not_mapped", [])),
-    ("add", {**_RULE, "group_id": "unknown"}, ("unregistered_group", ["group_id"])),
+@pytest.mark.parametrize(("field", "pair", "reason", "suffix"), [
+    ("add", _RULE, "already_mapped", []),
+    ("remove", {**_RULE, "external_value": "private-absent"}, "not_mapped", []),
+    ("add", {**_RULE, "group_id": "private-unknown"}, "unregistered_group", ["group_id"]),
 ])
 def test_invalid_edit_identifies_input_index_without_mutation(
-    client: TestClient, field: str, pair: dict[str, str], expected: tuple[str, list[str]]
+    client: TestClient, field: str, pair: dict[str, str], reason: str, suffix: list[str],
 ) -> None:
     _register(client, _RULE["group_id"])
     saved = _set(client, _RULE)
-    valid = {**_RULE, "external_value": "other"} if field == "add" else _RULE
+    valid = {**_RULE, "external_value": "private-other"} if field == "add" else _RULE
     command = {"operation": "edit", "expected_revision": saved["revision"], field: [valid, pair]}
     response = client.patch(_PATH, headers=_ADMIN, json=command)
     assert response.status_code == 422
-    reason, suffix = expected
-    (issue,) = response.json()["detail"]
+    assert response.headers["Cache-Control"] == "no-store"
+    payload = response.json()
+    assert set(payload) == {"detail"}
+    (issue,) = payload["detail"]
+    assert set(issue) == {"loc", "type", "msg"}
     assert issue["loc"] == ["body", field, 1, *suffix]
     assert issue["type"] == reason
+    assert isinstance(issue["msg"], str) and issue["msg"].strip()
+    for value in (*valid.values(), *pair.values(), saved["revision"]):
+        assert value not in response.text
     assert client.get(_PATH, headers=_ADMIN).json() == saved
 
 

@@ -104,13 +104,10 @@ def test_owner_can_replace_and_revoke_with_authoritative_etag(
         assert response.headers["cache-control"] == "no-store"
 
 
-@pytest.mark.parametrize("permissions", [{Permission.DISCOVER}, {Permission.SHARE}, set()])
-def test_missing_discover_or_share_denies_before_stale_revision_and_unknown_recipient(
-    sharing_http: FilesystemHttp, private_node: dict[str, object], permissions: set[Permission],
-    subtests: pytest.Subtests,
+def test_access_returns_identical_redacted_403_for_discover_only_and_missing_nodes(
+    sharing_http: FilesystemHttp, private_node: dict[str, object], subtests: pytest.Subtests,
 ) -> None:
-    if permissions:
-        grant_recipient(sharing_http, private_node, permissions)
+    grant_recipient(sharing_http, private_node, {Permission.DISCOVER})
     headers = {"Authorization": "Bearer bob", "If-Match": OPAQUE}
     for method, recipient_type in product(("GET", "PUT"), ("group", "user")):
         with subtests.test(method=method, recipient_type=recipient_type):
@@ -127,6 +124,8 @@ def test_missing_discover_or_share_denies_before_stale_revision_and_unknown_reci
             assert denied.status_code == missing.status_code == 403
             assert denied.json() == missing.json()
             assert "secret" not in denied.text
+            assert OPAQUE.strip('"') not in denied.text
+            assert "etag" not in denied.headers and "etag" not in missing.headers
 
 
 @pytest.mark.parametrize("header", ["", "*", 'W/"abc"', "abc", '""', '"1"', '"abc", "def"'])
@@ -396,13 +395,10 @@ def test_nonadmin_owner_can_select_registered_groups_without_admin_catalogue_acc
     assert sharing_http.client.get(path + "/eligible-groups").status_code == 404
 
 
-@pytest.mark.parametrize("permissions", [set(), {Permission.DISCOVER}, {Permission.SHARE}])
-def test_recipient_search_requires_both_permissions_and_hides_missing_target(
-    sharing_http: FilesystemHttp, private_node: dict[str, object], permissions: set[Permission],
-    subtests: pytest.Subtests,
+def test_recipient_search_returns_identical_redacted_403_for_discover_only_and_missing_nodes(
+    sharing_http: FilesystemHttp, private_node: dict[str, object], subtests: pytest.Subtests,
 ) -> None:
-    if permissions:
-        grant_recipient(sharing_http, private_node, permissions)
+    grant_recipient(sharing_http, private_node, {Permission.DISCOVER})
     headers = {"Authorization": "Bearer bob"}
     for recipient_type in ("group", "user", "managed", ""):
         with subtests.test(recipient_type=recipient_type or "omitted"):
@@ -414,6 +410,7 @@ def test_recipient_search_requires_both_permissions_and_hides_missing_target(
             assert hidden.status_code == missing.status_code == 403
             assert hidden.json() == missing.json()
             assert "team" not in hidden.text
+            assert "etag" not in hidden.headers and "etag" not in missing.headers
 
 
 class RecordingSharing:

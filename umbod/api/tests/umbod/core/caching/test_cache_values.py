@@ -30,21 +30,35 @@ async def test_distinct_instances_do_not_share_results(cache: AsyncRequestCache[
 @pytest.mark.asyncio
 async def test_compound_hashable_keys_keep_operation_scopes_separate() -> None:
     cache: AsyncRequestCache[tuple[str, str], int] = create_request_cache()
-    loader = AsyncMock(side_effect=[1, 2])
-    assert await cache.get_or_load(("first-owner", "query"), loader) == 1
-    assert await cache.get_or_load(("second-owner", "query"), loader) == 2
-    assert await cache.get_or_load(("first-owner", "query"), loader) == 1
-    assert loader.await_count == 2
+    first = AsyncMock(return_value=1)
+    second = AsyncMock(return_value=2)
+    unused = AsyncMock()
+    assert await cache.get_or_load(("first-owner", "query"), first) == 1
+    assert await cache.get_or_load(("second-owner", "query"), second) == 2
+    assert await cache.get_or_load(("first-owner", "query"), unused) == 1
+    first.assert_awaited_once_with()
+    second.assert_awaited_once_with()
+    unused.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_failure_is_propagated_and_next_call_retries(cache: AsyncRequestCache[str, object]) -> None:
-    loader = AsyncMock(side_effect=[ValueError("unavailable"), "recovered"])
-    with pytest.raises(ValueError, match="unavailable"):
+    failure = ValueError("unavailable")
+    loader = AsyncMock(side_effect=failure)
+    with pytest.raises(ValueError, match="unavailable") as caught:
         await cache.get_or_load("key", loader)
-    assert await cache.get_or_load("key", loader) == "recovered"
-    assert await cache.get_or_load("key", loader) == "recovered"
-    assert loader.await_count == 2
+    assert caught.value is failure
+    loader.assert_awaited_once_with()
+
+    loader.reset_mock()
+    loader.side_effect = None
+    recovered = object()
+    loader.return_value = recovered
+    unused = AsyncMock()
+    assert await cache.get_or_load("key", loader) is recovered
+    assert await cache.get_or_load("key", unused) is recovered
+    loader.assert_awaited_once_with()
+    unused.assert_not_awaited()
 
 
 @pytest.mark.asyncio

@@ -295,12 +295,18 @@ async def test_mixed_discovery_only_degrades_after_identity_verification(
     monkeypatch.setattr("umbod.core.permissions.authority.read_capability_rows", projection)
     with pytest.raises(ConnectorProjectionUnavailable):
         await reader.read_for_credential(credential, connectors=True, mixed=False)
+    projection.assert_awaited_once()
+
+    projection.reset_mock()
     context, restricted = await reader.read_for_credential(credential, connectors=True, mixed=True)
     assert context.credential == credential and isinstance(restricted, DeniedManagedGrants)
+    projection.assert_awaited_once()
+
+    projection.reset_mock()
     assert await admission.credentials.revoke(AGENT_ADMIN, credential.target.target_id)
     with pytest.raises(InvalidManagedCredential):
         await reader.read_for_credential(credential, connectors=True, mixed=True)
-    assert projection.await_count == 2
+    projection.assert_not_awaited()
 
 
 async def _change_authority(

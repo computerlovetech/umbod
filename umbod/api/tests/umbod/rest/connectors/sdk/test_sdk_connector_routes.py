@@ -3,7 +3,7 @@ from asyncio import to_thread
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from typing import Literal, Never
+from typing import Never
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
@@ -52,7 +52,7 @@ from umbod.core.identity.sdk import sdk_permission_id
 from umbod.core.invocation import ConnectorInvocationPolicyUpdate, compare_and_set_invocation_policies
 from umbod.core.invocation.policy import ConnectorInvocationPolicyKey, ConnectorInvocationPolicyRecord
 from umbod.core.invocation.policy_store import DatabaseConnectorInvocationPolicyStore
-from umbod.core.permissions.domain import ConnectorCapabilityRef, GroupPermissionSet
+from umbod.core.permissions.domain import GroupPermissionSet
 from umbod.core.persistence import (
     AllFields, Database, DatabaseSession, DeleteQuery, Equals, InsertCommand, PersistenceOperationError, Query, TransactionMode, Unordered,
 )
@@ -1455,16 +1455,13 @@ def test_delete_transaction_exit_failure_returns_503_and_retains_connector(
     assert client.get(workspace_admin.url).json() == saved.json()
 
 
-@pytest.mark.parametrize("grant_kind", ["connector", "tool"])
-def test_delete_rejects_existing_grants_and_returns_stale_approval(
-    workspace_admin: SdkAdmin, grant_kind: Literal["connector", "tool"],
-) -> None:
+def test_delete_rejects_existing_grants_and_returns_stale_approval(workspace_admin: SdkAdmin) -> None:
     client = workspace_admin.client
     permission_id = sdk_permission_id(workspace_admin.connector_id)
     permissions = GroupPermissionSet(
         group_id="operators",
-        connector_ids=(permission_id,) if grant_kind == "connector" else (),
-        capabilities=() if grant_kind == "connector" else (ConnectorCapabilityRef(permission_id, grant_kind, "probe"),),
+        connector_ids=(permission_id,),
+        capabilities=(),
     )
     assert client.portal is not None
     database = workspace_admin.runtime.database

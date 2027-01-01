@@ -122,10 +122,17 @@ def test_reload_rebuilds_enabled_frontend_and_rejects_bad_child_configuration(
     assert result.exit_code == 0, result.output
     target = supervisor.call_args.kwargs["target"]
     (tmp_path / ".env").write_text("UMBOD_API_WITH_FRONTEND=false")
+    run.assert_not_called()
     target(sockets=[])
+    run.assert_called_once()
+    first = run.call_args.kwargs["configure_app"]
+
+    run.reset_mock()
     target(sockets=[])
-    first, second = run.call_args_list
-    assert first.kwargs["configure_app"] is not second.kwargs["configure_app"]
+    run.assert_called_once()
+    assert run.call_args.kwargs["configure_app"] is not first
+
+    run.reset_mock()
 
     monkeypatch.setenv("PUBLIC_AUTH0_DOMAIN", "do-not-print")
     with pytest.raises(SystemExit) as failure:
@@ -134,4 +141,4 @@ def test_reload_rebuilds_enabled_frontend_and_rejects_bad_child_configuration(
     error = capsys.readouterr().err
     assert "logout" in error
     assert "do-not-print" not in error
-    assert run.call_count == 2
+    run.assert_not_called()

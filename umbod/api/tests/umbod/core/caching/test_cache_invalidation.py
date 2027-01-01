@@ -15,26 +15,42 @@ from umbod.core.caching import AsyncRequestCache
 
 @pytest.mark.asyncio
 async def test_invalidate_forgets_only_selected_key(cache: AsyncRequestCache[str, object]) -> None:
-    loader = AsyncMock(side_effect=["first", "second", "fresh"])
-    assert await cache.get_or_load("first", loader) == "first"
-    assert await cache.get_or_load("second", loader) == "second"
+    first = AsyncMock(return_value="old-first")
+    second = AsyncMock(return_value="old-second")
+    assert await cache.get_or_load("first", first) == "old-first"
+    assert await cache.get_or_load("second", second) == "old-second"
+
     cache.invalidate("first")
     cache.invalidate("missing")
-    assert await cache.get_or_load("second", loader) == "second"
-    assert await cache.get_or_load("first", loader) == "fresh"
-    assert loader.await_count == 3
+
+    refresh_first = AsyncMock(return_value="new-first")
+    refresh_second = AsyncMock(return_value="new-second")
+    assert await cache.get_or_load("second", refresh_second) == "old-second"
+    assert await cache.get_or_load("first", refresh_first) == "new-first"
+    first.assert_awaited_once_with()
+    second.assert_awaited_once_with()
+    refresh_first.assert_awaited_once_with()
+    refresh_second.assert_not_awaited()
 
 
 @pytest.mark.asyncio
 async def test_clear_forgets_every_key_and_is_repeatable(cache: AsyncRequestCache[str, object]) -> None:
-    loader = AsyncMock(side_effect=["old-first", "old-second", "new-first", "new-second"])
-    assert await cache.get_or_load("first", loader) == "old-first"
-    assert await cache.get_or_load("second", loader) == "old-second"
+    first = AsyncMock(return_value="old-first")
+    second = AsyncMock(return_value="old-second")
+    assert await cache.get_or_load("first", first) == "old-first"
+    assert await cache.get_or_load("second", second) == "old-second"
+
     cache.clear()
     cache.clear()
-    assert await cache.get_or_load("first", loader) == "new-first"
-    assert await cache.get_or_load("second", loader) == "new-second"
-    assert loader.await_count == 4
+
+    refresh_first = AsyncMock(return_value="new-first")
+    refresh_second = AsyncMock(return_value="new-second")
+    assert await cache.get_or_load("first", refresh_first) == "new-first"
+    assert await cache.get_or_load("second", refresh_second) == "new-second"
+    first.assert_awaited_once_with()
+    second.assert_awaited_once_with()
+    refresh_first.assert_awaited_once_with()
+    refresh_second.assert_awaited_once_with()
 
 
 @pytest.mark.asyncio

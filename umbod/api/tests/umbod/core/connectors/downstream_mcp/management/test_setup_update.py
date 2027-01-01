@@ -8,6 +8,7 @@ from tests.support.downstream_mcp_aggregates import command as aggregate_command
 from umbod.core.capabilities.tools.names import PublicToolNameValidator
 from umbod.core.configuration.persistence import AuthenticatedTextCipher
 from umbod.core.connectors.setup import utc_now
+from umbod.core.connectors.downstream_mcp.connection import StaticBearerConnectionConfiguration
 from umbod.core.connectors.downstream_mcp.management import (
     DownstreamConnectorPreparation,
     DownstreamConnectorUnitOfWork,
@@ -33,7 +34,7 @@ from umbod.core.connectors.downstream_mcp.models import (
     StaticBearerCredentialState,
 )
 from umbod.core.connectors.downstream_mcp.probe import (
-    DiscoveredCapabilities, DownstreamConnectorValidationError, ProbeCapabilities, ProbeFailed,
+    DiscoveredCapabilities, DownstreamConnectorValidationError, ProbeCapabilities, ProbeFailed, ProbeFailureCode, ProbeResult,
 )
 from umbod.core.connectors.downstream_mcp.setup import (
     ClosedDownstreamSetup, PendingDownstreamUpdate, RegisteredDownstreamSetup,
@@ -243,7 +244,7 @@ async def test_unknown_setup_conflicts_before_database_writes() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("reason", ["auth_rejected", "invalid_mcp_protocol", "timeout"])
-async def test_failed_setup_discovery_allows_one_corrected_commit(reason: str) -> None:
+async def test_failed_setup_discovery_allows_one_corrected_commit(reason: ProbeFailureCode) -> None:
     runtime = await prepared_inmemory_runtime()
     try:
         phases: list[str] = []
@@ -259,11 +260,16 @@ async def test_failed_setup_discovery_allows_one_corrected_commit(reason: str) -
         )
         pending = await setup.prepare(request)
         assert isinstance(pending, PendingDownstreamSetup)
+
+        def discover(configuration: StaticBearerConnectionConfiguration) -> ProbeResult:
+            token = configuration.bearer_token.get_secret_value()
+            if token == "failed-secret":
+                return ProbeFailed(code=reason)
+            assert token == "corrected-secret"
+            return ProbeCapabilities(capabilities=DiscoveredCapabilities(tools=()), endpoint_url=before.definition.endpoint_url)
+
         probe = AsyncMock()
-        probe.probe.side_effect = [
-            ProbeFailed(code=reason),
-            ProbeCapabilities(capabilities=DiscoveredCapabilities(tools=()), endpoint_url=before.definition.endpoint_url),
-        ]
+        probe.probe.side_effect = discover
         update = updater(harness.unit_of_work, probe)
 
         async def submit(token: str) -> ConnectorDefinition:
