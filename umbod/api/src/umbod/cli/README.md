@@ -7,7 +7,7 @@ description: "Service startup, configuration inspection, connector validation an
 # Files
 
 - [__init__.py](./__init__.py) — Package exports.
-- [api.py](./api.py) — REST service commands.
+- [api.py](./api.py) — Starts the configured REST server with optional packaged workspace hosting.
 - [cleanup.py](./cleanup.py) — Explicit one-shot retention jobs and shared persistence lifetime.
 - [config.py](./config.py) — Configuration inspection commands.
 - [connectors.py](./connectors.py) — Validates SDK projects or unpacked distributions offline against the target runtime.

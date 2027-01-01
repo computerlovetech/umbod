@@ -27,7 +27,7 @@ description: "Supported composition boundary for REST, MCP, telemetry services a
 # Browser assets
 
 - [_frontend_build_hook.py](./_frontend_build_hook.py) — Packages the full workspace or just the standalone connector setup, upload and deletion review interfaces in a wheel.
-- [frontend.py](./frontend.py) — Serves the bundled workspace and public Local mode configuration beside REST.
+- [frontend.py](./frontend.py) — Serves the bundled workspace and public browser configuration beside REST in local and configured modes.
 - [review_host.py](./review_host.py) — Loads the standalone browser bundle and verifies support for the requested review.
 
 # Related links

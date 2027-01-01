@@ -47,6 +47,33 @@ git clone --config core.autocrlf=false https://github.com/computerlovetech/umbod
 
 **Check:** every URL above returns `200`, and [http://localhost:3010](http://localhost:3010) opens the workspace.
 
+## Serve the workspace from the API
+
+If you run the configured server directly, you can serve the workspace at `/` and REST at `/api` on the same listener. Use a package with the full frontend build (`200.html` and `_app/`), not a standalone-pages-only build. When building a wheel, set `UMBOD_FRONTEND_BUILD_DIR` to the full Svelte build directory. Choose either command:
+
+```bash
+umbod api serve --with-frontend
+UMBOD_API_WITH_FRONTEND=true umbod api serve
+```
+
+By default the API serves no workspace and needs no frontend assets. The flag enables hosting even if the setting is false. Otherwise the process environment takes precedence over `.env`. Restart to change the selection, even with `--reload`. The separate nginx frontend remains supported; Compose and Helm defaults are unchanged.
+
+Run `umbod mcp serve` separately. Route the workspace and `/api` to the API listener without stripping the API prefix. Set these variables on **both the API and MCP processes**:
+
+```dotenv
+UMBOD_PUBLIC_SITE_ORIGIN=https://app.example.org
+UMBOD_PUBLIC_API_ORIGIN=https://app.example.org
+UMBOD_PUBLIC_MCP_ORIGIN=https://mcp.example.org
+```
+
+Use the same browser-visible origin for the workspace and API: scheme, hostname and non-default port, without a path or `/api`. Do not use the internal bind address. If the defaults don't match your public origin, CSRF checks can reject cookie-authenticated changes, connector setup can fail, and OAuth callbacks and generated links can point to the wrong host.
+
+`UMBOD_PUBLIC_MCP_ORIGIN` is the MCP server's own public HTTP(S) origin, without `/mcp` or any other path. The browser reads that origin and the `UMBOD_FILESYSTEM_PREVIEW_MAX_BYTES` limit from `/app-config.json`.
+
+Hosting does not change authentication, storage or root-secret requirements. Anyone who can reach the listener can read the static files and browser configuration. For shared access, set `UMBOD_PROFILE=production`, configure `UMBOD_AUTH` and the corresponding OIDC settings, restrict direct access and put a TLS sign-in gateway in front. The flag alone does not switch off development authentication. Strip untrusted identity headers and forward the user's access JWT to the API in `X-Auth-Request-Access-Token` or the configured header. See [Install for a team](install.md).
+
+For Auth0 logout, set all three public values or leave all three unset: `PUBLIC_AUTH0_DOMAIN` (bare DNS name), `PUBLIC_AUTH0_CLIENT_ID` and `PUBLIC_LOGOUT_RETURN_URL` (exactly `https://<dns-name>[:port]/signed-out.html`, without a query or fragment). Never use a client secret. Allow that return URL in Auth0 and let the gateway serve `/signed-out.html` without sign-in so logout does not immediately trigger another login.
+
 ## Select installed connectors
 
 For [operator delivery](operate.md#deliver-installed-sdk-connectors), build the frontend separately with `docker compose build frontend`. Pull or build the trusted derived core image outside Compose, set `UMBOD_CORE_IMAGE` to its immutable tag and set `UMBOD_INSTALLED_CONNECTORS` to the selection JSON in the same environment. Start with `docker compose up -d --no-build`. API and MCP share that image and selection. Do not run a full Compose build or use `--build` with that tag: the repository build creates the plain core image. Follow the same rule for upgrades and PostgreSQL deployments.

@@ -1,7 +1,10 @@
+import re
+from collections.abc import Callable
 from pathlib import Path
-from urllib.parse import urlsplit
+from typing import Literal, TypedDict
 
 from fastapi import FastAPI, Request
+from pydantic import AnyHttpUrl
 from starlette._utils import get_route_path
 from starlette.exceptions import HTTPException
 from starlette.responses import JSONResponse, Response
@@ -16,6 +19,26 @@ _APP_SHELL = "200.html"
 _APP_CONFIG = "app-config.json"
 _NO_STORE = "no-store"
 _IMMUTABLE = "public, max-age=31536000, immutable"
+_RESERVED_NAMESPACES = {
+    "api", "system", "health", "metrics", "docs", "redoc", "openapi.json", "mcp", "oauth2", ".well-known",
+}
+_DNS_LABEL = r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
+_DNS_NAME = re.compile(rf"(?:{_DNS_LABEL}\.)+{_DNS_LABEL}")
+_RETURN_URL = re.compile(r"https://([a-zA-Z0-9.-]+)(?::([0-9]{1,5}))?/signed-out\.html")
+
+
+class _PublicLogout(TypedDict):
+    auth0Domain: str
+    clientId: str
+    returnTo: str
+
+
+class _PublicConfig(TypedDict):
+    mode: Literal["local", "configured"]
+    apiBaseUrl: str
+    mcpBaseUrl: str
+    filesystemPreviewMaxBytes: int
+    logout: _PublicLogout | None
 
 
 class _FrontendRoute(Route):
@@ -23,7 +46,7 @@ class _FrontendRoute(Route):
         if scope["type"] != "http":
             return Match.NONE, {}
         namespace = get_route_path(scope).lstrip("/").partition("/")[0]
-        if namespace in {"api", "system"}:
+        if namespace in _RESERVED_NAMESPACES:
             return Match.NONE, {}
         return super().matches(scope)
 
@@ -32,25 +55,57 @@ class _FrontendRoute(Route):
         await super().handle(scope, receive, send)
 
 
+def _valid_origin(origin: str) -> bool:
+    # Reject paths and credentials before URL parsing can normalize them away.
+    if not re.fullmatch(r"https?://[^/\s\x00-\x1f\x7f?#\\@%]+(?<!:)/?", origin, re.IGNORECASE):
+        return False
+    return _valid_http_url(origin)
+
+
+def _valid_http_url(url: str) -> bool:
+    try:
+        return AnyHttpUrl(url).port != 0
+    except ValueError:
+        return False
+
+
 def _mcp_base_url(origin: str) -> str:
-    if any(character.isspace() or ord(character) < 32 or ord(character) == 127 for character in origin):
-        raise ValueError("MCP origin must be an HTTP(S) origin")
-    parsed = urlsplit(origin)
-    if (
-        parsed.scheme not in {"http", "https"}
-        or not parsed.hostname
-        or any(character in origin for character in "?#\\@")
-        or parsed.path not in {"", "/"}
-        or parsed.port == 0
-    ):
+    if not _valid_origin(origin):
         raise ValueError("MCP origin must be an HTTP(S) origin")
     return origin.removesuffix("/")
+
+
+def _valid_domain(domain: str) -> bool:
+    return len(domain) <= 253 and _DNS_NAME.fullmatch(domain) is not None
+
+
+def _valid_return_url(url: str) -> bool:
+    match = _RETURN_URL.fullmatch(url)
+    return (
+        match is not None
+        and _valid_domain(match[1])
+        and (match[2] is None or 1 <= int(match[2]) <= 65535)
+        and _valid_http_url(url)
+    )
+
+
+def _public_logout(auth0_domain: str, client_id: str, return_to: str) -> _PublicLogout | None:
+    if auth0_domain == client_id == return_to == "":
+        return None
+    if not (
+        _valid_domain(auth0_domain)
+        and re.fullmatch(r"[^\s\x00-\x1f\x7f\ufeff\ud800-\udfff]+", client_id)
+        and len(client_id.encode("utf-16-le")) // 2 <= 256
+        and _valid_return_url(return_to)
+    ):
+        raise ValueError("Invalid public logout configuration")
+    return {"auth0Domain": auth0_domain, "clientId": client_id, "returnTo": return_to}
 
 
 def _safe_relative_path(path: str) -> bool:
     return (
         not path.startswith("/")
-        and not any(character in path for character in "\\\x00:")
+        and not re.search(r"[\\:\x00-\x1f\x7f]", path)
         and all(segment not in {".", ".."} for segment in path.split("/"))
     )
 
@@ -81,7 +136,7 @@ async def _serve_frontend_file(request: Request, path: str, static_files: Static
 def _validate_assets_directory(assets_directory: Path) -> Path:
     assets_directory = assets_directory.resolve()
     if not (assets_directory / _APP_SHELL).is_file() or not (assets_directory / "_app").is_dir():
-        raise ValueError(f"Umbod frontend build is missing 200.html or _app/: {assets_directory}")
+        raise ValueError("Umbod frontend build is missing 200.html or _app/")
     return assets_directory
 
 
@@ -96,27 +151,58 @@ def mount_frontend(
     filesystem_preview_max_bytes: int,
     assets_directory: Path,
 ) -> None:
-    assets_directory = _validate_assets_directory(assets_directory)
+    configure = _prepare_frontend(
+        _validate_assets_directory(assets_directory),
+        _public_config("local", mcp_origin, filesystem_preview_max_bytes),
+    )
+    configure(app)
+
+
+def prepare_configured_frontend(
+    *,
+    mcp_origin: str,
+    filesystem_preview_max_bytes: int,
+    auth0_domain: str,
+    client_id: str,
+    return_to: str,
+) -> Callable[[FastAPI], None]:
+    assets_directory = validate_frontend_assets()
+    config = _public_config("configured", mcp_origin, filesystem_preview_max_bytes)
+    config["logout"] = _public_logout(auth0_domain, client_id, return_to)
+    return _prepare_frontend(assets_directory, config)
+
+
+def _public_config(
+    mode: Literal["local", "configured"], mcp_origin: str, filesystem_preview_max_bytes: int,
+) -> _PublicConfig:
     if type(filesystem_preview_max_bytes) is not int or not 1 <= filesystem_preview_max_bytes <= 2**53 - 1:
         raise ValueError("Filesystem preview limit must be a positive JavaScript-safe integer")
-    public_config = {
-        "mode": "local",
+    return {
+        "mode": mode,
         "apiBaseUrl": "/api",
         "mcpBaseUrl": _mcp_base_url(mcp_origin),
         "filesystemPreviewMaxBytes": filesystem_preview_max_bytes,
         "logout": None,
     }
+
+
+def _prepare_frontend(assets_directory: Path, public_config: _PublicConfig) -> Callable[[FastAPI], None]:
+    config_body = JSONResponse(public_config).body
     static_files = StaticFiles(directory=assets_directory)
 
     async def serve_frontend(request: Request) -> Response:
         path = request.path_params["frontend_path"]
         if path == _APP_CONFIG:
-            response = JSONResponse(public_config, headers={"Cache-Control": _NO_STORE})
-            if request.method == "HEAD":
-                return Response(headers=dict(response.headers))
-            return response
+            return Response(
+                content=b"" if request.method == "HEAD" else config_body,
+                media_type="application/json",
+                headers={"Cache-Control": _NO_STORE, "Content-Length": str(len(config_body))},
+            )
         return await _serve_frontend_file(request, path, static_files)
 
-    app.router.routes.append(
-        _FrontendRoute("/{frontend_path:path}", serve_frontend, methods=["GET"], include_in_schema=False)
-    )
+    def configure(app: FastAPI) -> None:
+        app.router.routes.append(
+            _FrontendRoute("/{frontend_path:path}", serve_frontend, methods=["GET"], include_in_schema=False)
+        )
+
+    return configure

@@ -185,7 +185,7 @@ def test_rest_cli_uses_supervised_api_host(monkeypatch: pytest.MonkeyPatch) -> N
     assert result.exit_code == 0, result.output
     supplied, = run.call_args.args
     assert supplied is settings
-    assert run.call_args.kwargs == {"host": "0.0.0.0", "port": 8000, "reload": False}
+    assert run.call_args.kwargs == {"host": "0.0.0.0", "port": 8000, "reload": False, "with_frontend": False}
 
 
 def test_rest_factory_accepts_settings_but_rejects_registration_injection() -> None:

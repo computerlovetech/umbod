@@ -21,6 +21,6 @@ description: "Operator settings, validation and conversion into runtime applicat
 - [operator.py](./operator.py) — Deployment storage (SQLite by default or PostgreSQL), validated preview byte limits, public collector URLs and fail-closed filesystem backend combinations.
 - [personal_connection_policy.py](./personal_connection_policy.py) — Personal identity and OAuth policy resolution.
 - [secret_derivation.py](./secret_derivation.py) — Secret derivation.
-- [server_settings.py](./server_settings.py) — Server root-secret preflight.
+- [server_settings.py](./server_settings.py) — Server root-secret preflight and API-only workspace and public logout settings.
 - [system_settings.py](./system_settings.py) — Deployment default for the MCP file deletion approval setting.
 - [validate.py](./validate.py) — Cross-field validation.

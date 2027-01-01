@@ -6,12 +6,15 @@ from functools import partial
 from socket import socket
 
 from fastapi import FastAPI
+from pydantic import ValidationError
 from uvicorn import Config
 from uvicorn.supervisors import ChangeReload
 
 from umbod.config import AppConfig, load_server_app_config
 from umbod.config.identity_policy import application_identities
+from umbod.config.server_settings import ApiFrontendSettings, ApiFrontendStartupError
 from umbod.core.group_grants.registry import IdentityRegistrations
+from umbod.hosting import frontend
 from umbod.hosting.logging.http import configure_http_log_adapters
 from umbod.hosting.transport.sockets import ListenerBindError, format_listener_bind_error
 from umbod.hosting.transport.listeners import (
@@ -58,15 +61,32 @@ def _retain_rest_app(_app: FastAPI) -> None:
     return None
 
 
+def _prepare_api_frontend(settings: AppConfig, options: ApiFrontendSettings) -> Callable[[FastAPI], None]:
+    if not options.enabled:
+        return _retain_rest_app
+    try:
+        return frontend.prepare_configured_frontend(
+            mcp_origin=settings.endpoints.mcp_base_url,
+            filesystem_preview_max_bytes=settings.filesystem.preview_max_bytes,
+            auth0_domain=options.auth0_domain,
+            client_id=options.client_id,
+            return_to=options.return_to,
+        )
+    except ValueError as error:
+        raise ApiFrontendStartupError(str(error)) from None
+
+
 async def serve_api(
     settings: AppConfig,
     host: str,
     port: int,
     shutdown_requested: asyncio.Event,
+    *,
+    configure_app: Callable[[FastAPI], None],
 ) -> None:
     await serve_configured_api(
         settings, host, port, shutdown_requested,
-        configure_app=_retain_rest_app, listener_startup=DEFAULT_LISTENER_STARTUP,
+        configure_app=configure_app, listener_startup=DEFAULT_LISTENER_STARTUP,
         identities=application_identities(settings),
     )
 
@@ -134,11 +154,12 @@ async def _serve_with_signals(
     host: str,
     port: int,
     deadline: ProcessShutdownDeadline,
+    configure_app: Callable[[FastAPI], None],
 ) -> None:
     shutdown_requested = asyncio.Event()
     with capture_shutdown_signals(shutdown_requested):
         serving = asyncio.create_task(
-            serve_api(settings, host, port, shutdown_requested)
+            serve_api(settings, host, port, shutdown_requested, configure_app=configure_app)
         )
         stopping = asyncio.create_task(shutdown_requested.wait())
         try:
@@ -157,32 +178,52 @@ async def _serve_with_signals(
                     task.cancel()
 
 
-def _run_configured_api(settings: AppConfig, host: str, port: int) -> None:
+def _run_configured_api(
+    settings: AppConfig, host: str, port: int, configure_app: Callable[[FastAPI], None],
+) -> None:
     deadline = ProcessShutdownDeadline(60, os._exit)
     try:
-        asyncio.run(_serve_with_signals(settings, host, port, deadline))
+        asyncio.run(_serve_with_signals(settings, host, port, deadline, configure_app))
     finally:
         deadline.cancel()
 
 
-def _run_reloaded_api(*, host: str, port: int, access_log_enabled: bool, sockets: list[socket]) -> None:
+def _run_reloaded_api(
+    *, host: str, port: int, access_log_enabled: bool, with_frontend: bool, sockets: list[socket],
+) -> None:
     if sockets:
         raise ValueError("The API host binds its own listener sockets")
-    settings = load_server_app_config(".env")
+    try:
+        settings = load_server_app_config(".env")
+        validate_listener_ports(settings, port)
+        options = ApiFrontendSettings(UMBOD_API_WITH_FRONTEND=with_frontend)
+        configure_app = _prepare_api_frontend(settings, options)
+    except ValueError as error:
+        sys.stderr.write(f"{error}\n")
+        raise SystemExit(1) from None
     settings.runtime.access_log_enabled = access_log_enabled
     configure_server_logging(
         settings.runtime.app_name, settings.runtime.log_level,
         adapters=configure_http_log_adapters(settings.runtime.log_level),
     )
     try:
-        _run_configured_api(settings, host, port)
+        _run_configured_api(settings, host, port, configure_app)
     except ListenerBindError as error:
         sys.stderr.write(f"{format_listener_bind_error(error)}\n")
         raise SystemExit(1) from None
 
 
-def run_api_server(settings: AppConfig, host: str, port: int, reload: bool) -> None:
+def run_api_server(
+    settings: AppConfig, host: str, port: int, reload: bool, *, with_frontend: bool,
+) -> None:
     validate_listener_ports(settings, port)
+    try:
+        options = ApiFrontendSettings()
+    except ValidationError:
+        raise ApiFrontendStartupError("UMBOD_API_WITH_FRONTEND must be true or false.") from None
+    if with_frontend:
+        options.enabled = True
+    configure_app = _prepare_api_frontend(settings, options)
     if reload:
         config = Config(
             "umbod.hosting.rest_service:create_app",
@@ -199,8 +240,9 @@ def run_api_server(settings: AppConfig, host: str, port: int, reload: bool) -> N
             config,
             target=partial(
                 _run_reloaded_api, host=host, port=port, access_log_enabled=settings.runtime.access_log_enabled,
+                with_frontend=options.enabled,
             ),
             sockets=[],
         ).run()
         return
-    _run_configured_api(settings, host, port)
+    _run_configured_api(settings, host, port, configure_app)
